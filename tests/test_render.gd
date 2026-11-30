@@ -1098,7 +1098,7 @@ func _test_the_air_takes_its_share_of_the_starlight(h, scene: StoichonSystemScen
 	).contains("star_air_transmittance(up, body_sun, air_altitude, planet_radius)"),
 		"which the ground applies to the light it reflects")
 	h.check(FileAccess.get_file_as_string(
-		"res://addons/stoichon/render/body_deck.gdshader"
+		"res://addons/stoichon/atmosphere/body_deck.gdshader"
 	).contains("star_air_transmittance(p, body_sun, air_altitude, planet_radius)"),
 		"and so does a cloud — the limb spots were a cloud drawn in top-of-atmosphere sunlight")
 
@@ -1231,7 +1231,7 @@ func _test_shader_defaults_are_the_hosts(h) -> void:
 		# The fallback when a publish is missed: a 1080-line 70-degree frame's centre pixel, the same unit
 		# `StoichonLod.pixel_angle` works in — not zero, which would ask for unbounded detail.
 		[surface, "pixel_angle", StoichonLod.pixel_angle(70.0, 1080.0)],
-		["res://addons/stoichon/render/body_deck.gdshader", "softness", StoichonBodyRenderer.DECK_SOFTNESS],
+		["res://addons/stoichon/atmosphere/body_deck.gdshader", "softness", StoichonBodyRenderer.DECK_SOFTNESS],
 	]
 	for pair in pairs:
 		var shader: Shader = load(pair[0])

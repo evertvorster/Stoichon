@@ -472,7 +472,7 @@ func _test_the_deck_casts_a_shadow(h, scene: StoichonSystemScene) -> void:
 	# `covered = smoothstep(threshold ± softness, field)` is the same quantity. **Checked as an absence**, because a
 	# bilinear tap is invisible — it looks like a slightly softer edge, not like a missing function.
 	for path in [
-		"res://addons/stoichon/render/body_deck.gdshader",
+		"res://addons/stoichon/atmosphere/body_deck.gdshader",
 		"res://addons/stoichon/render/deck_shadow.gdshaderinc",
 	]:
 		var code := FileAccess.get_file_as_string(path)

@@ -17,10 +17,10 @@ extends RefCounted
 ## measured 0.306 depends on the deck's fraction and albedo.
 
 const SURFACE_SHADER := preload("res://addons/stoichon/render/body_surface.gdshader")
-const DECK_SHADER := preload("res://addons/stoichon/render/body_deck.gdshader")
+const DECK_SHADER := preload("res://addons/stoichon/atmosphere/body_deck.gdshader")
 const STAR_SHADER := preload("res://addons/stoichon/render/body_star.gdshader")
 const OCEAN_SHADER := preload("res://addons/stoichon/render/body_ocean.gdshader")
-const AIR_SHELL_SHADER := preload("res://addons/stoichon/render/air_shell.gdshader")
+const AIR_SHELL_SHADER := preload("res://addons/stoichon/atmosphere/air_shell.gdshader")
 const INTERIOR_SHADER := preload("res://addons/stoichon/render/body_interior.gdshader")
 ## How far past the environment's `glow_hdr_threshold` (1.0) a star sits. This is the bloom knob: a
 ## star at 1.0 is a bright dot, and a star is supposed to glare. **Also what a star's point of light is

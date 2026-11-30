@@ -324,7 +324,7 @@ func _test_the_deck_goes_live(h, scene: StoichonSystemScene, root: Node) -> void
 			h.check_near(other.tau, stated,
 				"%s states only an opacity, so its depth is −ln(1 − opacity) (%.3f)" % [other.level.species, stated],
 				1.0e-9)
-		var own_map := scene._cloud_maps.map(
+		var own_map := scene.deck_stack.maps.map(
 			earth.id, other.index, earth.radius, other.coverage, earth.radius * 3.0, other.morphology, other.tau
 		)
 		if own_map != null:
@@ -332,7 +332,7 @@ func _test_the_deck_goes_live(h, scene: StoichonSystemScene, root: Node) -> void
 			var measured: float = StoichonCloudMaps.measure(
 				own_map.get_image(), other.coverage, other.tau
 			)["opacity"]
-			h.check_near(scene._cloud_maps.opacity_mean_of(earth.id, other.index), measured,
+			h.check_near(scene.deck_stack.maps.opacity_mean_of(earth.id, other.index), measured,
 				"and the map's mean opacity is measured at that same depth", 1.0e-9)
 	var threshold := float(deck.material.get_shader_parameter("threshold"))
 	h.check(threshold > 0.0 and threshold < 1.0,
@@ -378,7 +378,7 @@ func _test_the_deck_casts_a_shadow(h, scene: StoichonSystemScene) -> void:
 	#
 	# `_shadowing_deck` is private, like every rule this scene derives for itself; it is the rule that is under
 	# test, so it is what the test calls rather than a copy of it.
-	var deck: StoichonSceneBody.Deck = scene._shadowing_deck(earth)
+	var deck: StoichonSceneBody.Deck = scene.deck_stack._shadowing_deck(earth)
 	h.check(deck != null and deck == earth.decks[earth.decks.size() - 1],
 		"Earth's shadow is cast by the deck nearest the ground, not the ice sheet above it (%s at %.0f m)" % [
 			deck.level.species if deck != null else "none", deck.height if deck != null else 0.0])
@@ -396,7 +396,7 @@ func _test_the_deck_casts_a_shadow(h, scene: StoichonSystemScene) -> void:
 		for candidate in body.decks:
 			if candidate.height + candidate.thickness < lowest.height + lowest.thickness:
 				lowest = candidate
-		h.check(scene._shadowing_deck(body) == lowest,
+		h.check(scene.deck_stack._shadowing_deck(body) == lowest,
 			"and %s's shadow comes from the deck nearest the ground, not the top of its stack"
 				% body.id)
 		h.check(lowest != body.decks[0],
@@ -525,7 +525,7 @@ func _test_the_cameras_own_column(h, scene: StoichonSystemScene) -> void:
 	# **Straight up means the BODY's pole**, which is its orbit's normal tilted by its axial tilt — Earth's is
 	# 23.44 degrees off the engine's +Y, and a test that used +Y would be sampling a different latitude.
 	var sub_camera: Vector3 = centre + earth.node.global_transform.basis.y * (earth.radius + 2000.0)
-	var data := scene.near_deck(earth, sub_camera)
+	var data := scene.deck_stack.near_deck(earth, sub_camera)
 	h.check(not data.is_empty(), "the deck publishes the fog's lookup")
 	var eye_model: Vector3 = data["eye_model"]
 	h.check_near(eye_model.length(), earth.radius + 2000.0,
@@ -534,7 +534,7 @@ func _test_the_cameras_own_column(h, scene: StoichonSystemScene) -> void:
 		"pointing at the camera's own column: straight up over the sub-camera point")
 
 	# Off to one side, the direction must follow — a lookup that ignored the camera would not move.
-	var moved := scene.near_deck(earth, centre + Vector3(0.3, 0.9, 0.2).normalized() * (earth.radius + 2000.0))
+	var moved := scene.deck_stack.near_deck(earth, centre + Vector3(0.3, 0.9, 0.2).normalized() * (earth.radius + 2000.0))
 	h.check(moved["eye_model"].normalized().dot(eye_model.normalized()) < 0.99,
 		"and it moves with the camera rather than staying put")
 

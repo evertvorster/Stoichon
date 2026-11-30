@@ -28,7 +28,7 @@ func _ready() -> void:
 	# synchronously.
 	for body in scene.bodies:
 		for deck in body.decks:
-			scene._cloud_maps.map(
+			scene.deck_stack.maps.map(
 				body.id, deck.index, body.radius, deck.coverage, body.radius * 3.0, deck.morphology,
 				deck.tau
 			)
@@ -36,7 +36,7 @@ func _ready() -> void:
 	var baked := 0
 	for body in scene.bodies:
 		for deck in body.decks:
-			if scene._cloud_maps.width_of(body.id, deck.index) > 0:
+			if scene.deck_stack.maps.width_of(body.id, deck.index) > 0:
 				baked += 1
 	if baked == 0:
 		push_error("no map was baked, so every number below would be a default — fix the probe first")
@@ -50,7 +50,7 @@ func _ready() -> void:
 	for body in scene.bodies:
 		for deck in body.decks:
 			var extent := _mean_thickness(scene, body, deck)
-			var mean_r := scene._cloud_maps.opacity_mean_of(body.id, deck.index)
+			var mean_r := scene.deck_stack.maps.opacity_mean_of(body.id, deck.index)
 			var luminance := maxf(deck.palette.get_luminance(), 1.0e-6)
 			print("%-13s %-3d %-14s %5.2f %7.3f %7.3f %7.3f %7.3f %6.3f %6.2f" % [
 				body.id, deck.index, deck.level.species, deck.coverage, deck.tau, extent,
@@ -73,7 +73,7 @@ func _ready() -> void:
 ## never bakes (like `probe_cloud_audit`) never meets either.
 func _teardown(scene: StoichonSystemScene) -> void:
 	StoichonSettings.set_value("render.cloud_decks", true)
-	scene._cloud_maps.close()
+	scene.deck_stack.maps.close()
 	scene.container.free()
 	get_tree().quit()
 
@@ -89,7 +89,7 @@ func _deck_count(scene: StoichonSystemScene) -> int:
 func _mean_thickness(
 	scene: StoichonSystemScene, body: StoichonSceneBody, deck: StoichonSceneBody.Deck
 ) -> float:
-	var texture := scene._cloud_maps.map(
+	var texture := scene.deck_stack.maps.map(
 		body.id, deck.index, body.radius, deck.coverage, body.radius * 3.0, deck.morphology, deck.tau
 	)
 	if texture == null:

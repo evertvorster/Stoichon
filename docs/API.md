@@ -51,7 +51,7 @@ deliberate. Everything else is a feature, and the folder it lives in is its own.
 
 | feature | the files it is |
 |---|---|
-| **the air and the clouds** | content `content/{atmosphere,clouds,cloud_layer}.gd` · derivation `model/{atmosphere_model,cloud_model,cloud_band,cloud_field,cloud_gpu,cloud_maps}.gd` · **the air itself** `atmosphere/air.gd` (`StoichonAir`: derive, shell, publish, gate, frame) · drawing `atmosphere/{air_shell,body_deck}.gdshader` and `atmosphere/atmosphere_pass.gd`, with `render/{cloud_coverage,deck_shadow}.gdshaderinc` staying in `render/` because the ground and the sea include them · the decks' wiring still in `system_scene.gd` (`_build_decks`, `_update_decks`, `_shadowing_deck`, `_publish_deck_shadow`, `near_deck`) and `scene_body.gd` (`decks`, `Deck`) · switches `render.atmosphere_volume`, `render.cloud_decks`, `fog.gain` |
+| **the air and the clouds** | content `content/{atmosphere,clouds,cloud_layer}.gd` · derivation `model/{atmosphere_model,cloud_model,cloud_band,cloud_field,cloud_gpu,cloud_maps}.gd` · **the air** `atmosphere/air.gd` (`StoichonAir`: derive, shell, publish, gate, frame) · **the decks** `atmosphere/decks.gd` (`StoichonDeckStack`: the stack's build, the map cache, the per-frame publish and the near-deck query) · drawing `atmosphere/{air_shell,body_deck}.gdshader` and `atmosphere/atmosphere_pass.gd`, with `render/{cloud_coverage,deck_shadow}.gdshaderinc` staying in `render/` because the ground and the sea include them · state on the body: `air`, `sky_top`, `air_shell`, `air_shell_material`, `decks`, `Deck` · switches `render.atmosphere_volume`, `render.cloud_decks`, `fog.gain` |
 | **the ground** | `render/{body_surface,body_ocean,body_interior}.gdshader`, `render/body_renderer.gd`, and the surface set in `model/`: `surface_model`, `surface_field`, `surface_gpu`, `surface_distribution`, with their `.gdshaderinc`s |
 | **a ring** | `system/ring_model.gd`, `system/particle_cloud.gd`, `render/ring_view.gd`, `render/shaders/{ring_sheet,ring_splats}.gdshader` · wiring `_build_rings`, `_bake_ring_shadows`, `update_rings` |
 | **the star field** | `sky/{star_catalogue,star_sky}.gd`, `celestial/` (the dome and the deep-sky bands), `render/sky_stars.gdshader` |
@@ -609,6 +609,28 @@ draw their terminators 20 degrees apart.
 | `publish(body)` | the air on each material's own light path, at that material's altitude: the ground and the sea at 0, each deck at its own height (a cloud stays lit after the ground beside it has gone dark), the interior at its full depth |
 | `gate(body, distance, pixel, enabled, is_point) -> float` | **the air's own resolution, not the size of its disc** — `StoichonLod.air_ring_pixels` faded over 2–4 px. It sets `body.air_shell.visible` too, so a strength of zero and a hidden shell cannot disagree |
 | `frame(body, to_local, eye_model, sun_model, strength)` | the four per-frame uniforms, all in the body's model space |
+
+### `StoichonDeckStack` — `RefCounted`
+
+`atmosphere/decks.gd` — **the cloud decks, as one feature**: the stack a body's air condenses into, the maps
+those decks are made of, the per-frame publish, and the near-deck query the fog reads.
+
+**Three things it must not take.** The deck's **geometry**: a deck IS the ground's own patch array scaled to
+its level, so `StoichonScenePatches` builds and publishes it, and a deck that built its own sphere could
+disagree with the ground about which triangles exist. The **deck objects**: a body's cloud stack is a property
+of the body, like its air — `StoichonSceneBody.decks` stays put and this is the machine that fills and publishes
+it, as the sole writer. And the **derivation**: levels, scales and morphology are `StoichonAtmosphereModel` and
+`StoichonCloudModel` in `system/model/`.
+
+| Member | |
+|---|---|
+| `maps: StoichonCloudMaps` | the one baked-map cache for the whole system, keyed `(body, layer)` — a stack is entries rather than a second cache. It stays open, unlike the surface's, because a deck refines on approach |
+| `status: String` | what the last operation did, in words |
+| `build(body, materials, light: Vector2)` | one deck per level the model places, highest first, each paired to its content layer **by species**; a layer naming none takes the highest unclaimed level |
+| `poll()` | the maps' main-thread step: a finished `Image` becomes an `ImageTexture` here, because the texture is the `RenderingServer`'s |
+| `update(body, distance, show_decks)` | per frame per layer: the eye in the deck's own frame, the map it should sample, and the shadow it casts — publishing when a map lands, not every frame |
+| `near_deck(body, observer) -> Dictionary` | **what the fog needs for the top deck** — base and top radii, extinction from `deck.tau` and not a second derivation, threshold, column height, radiance, the cover map, the deck's basis and the camera in its model space. Empty when there is no deck, no thickness or no map, which is why the fog has nothing to draw there |
+| `close()` | lets the cache go: a refinement is a pool task, and the pool will not let a task outlive the engine |
 
 ### Derivation — `model/`
 

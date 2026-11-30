@@ -59,10 +59,9 @@ var patches := StoichonScenePatches.new()
 ## **The air** — derived, built as a shell, published once and then per frame, and gated by its own
 ## resolution. One call in per body per frame and nothing read back. See `StoichonAir`.
 var air := StoichonAir.new()
-## **The baked cloud maps, one cache for the whole system** — keyed `(body, layer)`, so a stack is entries
-## rather than a second cache. Unlike the surface's, this one stays open: it has no local `RenderingDevice` of
-## its own beyond the one `StoichonCloudGpu` opens for a bake, and a deck refines on approach like the ground.
-var _cloud_maps := StoichonCloudMaps.new()
+## **The cloud decks** — the stack a body's air condenses into, and the one cache of their baked maps. One
+## call in per body per frame and one report out. See `StoichonDeckStack`.
+var deck_stack := StoichonDeckStack.new()
 ## **Draw the bodies' tessellation instead of the bodies.** Set by the game's wireframe toggle; read by
 ## `update_lod`, which swaps the line meshes and an unshaded white material in and out. Off, and nothing
 ## changes — it is a debug view, not a mode the renderer has to reason about.
@@ -938,7 +937,7 @@ func _build_body(body: StoichonSceneBody) -> void:
 	body.point = StoichonBodyRenderer.add_point(body.node, body.name)
 	body.scale_body = ScaleBody.new(body.node, body.radius)
 	air.derive(body, _materials(), _framing.atmosphere_altitude, _light_at(body))
-	_build_decks(body)
+	deck_stack.build(body, _materials(), _light_at(body))
 	_build_interior(body)
 	air.publish(body)
 	air.build(body)
@@ -1088,174 +1087,17 @@ func air_for_eye(observer: Vector3) -> Dictionary:
 			"atmosphere_radius": body.radius + body.sky_top,
 			"sun_direction": sun,
 			"air": body.air,
-			"deck": near_deck(body, observer),
+			"deck": deck_stack.near_deck(body, observer),
 		}
 	return best
 
 
-## **The deck the near regime can draw, as the retired `StoichonAtmospherePass` wants it** — or `{}` when
-## there is nothing to draw, which is the honest answer for a body with no deck, a layer with no thickness, or
-## a map that has not landed. Nothing reads it today: the deck's own base is the boundary the second shell will
-## split on, and this is where that boundary's numbers already are.
 ##
-## **The material is the source, not a second copy of it.** Threshold, gain and colour are what the shell is
-## drawing with this frame, fitted to the map it is sampling, so reading them back is what stops the slab and
-## the shell from disagreeing about the same cloud. The extinction comes from the same law the test asserts
-## (`StoichonCloudBand.extinction`) over the air's own derived scale height.
-##
-## The per-metre coefficient a march needs, from the layer's own column — `tau / thickness`, so the near
-## regime integrates exactly the depth the shell draws with.
-##
-## **`deck.tau` and not a second derivation.** There were two of these and they disagreed by up to 6.8x — see
-## `StoichonSceneBody.Deck.tau`.
-func _deck_extinction(deck: StoichonSceneBody.Deck) -> float:
-	return deck.tau / maxf(deck.thickness, 1.0)
-
-
-## **The top layer only, and that is this rung's named limit.** The near regime is live inside or just under
-## the top deck, where a lower deck is seen through the gaps of the one above — so the stack arrives with a
-## sampler array and a per-deck loop, not before.
-func near_deck(body: StoichonSceneBody, observer: Vector3) -> Dictionary:
-	if body == null or body.decks.is_empty() or body.air.is_empty():
-		return {}
-	var deck: StoichonSceneBody.Deck = body.decks[0]
-	if deck.material == null or deck.node == null or deck.thickness <= 0.0:
-		return {}
-	var cover = deck.material.get_shader_parameter("cover")
-	if cover == null or deck.published_width <= 0:
-		return {}
-	var palette: Color = deck.material.get_shader_parameter("cloud_color")
-	var gain := float(deck.material.get_shader_parameter("ramp_gain"))
-	var extinction := _deck_extinction(deck)
-	return {
-		"base_radius": body.radius + deck.height,
-		"top_radius": body.radius + deck.height + deck.thickness,
-		"extinction": extinction,
-		"threshold": float(deck.material.get_shader_parameter("threshold")),
-		"column_height": deck.thickness,
-		"radiance": Vector3(palette.r, palette.g, palette.b) * gain,
-		"texture": cover,
-		"basis": deck.node.global_transform.basis,
-		# **Where the camera is, in the deck's OWN model space, computed here in double.** The fog samples the map
-		# by the column above the camera, and that lookup used to be derived inside the shader from a float32
-		# matrix — which is how it came to sample somewhere other than where the camera was: random fog in clear
-		# air, and none where there was cloud. Computed here, the maths is double, it is one line to test, and the
-		# shader only normalises it.
-		# **From the BODY's centre, not this node's position.** The node's origin is a point on the near ground at the
-		# deck's own radius, and the offset from it passes through zero at that radius — so a direction taken from it
-		# flips sign at the base it is meant to describe. The fog only normalises this, so the body-relative offset is
-		# both the correct quantity and the smaller one.
-		"eye_model": (deck.node.global_transform.basis.inverse()
-			* (observer - body.node.global_position)),
-		# What the march needs to choose a mip: texels around the equator.
-		"width": deck.published_width,
-	}
 
 
 
-## **The cloud stack: one deck per layer the model places a level for.**
-##
-## **A loop, not a field.** Earth happens to author one deck and Jupiter two, and the code does not know the
-## difference — a stack is what the next step asks for anyway and a loop costs a `for`. Evert, 2026-10-20.
-##
-## **A layer is paired to its level by SPECIES**, which is the only thing tying the two together: the level's
-## altitude is derived from the air and the species' own condensation temperature, and the layer states what
-## it is made of. A layer that names no species — the flat shorthand every body but Jupiter and Saturn
-## authors — takes the highest unclaimed level, which is the deck seen from outside.
-##
-## A body with no air, no authored deck, or no condensable that forms a `LEVEL` gets no deck at all, which is
-## three different reasons for the same empty answer and none of them a zero-height shell.
-func _build_decks(body: StoichonSceneBody) -> void:
-	if body.content == null or body.content.atmosphere == null or body.content.clouds == null:
-		return
-	var clouds := body.content.clouds
-	if clouds.layer_count() <= 0:
-		return
-	var light := _light_at(body)
-	var materials := _materials()
-	var gravity := StoichonAtmosphereModel.surface_gravity(body.content)
-	# **`equilibrium_temperature`, never `reference_temperature`** — see `condensation_levels`. The latter
-	# returns what content *pinned* as a mean surface temperature, and the tropopause is the equilibrium's
-	# skin temperature: passed the pinned one, Venus's ceiling rises to 620 K and its deck disappears.
-	var equilibrium := StoichonAtmosphereModel.equilibrium_temperature(
-		body.content, materials, light.x, light.y
-	)
-	var morphology := StoichonCloudModel.morphology(body.content, materials, light.x, light.y)
-	# **A FEATURELESS body draws no cloud BAND at all.** Evert, 2026-11-03: *"There still seems to be a band for the
-	# atmosphere on Venus. That needs to be removed, as if it had no cloud band."* The verdict already says the band
-	# scale is the planet — one cell, no structure — and a shell at one altitude is exactly the thing that verdict
-	# denies: an unbroken shroud has no base, no top and no edge to see. So nothing is built, and what draws Venus is
-	# its air (`air_shell.gdshader`), the same as any other body's.
-	#
-	# **The consequence, stated rather than discovered**: the deck was also where the shroud's brightness came from,
-	# and a 92-bar CO2 atmosphere is known to render far too dark under single scattering (`Atmospheres` §13, Venus
-	# at tau 16.6). If Venus comes out black, the fix is in the air's scattering, not a band put back.
-	if morphology.banding == StoichonCloudModel.Banding.FEATURELESS:
-		return
-	var unclaimed := StoichonCloudModel.layers(
-		body.content.atmosphere, materials, gravity, equilibrium, body.content
-	)
-	# **Two passes: the condensations first, then the veils.** A haze has no level the model can derive — it is a
-	# thin sheet above the deck it belongs to — so its height is the TOP of the stack, and there is no "top" until
-	# every ordinary layer has claimed its level.
-	for haze_pass in [false, true]:
-		for index in clouds.layer_count():
-			if clouds.is_haze(index) != haze_pass:
-				continue
-			var level: StoichonAtmosphereModel.Condensation = null
-			if haze_pass:
-				level = _haze_level(body)
-			else:
-				level = _claim_level(unclaimed, clouds.species_at(index))
-			if level == null:
-				continue
-			var deck := StoichonSceneBody.Deck.new()
-			deck.index = index
-			deck.haze = haze_pass
-			deck.level = level
-			deck.height = level.height
-			deck.thickness = level.thickness
-			deck.coverage = clouds.coverage_at(index)
-			deck.albedo = clouds.albedo_at(index)
-			deck.palette = _cloud_palette(clouds, index, materials)
-			deck.optical_depth = clouds.optical_depth_at(index)
-			# **The layer's ONE optical depth.** A layer that states none gets `−ln(1 − opacity)` — "how opaque it is
-			# where it covers" already means `α = 1 − e^{−τ}` at a full column. The alpha, the base's light and the
-			# shadow all read this; they used to read two numbers that no law related (3.07x apart on Earth).
-			deck.tau = deck.optical_depth
-			if deck.tau <= 0.0:
-				deck.tau = -log(maxf(1.0 - clouds.opacity_at(index), 1.0e-3))
-			deck.morphology = morphology
-			deck.material = StoichonBodyRenderer.deck_material(body, deck.palette, index)
-			# **A haze gets the SECOND band scale and nothing else does** — see `body_deck.gdshader`'s
-			# `envelope_*` uniforms. `cells / BROAD_DIVISOR` broad cells a hemisphere, the floor from the same
-			# guess, and the phase from the body's own seed so two worlds' zones are not in the same places.
-			if haze_pass:
-				deck.material.set_shader_parameter(
-					"envelope_lobes", maxf(morphology.cells / StoichonCloudField.BROAD_DIVISOR, 1.0)
-				)
-				deck.material.set_shader_parameter("envelope_floor", StoichonCloudField.BROAD_FLOOR)
-				deck.material.set_shader_parameter(
-					"envelope_phase",
-					StoichonCloudField.meander_phase(StoichonCloudField.seed_for(body.id, index))
-				)
-			# **An empty node, because the geometry comes from the GROUND's walk.** A deck is the same triangles as the
-			# surface under it, translated to this level's radius — see
-			# `StoichonScenePatches._build_patch_arrays`. It has no sphere of its
-			# own any more, and with none to pad there is no sagitta to reconcile: the walk refines until a facet's
-			# sagitta is under the error budget in pixels, so a deck built on those triangles cannot dip into the ground.
-			#
-			# Evert, 2026-11-01: *"We need to use that for the basis of each deck... EVERYTHING that is on the planet that
-			# the user can see."* The 2026-10-30 flight had the two intersecting, which is what `shell_scale` was padding
-			# for; the fixed arrangement has one mesh to be right about instead of two to reconcile.
-			deck.node = _add_body_mesh(
-				body.node, deck.material, "%sDeck%d" % [body.name, index]
-			)
-			body.decks.append(deck)
-	# **Highest first, which is the order every reader assumes** — `near_deck` and the fog take `decks[0]` for
-	# "the deck overhead". A haze is built AFTER the stack it sits on, so the append order is not that order.
-	body.decks.sort_custom(func(a: StoichonSceneBody.Deck, b: StoichonSceneBody.Deck) -> bool:
-		return a.height > b.height)
+
+
 
 
 ## **An opaque interior, so a body with no surface cannot be seen through.**
@@ -1298,64 +1140,6 @@ func _build_interior(body: StoichonSceneBody) -> void:
 	body.interior = _add_body_mesh(body.node, body.interior_material, "%sInterior" % body.name)
 
 
-## **Where a HAZE sits: the top of the highest deck in the stack.**
-##
-## A veil has no condensation level — there is no temperature it is the crossing of; it is a thin sheet of the
-## same stuff as the deck under it, above it. So its height is derived from the stack instead of claimed from
-## `condensation_levels`, and `_build_decks` places the ordinary layers first so there IS a top to measure.
-##
-## Its `thickness` is **zero** and that is honest rather than lazy: a veil has no depth to state, and the
-## shader's alpha for it comes from `1 - e^-tau` on the white texel rather than from a map's thickness. Its
-## species is `"haze"`, which is how a test can tell it from a condensation without a second field.
-func _haze_level(body: StoichonSceneBody) -> StoichonAtmosphereModel.Condensation:
-	if body.decks.is_empty():
-		return null
-	var top := 0.0
-	for deck in body.decks:
-		top = maxf(top, deck.height + deck.thickness)
-	var level := StoichonAtmosphereModel.Condensation.new()
-	level.species = "haze"
-	level.regime = StoichonAtmosphereModel.Condensation.Regime.LEVEL
-	level.formation = StoichonAtmosphereModel.Condensation.Formation.CONDENSATION
-	level.height = top
-	return level
-
-
-## **The level a content layer is made of**, taken out of the unclaimed pool so two layers cannot land on
-## the same altitude — which on a body with one level would otherwise draw the same deck twice.
-func _claim_level(
-	unclaimed: Array, species: String
-) -> StoichonAtmosphereModel.Condensation:
-	if unclaimed.is_empty():
-		return null
-	var chosen := -1
-	if species.is_empty():
-		chosen = 0
-	else:
-		for index in unclaimed.size():
-			if (unclaimed[index] as StoichonAtmosphereModel.Condensation).species == species:
-				chosen = index
-				break
-	if chosen < 0:
-		return null
-	var level: StoichonAtmosphereModel.Condensation = unclaimed[chosen]
-	unclaimed.remove_at(chosen)
-	return level
-
-
-## **What colour a deck is** — stated beats derived, the rule the whole table runs on: `Color(0, 0, 0, 0)`
-## means "not stated", and then the species' own scattering colour is used, so water is white because water
-## is white. A giant's tint is a chromophore that no species carries yet, which is why content states it.
-func _cloud_palette(
-	clouds: StoichonClouds, index: int, materials: StoichonMaterialTable
-) -> Color:
-	var stated := clouds.color_at(index)
-	if stated.a > 0.0:
-		return stated
-	var material := materials.by_name(clouds.species_at(index))
-	if material != null and material.color.a > 0.0:
-		return material.color
-	return Color.WHITE
 
 
 ## The star's luminosity and this body's distance from it — the pair every per-body derivation needs and
@@ -1481,7 +1265,7 @@ func update_lod(camera: Camera3D, eye: Variant = null) -> void:
 	# the surface's, because the ground reads it, and a deck's, which lands the same way. The cloud cache has no bake
 	# pass of its own — a floor bake is synchronous and a refinement is a pool task (or a main-thread dispatch), so
 	# there is nothing to attach.
-	_cloud_maps.poll()
+	deck_stack.poll()
 	# **And the walks next**, so a selection that lands this frame asks its rebuild in this frame rather than the next.
 	patches.poll_walks(bodies)
 	patches.poll_publishes(bodies)
@@ -1506,7 +1290,7 @@ func update_lod(camera: Camera3D, eye: Variant = null) -> void:
 		# whether the shell is drawn at all.
 		var air_strength := air.gate(body, distance, pixel, air_on, is_point)
 		# **Five things a body may draw, and each has its own switch**, all four read at the top of this function: the
-		# surface, the datum lattice it is built on, each cloud deck (whose switch `_update_decks` is handed, because it
+		# surface, the datum lattice it is built on, each cloud deck (whose switch `StoichonDeckStack.update` is handed, because it
 		# owns the maps too), the air's shell, and the point of light. **The sphere is a wireframe's subject only** —
 		# outside one the surface is the visible thing and a ball under it would only hide it.
 		# **A body with no surface draws no ground, because it has none.** Evert, 2026-11-02: *"You can hide it on
@@ -1545,7 +1329,7 @@ func update_lod(camera: Camera3D, eye: Variant = null) -> void:
 		if body.mesh == null:
 			continue
 		_publish_body_frame(body, camera, observer, pixel, air_strength)
-		_update_decks(body, distance, show_decks)
+		deck_stack.update(body, distance, show_decks)
 		# **The surface is a PATCH TREE, not a sphere at one level.** Evert, 2026-10-17: *"it suddenly
 		# switches to a higher density of triangles, but once only, and for the whole sphere"* — which is
 		# what one level per body is. `StoichonPatches` refines where the eye is and culls over the limb,
@@ -1619,7 +1403,7 @@ func close() -> void:
 	# **The deck's cache goes the same way, and for its own reason**: a refinement is a pool task (or a local
 	# device's dispatch), and the pool will not let a task outlive the engine. The bail goes up first so a 27 s
 	# bake stops at its next row rather than trading a crash for a hung exit.
-	_cloud_maps.close()
+	deck_stack.close()
 
 
 ## **Hand the surface maps a render-thread bake pass** — from `main.gd`, which owns the camera's compositor.
@@ -1731,151 +1515,6 @@ func _publish_body_frame(
 	air.frame(body, to_local * camera_basis, eye_model, sun_model, air_strength)
 
 
-## **A deck, per frame, per layer**: the eye in the deck's own frame, and the map it should be sampling.
-##
-## **Not the star** — that is `_face_bodies_at_star`'s, because it is a surface fact and every body needs it,
-## deck or no deck.
-##
-## **Publishing happens when a map lands, not every frame.** The threshold, the ramp gain and the detail
-## ladder's first octave are all measured off the map in hand, so they must move together and only when it
-## moves — the same rule the ground's materials follow. What changes every frame is the eye's position, which
-## is two uniform writes and no measurement at all.
-##
-## **The eye is handed over in the deck's model space**, divided by the top radius here, in double precision:
-## a deck node's model space is a unit sphere, so nothing astronomical ever reaches a `float`.
-func _update_decks(
-	body: StoichonSceneBody, distance: float, show_decks: bool
-) -> void:
-	if body.decks.is_empty():
-		return
-	# **One switch for this mechanism, and it reads no other one** — `show_decks = render.cloud_decks and not volume`
-	# made "turn the decks on" a lie. **Read by the caller and handed in**, because this runs once per body and the
-	# value cannot change within the frame.
-	if not show_decks:
-		for deck in body.decks:
-			deck.node.visible = false
-		return
-	# **No level to pick any more**: the deck's sphere IS the ground's mesh, so it is refined by the same walk that
-	# refines the surface under it, and there is no second tessellation to size (see `_build_decks`).
-	# **In the BODY's frame**, not the world's: `face_deck` compares this against model-space directions, so a body
-	# that is ever rotated (an axial tilt — see `StoichonSystemScene._build_rings`) would sample its own map from
-	# the wrong direction and its coverage would land where the planet is not.
-	for deck in body.decks:
-		# **Divided by the radius the deck's OWN points sit at**, because `eye_local` is compared against
-		# `length(p)` where `p` is a direction: `eye_radius < 1` is the test for being inside the deck's sphere. That
-		# radius is now exactly `radius + height` — the walk's own subdivision is under the error budget in pixels,
-		# so there is no sagitta to pad and no `shell_scale` to undo.
-		# **The base's light, every frame**, because the star's direction and the sky above the deck are what
-		# it is made of. Six uniform writes, and there is nothing to measure before doing them.
-		# The size law takes the distance to the CENTRE, because it subtracts the radius itself.
-		var texture := _cloud_maps.map(
-			body.id, deck.index, body.radius, deck.coverage, distance, deck.morphology,
-			deck.tau
-		)
-		var width := _cloud_maps.width_of(body.id, deck.index)
-		if width == deck.published_width:
-			continue
-		deck.published_width = width
-		# **A haze is drawn from the white texel, never from a map.** It has no field of its own to bake, and a
-		# baked one would give it the cream and brown fine bands it exists to span. Its structure is the latitude
-		# envelope published on its material; its opacity is `1 - e^-tau` on a uniform sheet.
-		if deck.haze:
-			var haze_gain := StoichonBodyRenderer.cloud_gain(deck.albedo, deck.palette, 1.0)
-			StoichonBodyRenderer.apply_cloud_map(
-				deck.material, StoichonBodyRenderer.white_texel(), 0, 0.0, haze_gain.value, 1.0, deck.tau
-			)
-			_publish_deck_shadow(body, deck, StoichonBodyRenderer.white_texel(), 0.0, 0)
-			continue
-		if texture == null or width <= 0:
-			# **A `FEATURELESS` body has no map to threshold**, so its coverage goes in as a veil with
-			# `threshold = 0` and the whole disc is cloud — the recipe's rule, and the reason a hazy world
-			# reads as a shroud rather than as an absent deck.
-			var veil := StoichonBodyRenderer.cloud_gain(deck.albedo, deck.palette, 1.0)
-			StoichonBodyRenderer.apply_cloud_map(
-				deck.material, StoichonBodyRenderer.white_texel(), 0, 0.0, veil.value, deck.coverage,
-				deck.tau
-			)
-			# **A uniform veil casts a uniform shadow**: a one-texel white map with `threshold = 0` is a single
-			# thickness everywhere, which is what a deck the model calls FEATURELESS actually is.
-			_publish_deck_shadow(body, deck, StoichonBodyRenderer.white_texel(), 0.0, 0)
-			continue
-		# **One mean for every layer**: the gain is fitted to the mean of what the deck actually draws, `R(tau)`.
-		# There used to be two paths — a tau layer fitted to its mean opacity and a ramp layer to its mean
-		# thickness — and two laws for one quantity is how the top ended up opaque while the base transmitted.
-		var mean := _cloud_maps.opacity_mean_of(body.id, deck.index)
-		var gain := StoichonBodyRenderer.cloud_gain(deck.albedo, deck.palette, mean)
-		var threshold := _cloud_maps.threshold_of(body.id, deck.index)
-		StoichonBodyRenderer.apply_cloud_map(
-			deck.material, texture, width, threshold, gain.value, 1.0, deck.tau
-		)
-		_publish_deck_shadow(body, deck, texture, threshold, width)
-
-
-## **The deck nearest the ground is the one that shadows it** — the LOWEST layer, not the highest.
-##
-## Evert, 2026-10-20: *"only the lowest deck should be casting shadows… the deck closest to the planet will
-## have the sharpest defined shadows."* A star is not a point: it subtends an angle, so a shadow's edge is a
-## penumbra that widens with the distance between the casting layer and the ground. The lever arm is
-## `height · tan(zenith)`, so a deck a few kilometres up smears every edge by a few kilometres while the deck
-## just overhead barely smears it at all. On Earth, with one deck, this changes nothing; it is the multi-deck
-## case it is written for.
-##
-## **Chosen by radius rather than by position in the stack**, because the rule is "closest to the planet" and
-## saying that directly cannot drift from how the stack happens to be ordered.
-func _shadowing_deck(body: StoichonSceneBody) -> StoichonSceneBody.Deck:
-	var lowest: StoichonSceneBody.Deck = null
-	var lowest_top := INF
-	for deck in body.decks:
-		var top := deck.height + deck.thickness
-		if top < lowest_top:
-			lowest_top = top
-			lowest = deck
-	return lowest
-
-
-## **One deck's own light, and — for the deck nearest the ground — the surface's shadow.**
-##
-## Two targets and two currencies, and which deck they belong to is the whole of it:
-##
-## - **the deck itself**, always, lit by its own slab: its own map, its own `deck.tau`;
-## - **the ground and the sea**, from the SHADOWING deck only.
-##
-## The lever arm is the deck's **top** above the surface: a shadow's offset is `height · tan(zenith)`, and
-## using the base would put every shadow a slab's thickness too close to its cloud.
-func _publish_deck_shadow(
-	body: StoichonSceneBody, deck: StoichonSceneBody.Deck, texture: Texture2D, threshold: float,
-	width: int
-) -> void:
-	# **No seed and no feature any more**: they existed for the shadow's own noise ladder, which is deleted — the
-	# shadow now thresholds the same map the deck draws, so it cannot be a different cloud from the one overhead.
-	#
-	# **EVERY deck is lit by ITS OWN slab** (2026-11-03), with its own map and its own column depth. This used to
-	# hand the shadowing deck's numbers to every deck material, which was invisible while a body had one deck and
-	# wrong the moment it had two: Earth's ice sheet — its own tau 0.2, 82% of the star transmitted — was darkened by
-	# the WATER deck's 2.30 and read as a heavy shadow it was not casting. Jupiter's and Saturn's ammonia decks were
-	# lit at their water decks' tau for the same reason, from the day their stacks existed.
-	#
-	# **Both targets take `deck.tau`**, the one number the deck's alpha is drawn with, so a base transmits exactly
-	# what the top's opacity withholds.
-	StoichonBodyRenderer.apply_deck_shadow(
-		deck.material, texture, width, threshold, deck.tau,
-		deck.height + deck.thickness, deck.height
-	)
-	# **The ground and the sea take the deck NEAREST THE GROUND, and only that one** — see `_shadowing_deck`. One
-	# shadow for the surface, because a star's penumbra widens with the lever arm and the deck overhead casts it.
-	if deck != _shadowing_deck(body):
-		return
-	# **Every material that draws this body's surface, not just the land.** Evert, 2026-11-03: *"Cloud decks are
-	# casting shadows on land, but not on the ocean."* The include is in both shaders and both compute
-	# `deck_shadow_present()`, but this publish handed the map to `body.mesh_material` alone — so the sea asked a
-	# question whose answer was never set, and drew in full sun under the same cloud as the shore beside it.
-	for material in [body.mesh_material, body.ocean_material]:
-		if material == null:
-			continue
-		StoichonBodyRenderer.apply_deck_shadow(
-			material, texture, width, threshold, deck.tau,
-			deck.height + deck.thickness, deck.height
-		)
 
 
 

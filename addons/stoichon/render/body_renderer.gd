@@ -158,6 +158,19 @@ static func point_material() -> StandardMaterial3D:
 	return material
 
 
+## **A node a body's geometry is drawn on**: named, given its material, and casting no shadow of its own — a
+## body's shadow is its star's job (`star_transmission.gdshaderinc`), not the engine's shadow map. The scene's
+## `_add_body_mesh` is this, and the air builds its shell through it too, so a shell and the ground it covers
+## cannot disagree about how a body's geometry is attached.
+static func mesh_node(parent: Node3D, material: Material, mesh_name: String) -> MeshInstance3D:
+	var node := MeshInstance3D.new()
+	node.name = mesh_name
+	node.material_override = material
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(node)
+	return node
+
+
 ## **The node a point of light is drawn on** — a camera-facing quad, sized to the disc it would have had and
 ## coloured by the body's radiance. Hidden until `update_lod` says otherwise.
 ##

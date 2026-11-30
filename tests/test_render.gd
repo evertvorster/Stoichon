@@ -890,9 +890,10 @@ func _test_the_air_is_drawn_only_where_its_ring_resolves(h, scene: StoichonSyste
 		"an airless body has no ring, so its air is never drawn")
 	h.check(StoichonLod.air_ring_pixels(earth_depth, 0.0, pixel) == 0.0,
 		"and a degenerate distance is zero rather than a division")
-	# **The call site, because a law nobody calls is decoration.** Read as source: the gate lives with the shells,
-	# which the scene owns — `main.gd` no longer knows the air exists (`air_shell.gdshader` is worn by the body).
-	h.check(FileAccess.get_file_as_string("res://addons/stoichon/system/system_scene.gd").contains(
+	# **The call site, because a law nobody calls is decoration.** Read as source: the gate moved with the shells
+	# into the air's own module, which is where it belongs — `main.gd` no longer knows the air exists
+	# (`air_shell.gdshader` is worn by the body).
+	h.check(FileAccess.get_file_as_string("res://addons/stoichon/atmosphere/air.gd").contains(
 		"StoichonLod.air_ring_pixels("),
 		"and the shell's gate is what uses it, so the air is not gated on a disc's size")
 

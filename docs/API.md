@@ -51,7 +51,7 @@ deliberate. Everything else is a feature, and the folder it lives in is its own.
 
 | feature | the files it is |
 |---|---|
-| **the air and the clouds** | content `content/{atmosphere,clouds,cloud_layer}.gd` · derivation `model/{atmosphere_model,cloud_model,cloud_band,cloud_field,cloud_gpu,cloud_maps}.gd` · drawing `atmosphere/{air_shell,body_deck}.gdshader` and `atmosphere/atmosphere_pass.gd`, with `render/{cloud_coverage,deck_shadow}.gdshaderinc` staying in `render/` because the ground and the sea include them · wiring `system_scene.gd` (`air_for_eye`, `near_deck`, `_derive_air`, `_build_decks`, `_publish_air`, `_update_decks`, `_shadowing_deck`, `_publish_deck_shadow`) and `scene_body.gd` (`air_shell`, `decks`, `Deck`) · switches `render.atmosphere_volume`, `render.cloud_decks`, `fog.gain` |
+| **the air and the clouds** | content `content/{atmosphere,clouds,cloud_layer}.gd` · derivation `model/{atmosphere_model,cloud_model,cloud_band,cloud_field,cloud_gpu,cloud_maps}.gd` · **the air itself** `atmosphere/air.gd` (`StoichonAir`: derive, shell, publish, gate, frame) · drawing `atmosphere/{air_shell,body_deck}.gdshader` and `atmosphere/atmosphere_pass.gd`, with `render/{cloud_coverage,deck_shadow}.gdshaderinc` staying in `render/` because the ground and the sea include them · the decks' wiring still in `system_scene.gd` (`_build_decks`, `_update_decks`, `_shadowing_deck`, `_publish_deck_shadow`, `near_deck`) and `scene_body.gd` (`decks`, `Deck`) · switches `render.atmosphere_volume`, `render.cloud_decks`, `fog.gain` |
 | **the ground** | `render/{body_surface,body_ocean,body_interior}.gdshader`, `render/body_renderer.gd`, and the surface set in `model/`: `surface_model`, `surface_field`, `surface_gpu`, `surface_distribution`, with their `.gdshaderinc`s |
 | **a ring** | `system/ring_model.gd`, `system/particle_cloud.gd`, `render/ring_view.gd`, `render/shaders/{ring_sheet,ring_splats}.gdshader` · wiring `_build_rings`, `_bake_ring_shadows`, `update_rings` |
 | **the star field** | `sky/{star_catalogue,star_sky}.gd`, `celestial/` (the dome and the deep-sky bands), `render/sky_stars.gdshader` |
@@ -584,6 +584,31 @@ dispatches the heights; `poll_publishes` collects them a frame later and hands t
 `_apply_offsets` moves them on a worker; `_finish_publish` builds the meshes. **One publish in flight per
 body**, enforced in `poll_patch_builds`. Reading those fields at publish time instead drew a newer lattice
 than the ground beside it, and a second publish over the same build nulled the sea until the ship moved.
+
+### `StoichonAir` — `RefCounted`
+
+`atmosphere/air.gd` — **the air, as one feature**: the marshalling of its derivation, the shell it wears, the
+band's two radii, the per-frame uniforms, and the resolution gate that decides whether a shell is worth drawing.
+Its own file because the air used to be built by `system_scene`, given its uniforms per frame by `system_scene`,
+gated on the LOD ring in `system_scene` and had its material made in `body_renderer` — four files knew about it,
+which is why replacing it touched 45.
+
+**It does not own the derivation** — `StoichonAtmosphereModel` is the law, in `system/model/` where the surface,
+the lighting, the framing and the tests can all reach it, and this class only fills a dictionary from it. **It
+does not own the sun either**: `_publish_body_frame` computes one sun, one frame, one writer for every material a
+body wears and hands the result in. A second inverse of the body's basis is how the air and the surface came to
+draw their terminators 20 degrees apart.
+
+| Member | |
+|---|---|
+| `SHELL_LEVEL` | **5** — the shell's own icosphere. Level 5 is 20,480 triangles and a facet dips 1 km below the band's outer radius between vertices, which at 100 km is one part in a thousand of density |
+| `status: String` | what the last build did, in words. A shell that quietly draws nothing looks exactly like a correct one |
+| `derive(body, materials, atmosphere_altitude, light: Vector2)` | writes `body.air` (the optics, in the one dictionary the shells and every material read) and `body.sky_top` — `shell_reach` floored by the framing's atmosphere altitude, because one authored altitude is right for exactly one body: 100 km is twelve scale heights over Earth and four over Jupiter |
+| `build(body)` | the shell node and its material, at `radius + sky_top`, scaled by that radius. **After `derive`** — before it `body.air` is empty and this builds nothing, which is a picture with no air rather than an error |
+| `band_inner(body) -> float` | **the band's floor**: the ground for a body that has one, the lowest cloud bottom for one that does not. A giant's deck bases are negative altitudes, so neither the datum nor a clamp against it will do |
+| `publish(body)` | the air on each material's own light path, at that material's altitude: the ground and the sea at 0, each deck at its own height (a cloud stays lit after the ground beside it has gone dark), the interior at its full depth |
+| `gate(body, distance, pixel, enabled, is_point) -> float` | **the air's own resolution, not the size of its disc** — `StoichonLod.air_ring_pixels` faded over 2–4 px. It sets `body.air_shell.visible` too, so a strength of zero and a hidden shell cannot disagree |
+| `frame(body, to_local, eye_model, sun_model, strength)` | the four per-frame uniforms, all in the body's model space |
 
 ### Derivation — `model/`
 

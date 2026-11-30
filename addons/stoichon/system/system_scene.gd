@@ -11,14 +11,9 @@ extends RefCounted
 ## to fly past or into, not somewhere to go.
 
 const Frame := preload("res://addons/stoichon/coordinate/frame.gd")
-## **How finely the air's shell is tessellated.** Its own icosphere at a fixed level, because a shell is a
-## sphere of constant radius and its only silhouette is the one at the limb: level 5 is 20,480 triangles and a
-## facet dips 1 km below the band's outer radius between vertices, which at 100 km is a density change of one
-## part in a thousand — invisible, where the patch walk's own selection was not.
 ## **How much further out the exit threshold sits than the entry**, so a crossing has hysteresis rather
 ## than flickering. The band's ceiling is the exit threshold, so the local unit has no step either side.
 const ORBITAL_EXIT_FACTOR := 1.2
-const AIR_SHELL_LEVEL := 5
 const FrameTree := preload("res://addons/stoichon/coordinate/frame_tree.gd")
 const TransitionRule := preload("res://addons/stoichon/coordinate/transition_rule.gd")
 const ScaleBody := preload("res://addons/stoichon/travel/scale_body.gd")
@@ -61,9 +56,9 @@ var _distributions := StoichonSurfaceDistribution.new()
 ## One call in per frame and one report out; the bodies are handed to it rather than reached for. See
 ## `StoichonScenePatches` for why it is a file of its own.
 var patches := StoichonScenePatches.new()
-## **The shell's handover, said once**, for the same reason the pass printed its own: a shell handed the wrong
-## eye or the wrong band draws air that looks plausible and is wrong, and no picture distinguishes them.
-var _air_shell_reported := false
+## **The air** — derived, built as a shell, published once and then per frame, and gated by its own
+## resolution. One call in per body per frame and nothing read back. See `StoichonAir`.
+var air := StoichonAir.new()
 ## **The baked cloud maps, one cache for the whole system** — keyed `(body, layer)`, so a stack is entries
 ## rather than a second cache. Unlike the surface's, this one stays open: it has no local `RenderingDevice` of
 ## its own beyond the one `StoichonCloudGpu` opens for a bake, and a deck refines on approach like the ground.
@@ -942,45 +937,11 @@ func _build_body(body: StoichonSceneBody) -> void:
 	)
 	body.point = StoichonBodyRenderer.add_point(body.node, body.name)
 	body.scale_body = ScaleBody.new(body.node, body.radius)
-	_derive_air(body)
+	air.derive(body, _materials(), _framing.atmosphere_altitude, _light_at(body))
 	_build_decks(body)
 	_build_interior(body)
-	_publish_air(body)
-	# **After `_derive_air`, because the shell is made of what that derives** — its optics and the band's
-	# outer radius (`sky_top`). Before it, `body.air` is empty and this silently builds nothing, which is a
-	# picture with no air rather than an error.
-	# **The air, as a shell at the top of its own band.** Evert, 2026-11-02: *"If a planet has an atmosphere, it
-	# gets at least one air volumetric shader."* One band today — ground to the atmosphere's top — with the deck's
-	# base as the next boundary to split on.
-	#
-	# **Its own icosphere, at level `AIR_SHELL_LEVEL`, never the patch walk.** A surface that must be visible
-	# everywhere cannot borrow a mesh whose coverage was selected for something else — the deleted shell rode the
-	# patch mesh and its horizon ended where the walk's selection did.
-	#
-	# The node's scale IS the band's outer radius, because the mesh is a unit sphere; nothing else about the node
-	# moves, and the shader works in the body's frame rather than in model space.
-	if not body.air.is_empty() and body.sky_top > 0.0:
-		var outer := body.radius + body.sky_top
-		# **The band's floor**: the ground for a body that has one, and the **lowest cloud bottom** for one that does
-		# not. Evert, 2026-11-02: *"I want to see the lowest cloud bottom on planets with no surface."* So the band
-		# reaches down THROUGH the stack rather than stopping at the top deck — every layer is then looked at through
-		# the same air, and the deck below a gap has air in front of it like the one above.
-		#
-		# A giant's deck bases are NEGATIVE altitudes (Saturn measures -5 km and -138 km), so neither the datum nor a
-		# clamp against it will do: clamping to `max(datum, cloud)` keeps the datum in exactly the case being fixed,
-		# and stopping at the highest cloud top leaves the lower decks with no air in front of them.
-		var inner := body.radius
-		if body.content == null or body.content.surface == null:
-			if not body.decks.is_empty():
-				inner = INF
-				for deck in body.decks:
-					inner = minf(inner, body.radius + deck.height)
-		body.air_shell_material = StoichonBodyRenderer.air_shell_material(
-			body.air, body.radius, outer, inner
-		)
-		body.air_shell = _add_body_mesh(body.node, body.air_shell_material, "%sAir" % body.name)
-		body.air_shell.mesh = StoichonIcosphere.mesh_at(AIR_SHELL_LEVEL)
-		body.air_shell.scale = Vector3.ONE * outer
+	air.publish(body)
+	air.build(body)
 
 	if not body.landable:
 		return
@@ -1190,62 +1151,6 @@ func near_deck(body: StoichonSceneBody, observer: Vector3) -> Dictionary:
 		"width": deck.published_width,
 	}
 
-
-## **The air's numbers, derived once per body**: its scattering coefficients, its heights, and the
-## dictionary every consumer of the air reads — the shells, the ocean's sky tint, and the decks' light path.
-##
-## **How tall it is, and why that is derived.** `SHELL_SCALE_HEIGHTS` scale heights, floored by the
-## framing's own atmosphere altitude — one authored altitude for the whole system is right for exactly one
-## body: 100 km is twelve scale heights over Earth and four over Jupiter, where the air is still 2% of
-## surface density at the top. `StoichonSystemScene.sky_reach()` then reads it, because the camera's far
-## plane has to reach the sky.
-##
-## **Nothing here draws anything.** The shells that draw the air (`air_shell.gdshader`, one per band) and every
-## material that applies it on the light's path are given these numbers, so there is one derivation and no
-## second sky.
-func _derive_air(body: StoichonSceneBody) -> void:
-	if body.content == null or body.content.atmosphere == null:
-		return
-	# The coefficients are evaluated at the body's equilibrium temperature, which is §3.6's first row
-	# and the only temperature there is. Named in StoichonAtmosphereModel, not guessed here.
-	var light := _light_at(body)
-	var temperature := StoichonAtmosphereModel.reference_temperature(
-		body.content, _materials(), light.x, light.y
-	)
-	var gravity := StoichonAtmosphereModel.surface_gravity(body.content)
-	var air_reach := StoichonAtmosphereModel.shell_reach(
-		body.content.atmosphere, _materials(), temperature, gravity
-	)
-	body.sky_top = maxf(air_reach, _framing.atmosphere_altitude)
-	# **The air's scattering numbers, derived once**, in the one dictionary the shells and the materials read. A
-	# second derivation on the draw side would be a second sky, and it is the numbers rather than the shader
-	# that decide what colour the air is. `sun_intensity` is `sky_scale(illuminance)` — the frame's own
-	# currency (`radiance / UNIT_LUX_PER_SR`), not lux.
-	body.air = {
-		"rayleigh": StoichonAtmosphereModel.rayleigh_coefficient(
-			body.content.atmosphere, _materials(), temperature
-		),
-		"rayleigh_scale_height": StoichonAtmosphereModel.scale_height(
-			body.content.atmosphere, _materials(), temperature, gravity
-		),
-		"absorption": StoichonAtmosphereModel.absorption_coefficient(
-			body.content.atmosphere, _materials(), temperature
-		),
-		# **The body's own aerosol**, scaled from Earth's — see `aerosol_coefficient`. The single number the
-		# shell marches and every material applies to the star's path, so the shroud and the light on the ground
-		# agree by construction.
-		"mie": StoichonAtmosphereModel.aerosol_coefficient(
-			body.content.clouds if body.content != null else null
-		),
-		"mie_scale_height": StoichonAtmosphereModel.MIE_SCALE_HEIGHT,
-		"mie_anisotropy": StoichonAtmosphereModel.MIE_ANISOTROPY,
-		"sun_intensity": StoichonAtmosphereModel.sky_scale(
-			StoichonStarLight.illuminance(StoichonStarModel.luminosity(
-				star().content if star() != null and star().content != null else null
-			), _light_at(body).y)
-		),
-		"temperature": temperature,
-	}
 
 
 ## **The cloud stack: one deck per layer the model places a level for.**
@@ -1514,12 +1419,7 @@ func update_sky(camera: Camera3D) -> void:
 func _add_body_mesh(
 	parent: Node3D, material: Material, mesh_name: String
 ) -> MeshInstance3D:
-	var mesh := MeshInstance3D.new()
-	mesh.name = mesh_name
-	mesh.material_override = material
-	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	parent.add_child(mesh)
-	return mesh
+	return StoichonBodyRenderer.mesh_node(parent, material, mesh_name)
 
 
 ## Hand every body the tessellation its angular size has earned, once a frame.
@@ -1602,8 +1502,9 @@ func update_lod(camera: Camera3D, eye: Variant = null) -> void:
 			# must take the same steps — extraction, the splat that stands in while it runs, and the wireframe.
 			advance_irregular(body, observer, camera, pixel, wireframe)
 			continue
-		# How much of the air this body's shell draws, from the gate below — read again when it is published.
-		var air_strength := 0.0
+		# How much of the air this body's shell draws — the air's own resolution gate, which also decides
+		# whether the shell is drawn at all.
+		var air_strength := air.gate(body, distance, pixel, air_on, is_point)
 		# **Five things a body may draw, and each has its own switch**, all four read at the top of this function: the
 		# surface, the datum lattice it is built on, each cloud deck (whose switch `_update_decks` is handed, because it
 		# owns the maps too), the air's shell, and the point of light. **The sphere is a wireframe's subject only** —
@@ -1632,23 +1533,6 @@ func update_lod(camera: Camera3D, eye: Variant = null) -> void:
 			body.ocean.visible = not is_point
 		if body.interior != null:
 			body.interior.visible = not is_point
-		if body.air_shell != null:
-			# **The gate is the AIR's own resolution, not the size of its disc.** The deleted shell had
-			# `shell_ring_pixels`; the march inherited the job and not the gate, and it took a flight 13.5 Gm
-			# from Jupiter to find out (Evert, 2026-10-25: *"we are drawing the atmosphere from way too far
-			# away, as it changes the albedo"*). The ring's width in pixels is the air's depth projected — the
-			# span over which the column, and so the picture, changes — and it fades over 2-4 px like every
-			# other ladder's boundary.
-			#
-			# **The fade is a STRENGTH, not a switch**: a shell that appeared at two pixels would pop, and the
-			# shell's own alpha is what a strength has to scale.
-			var ring := StoichonLod.air_ring_pixels(body.sky_top, distance, pixel)
-			air_strength = smoothstep(
-				StoichonLod.AIR_RING_FADE.x, StoichonLod.AIR_RING_FADE.y, ring
-			)
-			if not air_on:
-				air_strength = 0.0
-			body.air_shell.visible = not is_point and air_strength > 0.0
 		for deck in body.decks:
 			deck.node.visible = not is_point
 		# **A body too small to be a disc is its own light, and nothing else is drawn for it**: the surface,
@@ -1740,14 +1624,6 @@ func close() -> void:
 
 ## **Hand the surface maps a render-thread bake pass** — from `main.gd`, which owns the camera's compositor.
 ## Without one, every body keeps the map baked at scene build.
-## **The air's share of the star's light, at each material's own altitude** — once, here, because the
-## coefficients come from the body's composition and the levels from its condensation profile, and neither
-## changes while the game runs.
-##
-## **A deck is published at its own height, and that is the point of the altitude argument**: a tangent clears
-## the ground for a point above it, so a cloud at 1.4 km is still lit after the ground beside it has gone
-## dark, and is dim and orange while it is. Publishing zero to every layer would put a cloud's sunset at the
-## same instant as the ground's and take the geometry out of it.
 ## **The body's liquid, if it has one** — the material the sea is made of. `phase_of` is the derivation's own
 ## answer about the phase at this body's temperature and pressure, so Earth's water and Titan's methane are found by
 ## the same question rather than by a name.
@@ -1770,26 +1646,16 @@ func _liquid_material(body: StoichonSceneBody, luminosity: float, distance: floa
 	return null
 
 
-func _publish_air(body: StoichonSceneBody) -> void:
-	StoichonBodyRenderer.apply_air(body.mesh_material, body.air, 0.0)
-	if body.ocean_material != null:
-		StoichonBodyRenderer.apply_air(body.ocean_material, body.air, 0.0)
-	for deck in body.decks:
-		StoichonBodyRenderer.apply_air(deck.material, body.air, deck.height)
-	if body.interior_material != null:
-		# The air above the floor is the whole column down to it — it is the deepest thing on the body.
-		StoichonBodyRenderer.apply_air(body.interior_material, body.air, body.interior_depth)
-
 
 ## **The air's shell, per frame: where the eye is, where the star is, and how the frame is turned.**
 ##
 ## All three are in the BODY's own frame, because a GLSL float has ~7 digits and a body centre sits at 1.5e11 m;
-## the subtraction happens here, in double, and the shader only ever sees small numbers. `u_to_local` maps a
+## the subtraction happens in double here, and the shader only ever sees small numbers. `u_to_local` maps a
 ## fragment's VIEW space into that frame, which is what turns `normalize(VERTEX)` into the pixel's own ray —
 ## `body⁻¹ · camera`, the same composition `StoichonAtmospherePass.prepare()` does for a deck's map.
 ##
-## **This is not `_publish_air`'s job.** That one publishes what does not change — the optics, the band's radii
-## — once, at build. These three change whenever the ship turns.
+## **The uniforms are the air's and are written by `StoichonAir.frame`; what is computed here is the SUN**, and
+## that is deliberate — see the next comment. One writer for one sun, or the air and the surface disagree.
 ## **The frame a body's own geometry is in** — its node's basis, which since the tilts is the body's real pole, not
 ## the engine's +Y. Any quantity handed to model-space code (a patch direction, a vertex bin, a shader uniform)
 ## goes through here first, and so does anything coming back out.
@@ -1860,11 +1726,9 @@ func _publish_body_frame(
 		StoichonBodyRenderer.face_deck(
 			deck.material, eye_model / maxf(body.radius + deck.height, 1.0)
 		)
-	if body.air_shell_material != null:
-		body.air_shell_material.set_shader_parameter("u_to_local", to_local * camera_basis)
-		body.air_shell_material.set_shader_parameter("u_eye_local", eye_model)
-		body.air_shell_material.set_shader_parameter("u_sun_local", sun_model)
-		body.air_shell_material.set_shader_parameter("u_strength", air_strength)
+	# **The air's own uniforms**, in the same frame as everything else here: the eye, the star and the
+	# rotation, all in the body's model space, plus the gate's strength.
+	air.frame(body, to_local * camera_basis, eye_model, sun_model, air_strength)
 
 
 ## **A deck, per frame, per layer**: the eye in the deck's own frame, and the map it should be sampling.

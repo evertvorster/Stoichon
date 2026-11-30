@@ -53,7 +53,7 @@ deliberate. Everything else is a feature, and the folder it lives in is its own.
 |---|---|
 | **the air and the clouds** | content `content/{atmosphere,clouds,cloud_layer}.gd` · derivation `model/{atmosphere_model,cloud_model,cloud_band,cloud_field,cloud_gpu,cloud_maps}.gd` · **the air** `atmosphere/air.gd` (`StoichonAir`: derive, shell, publish, gate, frame) · **the decks** `atmosphere/decks.gd` (`StoichonDeckStack`: the stack's build, the map cache, the per-frame publish and the near-deck query) · **the fog** `atmosphere/fog.gd` (`StoichonFog`: the pass at the eye, and whether it is dispatched) · drawing `atmosphere/{air_shell,body_deck}.gdshader` and `atmosphere/atmosphere_pass.gd`, with `render/{cloud_coverage,deck_shadow}.gdshaderinc` staying in `render/` because the ground and the sea include them · state on the body: `air`, `sky_top`, `air_shell`, `air_shell_material`, `decks`, `Deck` · switches `render.atmosphere_volume`, `render.cloud_decks`, `fog.gain` |
 | **the ground** | `render/{body_surface,body_ocean,body_interior}.gdshader`, `render/body_renderer.gd`, and the surface set in `model/`: `surface_model`, `surface_field`, `surface_gpu`, `surface_distribution`, with their `.gdshaderinc`s |
-| **a ring** | `system/ring_model.gd`, `system/particle_cloud.gd`, `render/ring_view.gd`, `render/shaders/{ring_sheet,ring_splats}.gdshader` · wiring `_build_rings`, `_bake_ring_shadows`, `update_rings` |
+| **a ring** | the machine `system/scene_rings.gd` (`StoichonSceneRings`: the bands, their rock managers, the belts) · derivation `system/ring_model.gd`, `system/particle_cloud.gd` · drawing `render/ring_view.gd`, `render/shaders/{ring_sheet,ring_splats}.gdshader` · the frame call is `StoichonSystemScene.update_rings`, a one-line delegate that supplies the star, the light and the material table |
 | **the star field** | `sky/{star_catalogue,star_sky}.gd`, `celestial/` (the dome and the deep-sky bands), `render/sky_stars.gdshader` |
 | **the hub** | `system_scene.gd` — the wiring for **every** feature above, and the scene's own concerns (placement, the observer, the light, the public counts). It is neither a feature nor derivation, which is why one feature's diff lands in the same file as every other's |
 | **the tessellation's machine** | `system/scene_patches.gd` — `StoichonScenePatches`: the walk, the rebuild, the publish and the tree's counts. 660 lines that share nothing with the rest of the scene but a body's own patch members, moved out of the hub on 2026-11-30 |
@@ -649,6 +649,30 @@ depth therefore removed the fog from every pixel of sky, which inside a band is 
 | `status: String` | what the last frame did: `off`, `no air under the eye`, `no deck to be fogged by`, `above the deck`, or which body it is fogging |
 | `update(camera, system, observer)` | the query and the gate: the eye's air from `air_for_eye`, the top deck from `DeckStack.near_deck`, and `blend = 1` only when the eye is under the deck's top — **above it the pass is not dispatched at all**, because a ramp that is full at the base draws nothing up there |
 | `clear(camera)` | `blend = 0`: the pass returns before it builds a pipeline or a uniform set, so a frame with no fog costs nothing |
+
+### `StoichonSceneRings` — `RefCounted`
+
+`system/scene_rings.gd` — **the rings and the belts, as one machine**: the bands a system's content draws as
+sheets, the rock managers their spots become, and the sets of rocks that are populations rather than bodies.
+Everything is built once, because **a ring is one object seen from every angle** — its particles are generated
+in the planet's frame at build and never touched again, which is the opposite of the belt: a belt is a density
+and can only be seen where the observer is.
+
+**It is not yet a `rings/` directory, and that is deliberate.** The derivation (`StoichonRingModel`), a
+population's rocks (`StoichonParticleCloud`, `StoichonPopulationRocks`) and the view (`StoichonRingView`, in
+`render/`) are four more files; moving this one apart from them would be a folder that lies about where the
+feature lives. When the ring is next touched, they move together.
+
+| Member | |
+|---|---|
+| `ROCK_CANDIDATES` | **24** — how many spots a band offers as bodies at once, so the nearest rock can be marked before it resolves |
+| `views: Array[StoichonRingView]` | one per band, in content order, drawn as a sheet at `RING_PRIORITY` |
+| `bodies: Array[StoichonFragmentBodies]` | the body manager for each band's spots — the same lifecycle a moon has |
+| `belts`, `belt_populations`, `belt_parents` | the populations that are rock sets, in parallel arrays: **a belt is not drawn**, its marker is how a rock is found |
+| `status` | what the last build did, in words |
+| `build(content, bodies_list, star_body, scene)` | the bands, then the belts. `scene` is **untyped and passed in** for one thing only: `StoichonFragmentBodies` keeps the scene it belongs to, and typing it would make the two classes depend on each other at parse time |
+| `bake_shadows(star_body)` | once, with the engine's own two-circle law rather than a shadow map: a ring's shadow is static, and Evert, 2026-11-15: *"Saturn itself casts shadows on the rings."* |
+| `update(pixel, observer, camera, star_body, star_light, materials)` | the band's radiance per frame. The tint carries the **hue** and the bond albedo carries the **level**, so neither can drift from the composition; the illuminance goes through `StoichonRadiance.light_lux`, because the rings sat 2048× below the light that lit them until they did |
 
 ### Derivation — `model/`
 

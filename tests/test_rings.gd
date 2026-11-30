@@ -268,7 +268,7 @@ func _test_the_rings_encircle_the_equator(h, root: Node) -> void:
 		return
 	var saturn := scene.body_by_id("planet:saturn")
 	var band: StoichonPopulation = sol.population_by_id("population:ring_b")
-	var view := scene.rings[1]
+	var view := scene.rings.views[1]
 	var ring_normal := (view.global_transform.basis * Vector3(0.0, 0.0, 1.0)).normalized()
 	var planet_pole := saturn.node.global_transform.basis.y.normalized()
 	var derived := StoichonKepler.pole(saturn.content.orbit, saturn.content.axial_tilt)
@@ -388,7 +388,7 @@ func _test_the_shadow_is_the_planets(h, root: Node) -> void:
 	var scene := StoichonSystemScene.from_content(sol)
 	if scene == null or scene.build(root) == null:
 		return
-	h.check(scene.rings.size() == 3, "three bands are drawn (%d)" % scene.rings.size())
+	h.check(scene.rings.views.size() == 3, "three bands are drawn (%d)" % scene.rings.views.size())
 
 	var saturn := scene.body_by_id("planet:saturn")
 	var star := scene.star()
@@ -396,10 +396,10 @@ func _test_the_shadow_is_the_planets(h, root: Node) -> void:
 	var saturn_position := saturn.node.global_position
 	var to_star := (star_position - saturn_position).normalized()
 
-	for index in scene.rings.size():
-		var depth: float = scene.rings[index].shaded_fraction
+	for index in scene.rings.views.size():
+		var depth: float = scene.rings.views[index].shaded_fraction
 		h.check(depth > 0.02 and depth < 0.6,
-			"%s: %.0f %% of it is in Saturn's shadow" % [scene.rings[index].name, depth * 100.0])
+			"%s: %.0f %% of it is in Saturn's shadow" % [scene.rings.views[index].name, depth * 100.0])
 
 	# **The shadow falls where the geometry says**: a particle directly behind the planet, seen from the star,
 	# is in the umbra; one at right angles to the star's direction is not.
@@ -422,7 +422,7 @@ func _test_the_shadow_is_the_planets(h, root: Node) -> void:
 	# particles whose angle to the star is inside the caster's own angular radius is the number the bake must find.
 	var band_b := sol.population_by_id("population:ring_b")
 	var cloud_b := StoichonParticleCloud.of(band_b)
-	var view_b := scene.rings[1]
+	var view_b := scene.rings.views[1]
 	var inside := 0
 	var min_theta := INF
 	var beta := 0.0
@@ -459,7 +459,7 @@ func _test_the_band_is_one_draw(h, root: Node) -> void:
 	var scene := StoichonSystemScene.from_content(sol)
 	if scene == null or scene.build(root) == null:
 		return
-	var view := scene.rings[1]
+	var view := scene.rings.views[1]
 	var nodes := view.draw_nodes()
 	h.check(nodes.size() == 1, "a band is drawn once (%d node)" % nodes.size())
 	if nodes.size() == 1:
@@ -536,7 +536,7 @@ func _test_a_spot_becomes_a_rock_by_one_rule(h, root: Node) -> void:
 	var scene := StoichonSystemScene.from_content(sol)
 	if scene == null or scene.build(root) == null:
 		return
-	var view := scene.rings[1]
+	var view := scene.rings.views[1]
 	var band: StoichonPopulation = sol.population_by_id("population:ring_b")
 	var cloud := StoichonParticleCloud.of(band)
 	var pixel := StoichonLod.pixel_angle(70.0, 1080.0)
@@ -545,7 +545,7 @@ func _test_a_spot_becomes_a_rock_by_one_rule(h, root: Node) -> void:
 	# **In a band's mid-radius plane**: the nearest spot is offered whatever its size.
 	var middle := (band.semi_major_axis.x + band.semi_major_axis.y) * 0.5
 	var eye := view.global_transform * Vector3(middle, 0.0, 300000.0)
-	var pieces := view.pieces(eye, pixel, StoichonSystemScene.RING_ROCK_CANDIDATES)
+	var pieces := view.pieces(eye, pixel, StoichonSceneRings.ROCK_CANDIDATES)
 	h.check(pieces.size() >= 1, "the nearest spot is always a body (%d offered)" % pieces.size())
 	if pieces.size() > 0:
 		var first: Dictionary = pieces[0]
@@ -607,8 +607,8 @@ func _test_a_rock_is_a_body_that_sets_the_unit(h, root: Node) -> void:
 	if scene == null or scene.build(root) == null:
 		return
 	var band: StoichonPopulation = sol.population_by_id("population:ring_b")
-	var view := scene.rings[1]
-	var manager := scene.ring_bodies[1]
+	var view := scene.rings.views[1]
+	var manager := scene.rings.bodies[1]
 	var camera := Camera3D.new()
 	root.add_child(camera)
 	var pixel := StoichonLod.pixel_angle(70.0, 1080.0)
@@ -741,7 +741,7 @@ func _test_the_light_side_is_the_side_the_star_is_on(h, root: Node) -> void:
 		return
 	var saturn := scene.body_by_id("planet:saturn")
 	var centre := saturn.node.global_position
-	var view := scene.rings[1]
+	var view := scene.rings.views[1]
 	var band: StoichonPopulation = sol.population_by_id("population:ring_b")
 	var cloud := StoichonParticleCloud.of(band)
 	var star_position := scene.star().node.global_position
@@ -812,7 +812,7 @@ func _test_the_shader_is_told_the_two_vectors_it_multiplies(h, root: Node) -> vo
 		return
 	var saturn := scene.body_by_id("planet:saturn")
 	var centre := saturn.node.global_position
-	var view := scene.rings[1]
+	var view := scene.rings.views[1]
 	var star_position := scene.star().node.global_position
 
 	var camera := Camera3D.new()

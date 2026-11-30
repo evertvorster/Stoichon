@@ -59,6 +59,9 @@ var patches := StoichonScenePatches.new()
 ## **The air** — derived, built as a shell, published once and then per frame, and gated by its own
 ## resolution. One call in per body per frame and nothing read back. See `StoichonAir`.
 var air := StoichonAir.new()
+## **The rings and the belts** — the bands a system's content draws as sheets, the rock managers their
+## spots become, and the populations that are rocks rather than bodies. See `StoichonSceneRings`.
+var rings := StoichonSceneRings.new()
 ## **The cloud decks** — the stack a body's air condenses into, and the one cache of their baked maps. One
 ## call in per body per frame and one report out. See `StoichonDeckStack`.
 var deck_stack := StoichonDeckStack.new()
@@ -188,9 +191,10 @@ func build(parent: Node) -> StoichonSystemScene:
 	# `RenderingDevice` alive for the length of a session is both the teardown segfault and the risk
 	# `StoichonSurfaceDistribution.prepare()` exists to remove.
 	_distributions.close()
-	_build_rings()
-	_build_belts()
-	_bake_ring_shadows()
+	# **The rings and the belts, and then their shadows** — after the lighting, because a shadow is cast by the
+	# star. One call in: the content, the bodies, the primary and the scene whose body lifecycle a ring rock joins.
+	rings.build(content, bodies, star(), self)
+	rings.bake_shadows(star())
 	# **Every task added must be awaited before the engine goes away**, or the exit segfaults with no
 	# output at all — the pool has to free what the task allocated. A rebuild is milliseconds, so the join
 	# is one poll long.
@@ -202,136 +206,25 @@ func build(parent: Node) -> StoichonSystemScene:
 	return self
 
 
+## **The rings, once a drawn frame** — the eye's angle, the band's own radiance, and the few uniforms the shader
+## needs. The machine is `StoichonSceneRings`; this supplies the three things it may not go and find.
+func update_rings(pixel: float, observer: Vector3, camera: Camera3D = null) -> void:
+	rings.update(pixel, observer, camera, star(), star_light, _materials())
+
+
 ## **A ring is one object seen from every angle, so it is built whole** — its particles are generated in the
 ## planet's frame at build and never touched again. That is the opposite of the belt, which is a density and
 ## can only be seen where the observer is.
 ##
 ## Every ring also owns a body manager, so its spots become rocks through the same lifecycle a moon has.
-var rings: Array[StoichonRingView] = []
-var ring_bodies: Array[StoichonFragmentBodies] = []
-## **How many spots a ring offers as bodies at once** — Evert, 2026-11-15: *"when the nearest spot on the ring is
-## nearer than any of the other bodies, you can then check for and mark the next 24 rocks on the HUD."* Each one
-## is a rock: a node, a marker, a splat, and a scale body; the ones that resolve become geometry, and the rest
-## stay dots with names until they do.
-const RING_ROCK_CANDIDATES := 24
-var _ring_parents: Array[StoichonSceneBody] = []
-var _ring_probes: Array[StoichonSystemBody] = []
-
-## **Every population that is a set of rocks rather than a sheet** — the belt. A population's mechanism is
-## decided by one flag: `particle_count > 0` is a ring, and a ring is generated whole. Parallel arrays, as
-## the rings' are, plus the probe a rock's colour comes from if it is ever drawn.
-##
-## **A belt is not drawn.** Its rocks are 2.7 million km apart and a kilometre across, which is a thousandth
-## of a pixel at every distance the eye can be from one — and a `MultiMesh` position is `float32`, so a splat
-## at 3 x 10^11 m is quantised to 32 km and cannot line up with the body it stands in for. The HUD marker is
-## how a rock is found; a body is what is drawn when you arrive. Evert, 2026-11-23: *"I don't think we need to
-## display the splats at all, and just a marker on the HUD could be enough."*
-var belts: Array[StoichonPopulationRocks] = []
-var belt_populations: Array[StoichonPopulation] = []
-var belt_parents: Array[StoichonSceneBody] = []
 
 
-## **Every band whose content says it is a sheet**: a particle cloud, a view that draws it, and a body manager
-## for the spots that resolve into rocks.
-func _build_rings() -> void:
-	for population in content.populations:
-		if population.particle_count <= 0:
-			continue
-		var parent := body_by_id(population.parent_id)
-		if parent == null or parent.node == null:
-			push_warning("%s orbits '%s', which has no node" % [population.id, population.parent_id])
-			continue
-		# **A ring lies in its planet's equator**, which is now a derived thing: the parent is rotated to its
-		# pole, so the sheet is `UP` in the parent's own frame and a ring needs no axis of its own.
-		var cloud := StoichonParticleCloud.of(population)
-		var view := StoichonRingView.of(population, cloud, Vector3.UP)
-		parent.node.add_child(view)
-		rings.append(view)
-		var bodies := StoichonFragmentBodies.new(population, self)
-		bodies.name = "RingRocks_%s" % population.id.replace(":", "_")
-		parent.node.add_child(bodies)
-		ring_bodies.append(bodies)
-		_ring_parents.append(parent)
-		# **The particles are made of something**, and its bond albedo is what makes a ring of ice brighter than
-		# one of rock. A probe carries the composition to the same derivation a moon's colour takes, so there is
-		# no second palette. It needs a SURFACE and not just a layer: `bond_albedo` reads the coverage, and a body
-		# with none has an albedo of zero — which drew every ring black once.
-		var probe := StoichonFragmentBodies.content_for(population, "%s/particle" % population.id, 1.0)
-		var surface := StoichonSurface.new()
-		surface.coverage = population.composition.duplicate()
-		probe.surface = surface
-		_ring_probes.append(probe)
 
 
-## **Bake each band's shadow from its planet**, after the lighting exists so the star has a position. A ring's
-## shadow is static — the particles and the star do not move — so it is computed once with the engine's own
-## two-circle law rather than drawn with a shadow map. Evert, 2026-11-15: *"Saturn itself casts shadows on the
-## rings."*
-func _bake_ring_shadows() -> void:
-	var star_body := star()
-	if star_body == null or star_body.node == null:
-		return
-	var star_position := star_body.node.global_position
-	for index in rings.size():
-		var parent := _ring_parents[index]
-		if parent == null or parent.node == null:
-			continue
-		rings[index].bake_shadow(
-			star_position, parent.node.global_position, parent.radius, star_body.radius
-		)
 
 
-## **The rings, once a drawn frame**: the eye's angle, the band's own radiance, and the few uniforms the shader
-## needs. Everything else was baked.
-func update_rings(pixel: float, observer: Vector3, camera: Camera3D = null) -> void:
-	if rings.is_empty() or star_light == null:
-		return
-	var star_body := star()
-	if star_body == null or star_body.node == null:
-		return
-	var star_position := star_body.node.global_position
-	for index in rings.size():
-		var parent := _ring_parents[index]
-		if parent == null or parent.node == null:
-			continue
-		var centre := parent.node.global_position
-		var albedo := StoichonSurfaceModel.bond_albedo(_ring_probes[index], _materials())
-		# **The band's colour, derived like every other colour in the game**: the same material blend the surface
-		# uses, linearised, and scaled so its luminance is the bond albedo — so the tint carries the *hue* and the
-		# albedo carries the *level*, and neither can drift from the composition in `sol.tres`. A ring of ice is
-		# pale and warm because ice is; a ring of rock would be browner for the same reason.
-		var hue := StoichonSurfaceModel.color(_ring_probes[index], _materials()).srgb_to_linear()
-		var tint := hue * (albedo / maxf(hue.get_luminance(), 1.0e-4))
-		# **The same illuminance the light itself carries.** `light_intensity_lux` has been through
-		# `StoichonRadiance.light_lux` since the frame's radiance gain went in; the ring was still being handed the
-		# raw figure, so it sat 2048x below everything lit by that light — Saturn blazing while its rings were a
-		# scatter of grey points. Evert, 2026-11-21: *"Saturn itself is way brighter than its rings... the rings
-		# might have been left behind."*
-		#
-		# **The rings stay short of their calculated brightness on purpose**, and it is the dust that is missing
-		# rather than the arithmetic: the drawn particles carry ~2e-7 of a band's optical depth, so most of the
-		# reflected light has no rock to come from yet.
-		var illuminance := StoichonRadiance.light_lux(star_light.lux_at((centre - star_position).length()))
-		rings[index].planet_radius = parent.radius
-		rings[index].update(pixel, illuminance, tint, centre, star_position, observer, camera)
 
 
-## **Every population whose content is a set of rocks**: the set, placed once from the population's own floor.
-func _build_belts() -> void:
-	for population in content.populations:
-		if population.particle_count > 0:
-			continue
-		var parent_id := population.parent_id
-		if parent_id.is_empty():
-			var star_body := star()
-			parent_id = star_body.id if star_body != null else ""
-		var parent := body_by_id(parent_id)
-		if parent == null or parent.node == null:
-			push_warning("%s orbits '%s', which has no node" % [population.id, parent_id])
-			continue
-		belts.append(StoichonPopulationRocks.of(population))
-		belt_populations.append(population)
-		belt_parents.append(parent)
 
 
 func body_by_id(id: String) -> StoichonSceneBody:

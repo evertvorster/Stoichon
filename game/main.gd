@@ -774,18 +774,18 @@ func _place_observer_from_session() -> void:
 ## **A population is not a body**: it has no node, no frame and no geometry. The scene places its rocks once
 ## and draws them; what this file keeps is one place per population, for the travel unit and the readout.
 func _build_belt_spots() -> void:
-	for index in _system.belts.size():
+	for index in _system.rings.belts.size():
 		var spot := StoichonScaleBody.new(null, 0.0)
 		spot.solid = false
 		_rock_spots.append(spot)
 		_rock_near.append([])
-		var population := _system.belt_populations[index]
+		var population := _system.rings.belt_populations[index]
 		var manager := StoichonFragmentBodies.new(population, _system)
 		manager.name = "Fragments_%s" % population.id.replace(":", "_")
 		add_child(manager)
 		_fragment_bodies.append(manager)
 	# One place per band, kept alive for the session: the travel unit's reference near a ring.
-	for _ring in _system.rings:
+	for _ring in _system.rings.views:
 		var spot := StoichonScaleBody.new(null, 0.0)
 		spot.solid = false
 		_ring_spots.append(spot)
@@ -800,12 +800,12 @@ func _build_belt_spots() -> void:
 ## where it is belongs to the same clock as the ship it is slowing down.
 func _update_rock_sets() -> void:
 	var eye := _ship.global_position
-	for index in _system.belts.size():
-		var parent := _system.belt_parents[index]
+	for index in _system.rings.belts.size():
+		var parent := _system.rings.belt_parents[index]
 		if parent == null or parent.node == null:
 			continue
 		var here := parent.node.global_position
-		var near: Array[int] = _system.belts[index].nearest_n(eye - here, BODIES_PER_BELT, ROCK_REACH)
+		var near: Array[int] = _system.rings.belts[index].nearest_n(eye - here, BODIES_PER_BELT, ROCK_REACH)
 		_rock_near[index] = near
 		var spot := _rock_spots[index]
 		if near.is_empty():
@@ -814,9 +814,9 @@ func _update_rock_sets() -> void:
 			spot.name = ""
 		else:
 			var nearest := near[0]
-			spot.position = here + _system.belts[index].position_of(nearest)
-			spot.radius = _system.belts[index].diameter_of(nearest) * 0.5
-			spot.name = _system.belts[index].designation_of(nearest)
+			spot.position = here + _system.rings.belts[index].position_of(nearest)
+			spot.radius = _system.rings.belts[index].diameter_of(nearest) * 0.5
+			spot.name = _system.rings.belts[index].designation_of(nearest)
 	_sync_rocks()
 
 
@@ -827,7 +827,7 @@ func _update_rock_sets() -> void:
 ## it is replaced rather than mutated, and the version test is what keeps that from being a per-tick allocation.
 func _sync_rocks() -> void:
 	var version := 0
-	for manager in _fragment_bodies + _system.ring_bodies:
+	for manager in _fragment_bodies + _system.rings.bodies:
 		version = version * 31 + manager.version()
 	if version == _rocks_version:
 		return
@@ -852,7 +852,7 @@ func _sync_rocks() -> void:
 ## travel unit and the mesh all read this one list.
 func rocks() -> Array[StoichonSceneBody]:
 	var list: Array[StoichonSceneBody] = []
-	for manager in _fragment_bodies + _system.ring_bodies:
+	for manager in _fragment_bodies + _system.rings.bodies:
 		list.append_array(manager.rocks())
 	return list
 
@@ -874,11 +874,11 @@ func _update_rocks(eye: Vector3, pixel: float) -> void:
 		return
 	var rings_marked: Array[Dictionary] = []
 	for index in _fragment_bodies.size():
-		var parent := _system.belt_parents[index]
+		var parent := _system.rings.belt_parents[index]
 		if parent == null or parent.node == null:
 			continue
 		_fragment_bodies[index].update(
-			_system.belts[index].pieces(parent.node.global_position, _rock_near[index]),
+			_system.rings.belts[index].pieces(parent.node.global_position, _rock_near[index]),
 			eye, _camera, pixel, _system.wireframe
 		)
 	# **What else is near**, so a ring can tell whether it is what the ship is flying through. The system's own
@@ -886,9 +886,9 @@ func _update_rocks(eye: Vector3, pixel: float) -> void:
 	var other := INF
 	for body in _system_scale:
 		other = minf(other, body.surface_distance_to(eye))
-	for index in _system.rings.size():
-		var view := _system.rings[index]
-		var manager := _system.ring_bodies[index]
+	for index in _system.rings.views.size():
+		var view := _system.rings.views[index]
+		var manager := _system.rings.bodies[index]
 		# **The travel unit**: the nearest spot, as a place, updated in place — no node, nothing created.
 		var spot := view.nearest_spot(eye)
 		if not spot.is_empty() and index < _ring_spots.size():
@@ -947,7 +947,7 @@ func _update_markers(camera: Camera3D) -> void:
 				continue
 			context.append(body.node)
 			rock_nodes[body.node] = true
-	for manager in _system.ring_bodies:
+	for manager in _system.rings.bodies:
 		for body in manager.rocks():
 			if body.node == null:
 				continue

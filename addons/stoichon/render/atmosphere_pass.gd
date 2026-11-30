@@ -1,24 +1,35 @@
 class_name StoichonAtmospherePass
 extends CompositorEffect
-## **HALF RETIRED: the air march is dead, and the FOG is alive again.**
+## **THIS PASS DRAWS THE FOG, AND NOTHING ELSE. The air march was deleted on 2026-11-30.**
 ##
 ## The air is `air_shell.gdshader` — one shell per band, worn by the body, clipped at the frame's depth by the
 ## rasteriser's own buffer instead of by a post-transparent pass (2026-11-02, the third answer after the shell and
-## the skybox and neither of those). Everything in this file that marched air is unreachable with it.
+## the skybox and neither of those). The march that used to run here was already unreachable behind
+## `MARCHES_DECK = false`, and `atmosphere/unified` deleted the same march a day earlier: a second copy of a
+## mechanism nothing draws is the thing this project keeps paying for, so it is gone from `main` too.
 ##
-## **What still runs is the fog** — the medium at the eye, keyed to the deck's base and its own thickness, which a
+## **What runs is the fog** — the medium at the eye, keyed to the deck's base and its own thickness, which a
 ## per-pixel shell cannot express because it is what the camera is *sitting in* rather than a segment on a ray.
 ## Evert, 2026-11-03: *"Can we re-enable fog? We disabled it for reasons when doing the layered atmosphere shaders."*
 ## So the pass went back into the compositor for that alone, ahead of the exposure pass so the metre weighs the veil.
 ## `main.gd::_update_fog` feeds it, `blend = 1`, and the only numbers it uses are the deck's own (`params.deck`,
 ## `deck_radiance`, the cover map and the camera's altitude through the layer).
 ##
-## `march_deck`/`deck_span` are kept because a second air band at a deck's base will want them.
+## **What is still dead and deliberately still here**: the depth clip and its `inverse_projection`. It ends the
+## column at the real surface for a march that no longer runs, and it still decides which pixels are handed back
+## before the fog — so removing it is a behaviour change, and therefore a flight's decision rather than a
+## deletion's. The 68-float parameter block's air slots are read by nothing for the same reason they cannot be
+## dropped: the block's layout is the GDScript's marshalling, and moving it is interface surgery. Both are named
+## here so the next reader knows the dead weight is counted rather than forgotten.
 ##
-## **The atmosphere, as ONE volumetric march over the whole frame.**
+## The paragraphs below are the record of the march that was removed, kept because each one is a rule that cost a
+## flight to learn and several still bind what is left.
+##
+## **What the air became.**
 ##
 ## Evert, 2026-10-18: *"the atmosphere should be visible from outer space, so when a planet fills the
-## screen, we'll be marching the entire thing with the cloud layer in it."*
+## screen, we'll be marching the entire thing with the cloud layer in it."* — and the answer, once the shells
+## landed on 2026-11-02, was a shell per band on the body rather than a march over the frame.
 ##
 ## ## Why a pass and not a shell
 ##
@@ -32,26 +43,27 @@ extends CompositorEffect
 ## (an opaque deck can only show its thresholded silhouette, and nothing had proved it was translucent), so
 ## they were rebuilt from a clean slate as a volume of their own. What returned is a **segment**: the ray is
 ## walked front to back — haze, air, deck, air — with the boundaries from `StoichonCloudBand.spans()`, which
-## is what makes looking up from *below* a deck correct. `MARCHES_DECK` is false because the shell also draws
-## the deck from both sides and the air must not be split at radii nothing occludes; `march_deck`/`deck_span`
-## are kept for the next rung. **Measured at the 2026-10-18 baseline: 340 fps in flight**; the deck in the
-## march took it to 90, and that is the cost each rung has to earn back.
+## is what makes looking up from *below* a deck correct. **Measured at the 2026-10-18 baseline: 340 fps in
+## flight**; the deck in the march took it to 90, and that is the cost each rung has to earn back. The march,
+## its segment functions and `StoichonCloudBand.spans()`'s transcription with it are deleted — the law is still
+## in `StoichonCloudBand`, computed headlessly and tested, which is where it belongs.
 ##
-## ## The composite, and what it replaces
+## ## The composite
 ##
 ##     out = colour * transmittance + in_scatter * sun_intensity
 ##
 ## which is the same expression the surface shader was approximating on its own, per material, with the
 ## air's own numbers. **When this pass is on, those materials must not apply air of their own** —
-## one integral, one place.
+## one integral, one place. For the fog, `in_scatter` is the deck's own radiance and the transmittance is
+## `1 - share`.
 ##
 ## ## The rules this file has to obey, all of them learned in this project
 ##
 ## - It runs at `POST_TRANSPARENT` and **before** the exposure pass, so the meter measures the final frame.
 ## - The ground is the **frame's depth buffer**, unprojected — not the analytic sphere. See the ground clip in
-##   `march` for why that became necessary on 2026-11-01 and for the one discrimination it needs: the cloud writes
-##   depth too, so its own analytic crossing is what tells a translucent deck from opaque terrain. The sphere is
-##   still the fallback when no depth texture is available.
+##   the shader's `main` for why that became necessary on 2026-11-01. **It is now dead weight kept on purpose**
+##   (see the header): its only live effect is the early return it shares with the air test.
+##   The sphere is still the fallback when no depth texture is available.
 ## - The colour texture is a storage image written **in place**: one dispatch, no copy, no read-back.
 ## - The shader is compiled from a **source string**, so `#version` is the first line and there is no
 ##   `#[compute]` marker — that is Godot's file convention and glslang rejects it in a string.
@@ -65,10 +77,10 @@ extends CompositorEffect
 ## thing the shader does is test the ray against the atmosphere's sphere and **hand the pixel back
 ## untouched** when it misses. Empty space costs one dot product and a sqrt.
 
-## **The step budget is the SOURCE's, not this file's.** `I_STEPS = 16` and `J_STEPS = 8` are declared in
-## `SOURCE` below, and two GDScript constants claiming the same thing were dead the moment the shader took them
-## over — editing them changed nothing in the picture, which is worse than having no constant at all. Deleted.
-## They become a runtime value when the cloud volume returns, and then there is one place for them.
+## **The step budget went with the march.** `I_STEPS = 16` and `J_STEPS = 8` were the shader's, and two GDScript
+## constants claiming the same numbers were dead the moment the shader took them over — editing them changed
+## nothing in the picture, which is worse than having no constant at all. Both are now deleted with the march
+## they sized; the fog has no step budget.
 
 const BLOCK := 8
 
@@ -448,20 +460,10 @@ func _source() -> String:
 	return "#version 450\n" + SOURCE
 
 
-## **The march, in the same units as `glsl-atmosphere`** — Rye Terrell, wwwtyro.net, Unlicense — applied to
-## a ray from the eye instead of to a shell's fragment.
-##
-## It is a port of the deleted `body_atmosphere.gdshader`'s `sky_color` — the shell that held the sky
-## until the march replaced it on 2026-10-19, a note now in the vault's `Archive/` — and every hard-won
-## correction from it is carried across verbatim, because each was a bug that showed up as a wrong
-## picture:
-##
-## - the march **starts at the eye** (`max(span.x, 0)`), because from inside the air the near root is behind
-##   the camera and using it made the step size 8,000x too large;
-## - a planet hit must **exist and lie ahead** (`x <= y && x > 0`), because `ray_sphere`'s miss sentinel is
-##   the *positive* number 1e5 and `x > 0` alone accepted it;
-## - samples are **quadratically spaced** toward the eye, where the air is;
-## - the miss sentinel is compared, never tested for sign.
+## **The compute source: the fog, and the rejected test in front of it.** It carries the air sphere's rejection, the
+## datum and depth clips that decide which pixels are handed back, and then one texture read and one composite.
+## **Rye Terrell's `glsl-atmosphere` (wwwtyro.net, Unlicense) is where the deleted march's units came from** — it is
+## no longer code in here, and the note stays because the numbers in `prepare()` are still its numbers.
 const SOURCE := """layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(rgba16f, set = 0, binding = 0) uniform image2D color_image;
@@ -486,20 +488,6 @@ layout(set = 0, binding = 2) uniform sampler2D cover;
 // as an image: a depth attachment is not a storage image, and P1 measured that sampling is the only route in.
 layout(set = 0, binding = 3) uniform sampler2D depth_buffer;
 
-const int I_STEPS = 16;
-const int J_STEPS = 8;
-// **Does this pass draw the deck as a segment?** It does not — the shell draws it from both sides — so there is
-// nothing for the air to be ordered around, and splitting it at the deck's radii only loses the air inside that
-// span. One flag, because the split and the march are one mechanism.
-const bool MARCHES_DECK = false;
-
-// **The band laws, as literals.** `StoichonCloudBand` is the specification and computes their consequences
-// headlessly; the shader carries the numbers, which is the arrangement Cloud Volumes §4.3a states rather than a
-// second source of truth. Six samples per e-fold, and the stop at 1/100 gives `ceil(log(100) * 6) = 28` steps
-// whatever the chord — what makes the limb affordable, and the difference between a cloud and an opaque lid.
-const float SAMPLES_PER_OPTICAL_DEPTH = 6.0;
-
-const int DECK_STEP_LIMIT = 28;
 const float PI_F = 3.141592653589793;
 const float TAU_F = 6.283185307179586;
 // **The exact inverse of `StoichonCloudField.bake`** — and of `body_deck.gdshader`'s own `cloud_map_uv`, so
@@ -517,112 +505,6 @@ vec2 ray_sphere(vec3 origin, vec3 direction, float radius) {
 		return vec2(1e5, -1e5);
 	}
 	return vec2((-b - sqrt(d)) * 0.5, (-b + sqrt(d)) * 0.5);
-}
-
-// **The band's spans along this ray**, as distances from the eye — the region `base <= r <= top`, which a line
-// crosses TWICE when it dips below the base. `StoichonCloudBand.spans()` is this law and `tests/test_cloud_band.gd`
-// pins it on the five cases that were flown; this is its transcription.
-void deck_span(vec3 eye, vec3 ray, float top_r, float base_r,
-	out float lo0, out float hi0, out float lo1, out float hi1) {
-	lo0 = 0.0; hi0 = 0.0; lo1 = 0.0; hi1 = 0.0;
-	float tc = -dot(eye, ray);
-	float d2 = max(dot(eye, eye) - tc * tc, 0.0);
-	float outer_half = top_r * top_r - d2;
-	if (outer_half <= 0.0) {
-		return;
-	}
-	outer_half = sqrt(outer_half);
-	float base_half = base_r * base_r - d2;
-	if (base_half <= 0.0) {
-		lo0 = tc - outer_half;
-		hi0 = tc + outer_half;
-		return;
-	}
-	base_half = sqrt(base_half);
-	lo0 = tc - outer_half; hi0 = tc - base_half;
-	lo1 = tc + base_half;  hi1 = tc + outer_half;
-}
-
-// **ONE SEGMENT OF AIR**, front to back. Every segment carries its own transmittance and in-scatter, which is
-// the whole reason the deck can sit between two of them: the air below a deck and the air above it are the same
-// integral with a boundary, and the boundary is a deck radius, not a depth buffer.
-//
-// `depth_*` is cumulative along the view ray and is what the sun attenuation is built from; `seg_*` is this
-// segment's own path and is what its transmittance comes from.
-void march_air(float t0, float t1, float phase_r, float phase_m, int steps,
-		vec3 eye, vec3 ray, vec3 sun, inout float depth_r, inout float depth_m,
-		inout vec3 T, inout vec3 L) {
-	float span = t1 - t0;
-	float seg_r = 0.0;
-	float seg_m = 0.0;
-	vec3 sum_r = vec3(0.0);
-	vec3 sum_m = vec3(0.0);
-	for (int i = 0; i < I_STEPS; i++) {
-		if (i >= steps) break;
-		// Quadratically spaced toward the eye, where the air is.
-		float f0 = float(i) / float(steps);
-		float f1 = float(i + 1) / float(steps);
-		float a0 = t0 + span * f0 * f0;
-		float a1 = t0 + span * f1 * f1;
-		float step_size = a1 - a0;
-		vec3 position = eye + ray * (a0 + step_size * 0.5);
-		float height = length(position) - params.radii.x;
-		float step_rayleigh = exp(-height / params.rayleigh.w) * step_size;
-		float step_mie = exp(-height / params.mie.y) * step_size;
-		depth_r += step_rayleigh;
-		depth_m += step_mie;
-		seg_r += step_rayleigh;
-		seg_m += step_mie;
-		float sun_step = ray_sphere(position, sun, params.radii.y).y / float(J_STEPS);
-		float sun_depth_rayleigh = 0.0;
-		float sun_depth_mie = 0.0;
-		float s = 0.0;
-		for (int j = 0; j < J_STEPS; j++) {
-			float sun_height = length(position + sun * (s + sun_step * 0.5)) - params.radii.x;
-			sun_depth_rayleigh += exp(-sun_height / params.rayleigh.w) * sun_step;
-			sun_depth_mie += exp(-sun_height / params.mie.y) * sun_step;
-			s += sun_step;
-		}
-		vec3 attenuation = exp(-(params.mie.x * (depth_m + sun_depth_mie)
-			+ (params.rayleigh.xyz + params.absorption.xyz)
-				* (depth_r + sun_depth_rayleigh)));
-		sum_r += step_rayleigh * attenuation;
-		sum_m += step_mie * attenuation;
-	}
-	L += T * (phase_r * params.rayleigh.xyz * sum_r + phase_m * params.mie.x * sum_m) * params.mie.w;
-	T *= exp(-(params.mie.x * seg_m + (params.rayleigh.xyz + params.absorption.xyz) * seg_r));
-}
-
-// **ONE SEGMENT OF DECK**, the same way: its own transmittance and in-scatter, so the air after it is
-// attenuated by it and nothing has to be reordered later.
-void march_deck(float lo, float hi, vec3 eye, vec3 ray, inout vec3 T, inout vec3 L) {
-	int steps = max(int(round(ceil((hi - lo) * params.deck.y * SAMPLES_PER_OPTICAL_DEPTH))), 1);
-	steps = min(steps, DECK_STEP_LIMIT);
-	float step_length = (hi - lo) / float(steps);
-	for (int i = 0; i < DECK_STEP_LIMIT; i++) {
-		if (i >= steps) break;
-		vec3 p = eye + ray * (lo + step_length * (float(i) + 0.5));
-		// **A filtered pyramid, not level 0.** A ray running along the layer sweeps more than one texel per screen
-		// row, so a point sample aliases into bands on the texel grid. This is a compute shader, so there are no
-		// derivatives to pick a level with: the footprint comes from the step itself — one step's length in texels
-		// of a map whose width covers TAU at this radius.
-		float texel_arc = TAU_F * params.deck.x / max(params.eye_model.w, 1.0);
-		float lod = clamp(log2(max(step_length / texel_arc, 1.0)), 0.0, 12.0);
-		float field = textureLod(cover, cloud_map_uv(normalize(params.to_model * normalize(p))), lod).r;
-		// **Luminance is height**: this column's cloud reaches `top` above the base, so a sample above it is in
-		// clear air and the lateral edge is a taper rather than a cut.
-		float top = params.deck.w * clamp(
-			(field - params.deck.z) / max(1.0 - params.deck.z, 1.0e-4), 0.0, 1.0
-		);
-		// Uniform through the slab and soft at the top. `1 - smoothstep(a, b, x)` and not the descending form:
-		// GLSL leaves `smoothstep` undefined when `edge0 >= edge1`.
-		float density = top > 0.0
-			? 1.0 - smoothstep(0.72, 1.0, (length(p) - params.deck.x) / top)
-			: 0.0;
-		float alpha = 1.0 - exp(-density * params.deck.y * step_length);
-		L += T * params.deck_radiance.rgb * alpha;
-		T *= 1.0 - alpha;
-	}
 }
 
 void main() {
@@ -686,11 +568,6 @@ void main() {
 	// Evert, 2026-11-01: *"if you are outside of the atmosphere looking in, it behaves a certain way, and
 	// when you are in the atmosphere looking out, it behaves in another"* — one pass drawing both halves
 	// after the frame is why: every part of the air landed in front of whatever had been drawn.
-	// **No surface on this pixel: the whole column belongs to the sky shader**, which has already drawn it behind the
-	// geometry. What this pass still owes such a pixel is the FOG — a medium at the eye, over the entire view — so
-	// it is a flag rather than a return. Returning here (as the first version did) silently confined the fog to the
-	// pixels that had geometry, which is every pixel except the ones it is most visible on.
-	bool has_surface = scene_depth > 0.0;
 	{
 		vec4 unprojected = params.inverse_projection * vec4(pixel_uv * 2.0 - 1.0, scene_depth, 1.0);
 		float surface_distance = length(unprojected.xyz / max(abs(unprojected.w), 1.0e-9));
@@ -705,22 +582,7 @@ void main() {
 	if (end <= start) {
 		return;
 	}
-	float span_length = end - start;
 
-	vec3 sun = params.sun_direction.xyz;
-	float mu = dot(ray, sun);
-	float mumu = mu * mu;
-	float gg = params.mie.z * params.mie.z;
-	float phase_rayleigh = 3.0 / (16.0 * PI_F) * (1.0 + mumu);
-	float phase_mie = 3.0 / (8.0 * PI_F) * ((1.0 - gg) * (mumu + 1.0))
-		/ (pow(1.0 + gg - 2.0 * mu * params.mie.z, 1.5) * (2.0 + gg));
-
-	// **THE ORDERED WALK.** Front to back: the haze at the eye, then whichever of air and deck this ray meets,
-	// in radius order. The deck is not a surface over which the air is painted — it is a SEGMENT, with the air
-	// below it in front and the air above it behind, which is the one thing this pass could never do while the
-	// deck was a shell composited before the pass ran. Below a deck looking up, that is the whole difference.
-	float depth_r = 0.0;
-	float depth_m = 0.0;
 	vec3 T = vec3(1.0);
 	vec3 L = vec3(0.0);
 
@@ -757,90 +619,8 @@ void main() {
 		T *= 1.0 - share;
 	}
 
-	// **The segment split exists ONLY to order the air around a deck the pass draws.** Evert, 2026-10-21, flying:
-	// *"Flying up and down through the 3km split point, I still see the bit of fogginess swapping from bottom to
-	// top, and back again... one of the values we calculate is not properly split at the splitting point,
-	// absorption or scattering... something does not carry over properly."*
-	//
-	// It was the air itself. `march_deck()` is not called — the shell draws the deck from both sides — but the walk
-	// still cut the air at the deck's two radii and skipped that interval, so **the air inside the slab was never
-	// integrated below the split**, while above it `radii.w` is zero and the air is one continuous column.
-	// Crossing the top therefore added ~1,600 m of air (Earth) to the integral in one step: a haze that moves as
-	// you pass through. **And the same hole was the Venus banding** — the skipped span is bounded by the deck's
-	// radii, so near the limb it runs to ~88 km and is chopped per screen row, which is exactly what a band on the
-	// horizon is.
-	//
-	// The rule: a segment structure and the thing it exists to order must switch together. Nothing in this pass
-	// occludes the air, so the air is one segment and the split is not computed at all.
-	//
-	// **Where the split will go when a deck IS marched (Evert, 2026-10-21): the TOP only.** *"Since the texture we
-	// are mapping against is on the top layer, I don't think we need to split the air at the bottom as well... for
-	// now we can just hang stuff like the fog gradient and maybe some other future things off of it."* So the base
-	// radius stays a published value — the fog's gradient and the column profile read it — but it is not a boundary
-	// the picture switches on.
-	float b_lo[2];
-	float b_hi[2];
-	int b_count = 0;
-	if (MARCHES_DECK && params.radii.w > 0.0) {
-		// **The air march only where there is a surface.** A sky pixel's column is the sky shader's; this pass
-	// owes it the fog above and nothing else. The fog and the composite stay outside this block.
-	if (has_surface) {
-	float lo0, hi0, lo1, hi1;
-		deck_span(eye, ray, params.radii.z, params.deck.x, lo0, hi0, lo1, hi1);
-		if (hi0 > max(lo0, start)) {
-			b_lo[b_count] = max(lo0, start);
-			b_hi[b_count] = min(hi0, end);
-			if (b_hi[b_count] > b_lo[b_count]) {
-				b_count += 1;
-			}
-		}
-		if (hi1 > max(lo1, start) && b_count < 2) {
-			b_lo[b_count] = max(lo1, start);
-			b_hi[b_count] = min(hi1, end);
-			if (b_hi[b_count] > b_lo[b_count]) {
-				b_count += 1;
-			}
-		}
-	}
-
-	// The air's share of the step budget, so a deck in the way does not multiply the cost of the sky.
-	float band_length = 0.0;
-	for (int k = 0; k < 2; k++) {
-		if (k < b_count) {
-			band_length += b_hi[k] - b_lo[k];
-		}
-	}
-	float air_length = max((end - start) - band_length, 1.0);
-	float cursor = start;
-	for (int k = 0; k < 2; k++) {
-		if (k >= b_count) break;
-		if (b_lo[k] > cursor) {
-			int steps = max(int(round(float(I_STEPS) * (b_lo[k] - cursor) / air_length)), 2);
-			march_air(cursor, b_lo[k], phase_rayleigh, phase_mie, min(steps, I_STEPS),
-				eye, ray, sun, depth_r, depth_m, T, L);
-		}
-		// **ALWAYS**, including from inside the band. Evert, 2026-10-20: the deck vanished between 1.5 km and 3 km
-		// — the band's own altitude range — while he was in clear air looking at a distant cloud. The cause was
-		// this guard: inside the band the pass drew only the fog, and the shell was faded out, so nothing drew
-		// the deck. The shell cannot carry that case anyway: it is the body's own patch mesh, so it only covers
-		// what the ground's LOD covers, and a cloud near the horizon falls outside it. The mesh is a picture for
-		// when you are outside; inside, the cross-section along the ray is the honest one, and it needs no mesh.
-		// **NO DECK IS MARCHED ON THIS BRANCH.** The shell draws it from both sides, so the pass contributes the
-		// air and the fog only — one cloud, one mechanism, and any difference between the top view and the bottom
-		// view is then a property of the texture or the geometry rather than of two different renderers.
-		cursor = b_hi[k];
-	}
-	if (cursor < end) {
-		int steps = max(int(round(float(I_STEPS) * (end - cursor) / air_length)), 2);
-		march_air(cursor, end, phase_rayleigh, phase_mie, min(steps, I_STEPS),
-			eye, ray, sun, depth_r, depth_m, T, L);
-	}
-
-	}
-
-	// **One composite, in order.** The air is no longer a single factor applied to a finished frame; it is a
-	// sequence of segments whose boundaries are the deck's own radii, so what is behind the deck is dimmed by
-	// the air behind it and not by the air in front.
+	// **One composite.** What is behind the fog is dimmed by it and what it scatters is added; the air itself is
+	// the shells' business, above this pass.
 	vec3 color = mix(here.rgb, T * here.rgb + L, params.frame.w);
 	// **Not clamped to 1.0**: this writes linear HDR and the tonemap downstream decides what is white.
 	imageStore(color_image, pixel, vec4(color, here.a));

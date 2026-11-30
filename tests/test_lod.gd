@@ -407,7 +407,7 @@ func _test_the_scene_applies_it(h, root: Node) -> void:
 ## Put the camera at the distance where a body's silhouette is `screen_radius` pixels across.
 ## **A publish must describe the build that produced it, not the latest request.**
 ##
-## `_request_patch_build` overwrites its request members **before** it returns early on an in-flight build, so a
+## `StoichonScenePatches.request_patch_build` overwrites its request members **before** it returns early on an in-flight build, so a
 ## deferred request must never be read back by the publish of the build it deferred behind. Everything the publish
 ## needs — the origin, the selection, whether the arrays are lines — therefore travels WITH the arrays, written on
 ## the worker beside them.
@@ -433,13 +433,13 @@ func _test_a_publish_describes_its_own_build(
 	var finer := earth.patch_triangles
 
 	# The first build: SOLID, for the selection current now.
-	scene._request_patch_build(earth, false)
+	scene.patches.request_patch_build(earth, false)
 	# **A newer selection arrives while it is in flight**, and then a second request asking for LINES. The request
 	# returns early and — on the old code — overwrote the members the publish would read.
 	var coarse: Array = earth.patch_chunks.duplicate()
 	coarse.resize(maxi(coarse.size() - 1, 1))
 	earth.patch_chunks = coarse
-	scene._request_patch_build(earth, true)
+	scene.patches.request_patch_build(earth, true)
 	# Settle on the BUILD handshake alone, **without `await_patch_builds`**: that also runs the walk, whose fresh
 	# selection would replace `coarse` and make this test not test anything (measured — it passed on the mutant
 	# because a walk had re-selected the ground underneath it).
@@ -447,7 +447,7 @@ func _test_a_publish_describes_its_own_build(
 		while earth.patch_task != -1 \
 				and not WorkerThreadPool.is_task_completed(earth.patch_task):
 			OS.delay_usec(200)
-		scene._poll_patch_builds()
+		scene.patches.poll_patch_builds(scene.bodies)
 		if earth.patch_task == -1 and earth.patch_arrays_chunks == earth.patch_chunks:
 			break
 

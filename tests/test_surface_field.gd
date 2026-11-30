@@ -123,7 +123,7 @@ func _test_plan(h) -> void:
 	var amplitude := 8919.0
 	var heights := PackedFloat32Array([sea, sea, -1.0, 1.0])
 	var before := points.duplicate()
-	StoichonSystemScene.offset_vertices(points, directions, heights, sea, amplitude)
+	StoichonScenePatches.offset_vertices(points, directions, heights, sea, amplitude)
 	# **A centimetre, not a micron**: the heights are a `PackedFloat32Array` — the kernel writes floats — so 0.825
 	# arrives as 0.82499998 and an 8.9 km amplitude turns that into 1e-4 m. The law is exact; the input is float32.
 	h.check_near(points[0].length(), 6.371e6,
@@ -152,7 +152,7 @@ func _test_plan(h) -> void:
 	var barren := before.duplicate()
 	var floor := -1.0
 	var field_heights := PackedFloat32Array([floor, floor, -0.5, 0.5])
-	StoichonSystemScene.offset_vertices(barren, directions, field_heights, floor, amplitude)
+	StoichonScenePatches.offset_vertices(barren, directions, field_heights, floor, amplitude)
 	h.check_near(barren[0].length(), 6.371e6,
 		"on a barren body the lowest ground sits ON the datum, unclamped", 0.01)
 	h.check_near(barren[2].length(), 6.371e6 + 0.5 * amplitude,

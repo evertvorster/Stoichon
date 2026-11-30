@@ -169,7 +169,7 @@ func run(h, root: Node) -> void:
 
 ## **A scene, on a real device, publishes the sea with the ground.** This is the shape the game runs: a walk,
 ## a build, a heights DISPATCH, a collect a frame later, an offset on the pool, then the publish. Every other
-## test of the publish happens headlessly, where there is no device and `_begin_publish` takes the immediate
+## test of the publish happens headlessly, where there is no device and `StoichonScenePatches._begin_publish` takes the immediate
 ## path — which is why a sea that only the staged path loses could ship.
 ##
 ## Evert, 2026-11-23: *"the ocean was absent for a long time while I was stationary. The second I started

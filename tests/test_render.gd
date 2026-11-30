@@ -903,7 +903,7 @@ func _test_the_air_is_drawn_only_where_its_ring_resolves(h, scene: StoichonSyste
 ## on copies of it. However, we don't need to draw the displacement map on to it when the planet has no surface."*
 ##
 ## Two halves, and both are asserted because either alone leaves the fault: the **displacement scale** (`amplitude`,
-## which the worker's translation and `_cover_angle`'s basin term both read) and the **shader's own field**, which is
+## which the worker's translation and `StoichonScenePatches.cover_angle`'s basin term both read) and the **shader's own field**, which is
 ## what had been painting terrain on a ball that is really the top of an atmosphere.
 func _test_a_body_without_a_surface_has_no_field(h, scene) -> void:
 	# Typed explicitly: `body_by_id` returns a Variant, so `:=` here is the `INFERENCE_ON_VARIANT` error.

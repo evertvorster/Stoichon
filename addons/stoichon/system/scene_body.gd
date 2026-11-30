@@ -213,7 +213,7 @@ var patch_arrays_wireframe := false
 ## **The heights kernel's input, prepared on the worker that built the arrays.** A direction per vertex
 ## (`(vertex + patch_arrays_origin).normalized()`) and those directions packed as the kernel's float32
 ## `vec4` triples — 5 ms of the main thread's frame at 52 000 vertices, and a pure function of data the
-## build task already has. Empty when the body has no surface plan. See `StoichonSystemScene._prepare_heights`.
+## build task already has. Empty when the body has no surface plan. See `StoichonScenePatches._prepare_heights`.
 var patch_directions := PackedVector3Array()
 var patch_input := PackedByteArray()
 ## **A publish waiting on the device, then on its vertices being moved.** Three stages, one per field:

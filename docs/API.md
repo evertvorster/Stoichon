@@ -55,7 +55,8 @@ deliberate. Everything else is a feature, and the folder it lives in is its own.
 | **the ground** | `render/{body_surface,body_ocean,body_interior}.gdshader`, `render/body_renderer.gd`, and the surface set in `model/`: `surface_model`, `surface_field`, `surface_gpu`, `surface_distribution`, with their `.gdshaderinc`s |
 | **a ring** | `system/ring_model.gd`, `system/particle_cloud.gd`, `render/ring_view.gd`, `render/shaders/{ring_sheet,ring_splats}.gdshader` · wiring `_build_rings`, `_bake_ring_shadows`, `update_rings` |
 | **the star field** | `sky/{star_catalogue,star_sky}.gd`, `celestial/` (the dome and the deep-sky bands), `render/sky_stars.gdshader` |
-| **the hub** | `system_scene.gd` — 90 functions in one file, and the wiring for **every** feature above. It is neither a feature nor derivation, which is why one feature's diff lands in the same file as every other's |
+| **the hub** | `system_scene.gd` — the wiring for **every** feature above, and the scene's own concerns (placement, the observer, the light, the public counts). It is neither a feature nor derivation, which is why one feature's diff lands in the same file as every other's |
+| **the tessellation's machine** | `system/scene_patches.gd` — `StoichonScenePatches`: the walk, the rebuild, the publish and the tree's counts. 660 lines that share nothing with the rest of the scene but a body's own patch members, moved out of the hub on 2026-11-30 |
 
 **The air's and the clouds' files are not only theirs, and that is a dependency rather than a slip.**
 `cloud_coverage.gdshaderinc` and `deck_shadow.gdshaderinc` are included by `body_surface.gdshader` and
@@ -475,7 +476,7 @@ have no derived mass yet, so a moon of one stands still.
 | `scale_bodies() -> Array[StoichonScaleBody]` | every body, for the travel unit |
 | `conditions_at(position) -> Dictionary` | **what it is like where the observer is**, for the body whose surface is nearest: `{body, altitude, gravity, pressure, temperature}` (metres, m/s², pascals, kelvin). **Gravity is at the EYE** (`GM/r²` at the distance from the body's centre, so 1,000 km up reads 7.3 m/s² on Earth against 9.8 on the ground), while the air's own laws keep the SURFACE gravity because they are the body's. Pressure and temperature come from `StoichonAtmosphereModel.conditions_at`, so the surface temperature, lapse rate and scale height are derived from the two inputs this scene can be trusted with rather than assembled by the caller. An airless body answers pressure 0 rather than dropping the reading; `body` is null when nothing is near |
 | `meshes() -> Array[MeshInstance3D]` | every body's mesh, for the hide debug key |
-| **A patch publish is four stages** | `_begin_publish` captures **everything the publish will draw** — the arrays, the origin, the sea, the interior, the sphere, each deck with its own origin, and the heights input — into one record, then dispatches the heights; `_poll_publishes` collects them a frame later and hands the vertices to the pool; `_apply_offsets` moves them on a worker; `_finish_publish` builds the meshes. **One publish in flight per body**, enforced in `_poll_patch_builds`. Everything is captured because a build that lands mid-publish writes those same fields: reading them at publish time drew a newer lattice than the ground beside it, and a second publish over the same build nulled the sea until the ship moved |
+| **A patch publish is four stages** | the pipeline's (`StoichonScenePatches`) — see the section below |
 | `ship_start() -> Vector3` | the system's start position |
 | `star() -> StoichonSceneBody` | |
 | `update_sky(camera) -> void` | points the sky at the camera, hands it the depth and the gain, and re-sums the ambient when the depth changes. Called once a frame |
@@ -483,7 +484,9 @@ have no derived mass yet, so a moon of one stands still.
 | `StoichonLuminance.shadow_fraction(point, star, caster, caster_radius, star_radius) -> float` | **how much of the star a point can see**: 1 in full light, 0 in the umbra, the fraction of the star's disc the caster does not cover, from two circles on the sky (the star's angular radius, the caster's, the angle between them). Partial overlap is the penumbra, which falls out. **The engine's shadow law, and there are no shadow maps in it.** A ring bakes it per particle — see `StoichonRingView.bake_shadow` |
 | `body_luminance(body, observer, star_position) -> float` | **what the eye sees of a body**, lux/sr: `illuminance · albedo · lambert_phase(α) / π`. The gathering is here; **the expression itself is `StoichonLuminance.disc_luminance`**, so the number the point of light is coloured by has one home |
 | `_place_point(…)` | sizes and colours a body's point of light. **It carries the body's whole flux into the pixel once the disc is under one**: `min(1, pi * r_px^2)`, the disc's share of the pixel's solid angle — the same term `sky_stars.gdshader` carries as `lux / d_omega`. Without it a receding body keeps its full surface brightness instead of fading as `1/d^2` (a body at 0.077 px is ~170x over the law), and with it a distant planet lands in the same currency as the star field, which is where it is judged. **It applies no exposure at all** — `StoichonExposurePass` scales the finished frame, which covers the splat and every disc together, and a second application would be one too many. It used to be applied by hand here because an `unshaded` material receives none of Godot's per-path baking, and the flight test that found that is in `Lighting and Exposure` |
-| `triangles() -> int` | triangles the bodies and points are currently drawn with — the instrument for "the picture is unchanged and so is the cost", which means the policy is not being consulted |
+| `triangles() -> int` | triangles the bodies and points are currently drawn with — the instrument for "the picture is unchanged and so is the cost", which means the policy is not being consulted. Read from `patches` |
+| `patches: StoichonScenePatches` | **the patch pipeline** — the walk, the rebuild, the publish and the tree's counts. See the section below |
+| `await_patch_builds(rounds := 8) -> void` | drain the pool's patch work; `build` connects it to `tree_exiting` and a headless test calls it to settle. The loop is `patches.await_builds` |
 
 **The projection is `StoichonLod`'s** — `pixel_angle()`, `angular_radius()`, `screen_radius_pixels()` and
 `POINT_TIER_SCREEN_RADIUS`, each with the reasoning that produced it. **The per-body level law is gone**
@@ -546,6 +549,41 @@ Worst case over any altitude inside the air is `sqrt(2) * sqrt(outer^2 - planet^
 km**. With the surface range's 200 km default the sky was drawn above 29° of elevation and everything
 from there down to the horizon fell outside the plane and drew nothing: a black ring around the
 observer, gone one frame up where the range changes.
+
+### `StoichonScenePatches` — `RefCounted`
+
+`system/scene_patches.gd` — **the patch pipeline: which triangles a body wears, how they become arrays, and
+how those arrays land on its mesh.** Its own file because it is 660 lines that share nothing with the rest of
+the scene but a body's own patch members, and every change to it used to land in `system_scene.gd` beside
+every other feature's wiring.
+
+**It owns** the selection handshake, the pool tasks that select and merge, the heights device and the offset
+that reads it, the tint in force, and the tree's counts (`triangles`, `chunks`, `deepest` — reported through
+`StoichonSystemScene`'s own `triangles()`/`chunks()`/`deepest_level()`). **It does not own** the bodies, their
+nodes, or when any of this runs: `update_lod` decides that once a frame and hands the body list in. **The
+bodies are passed, not stored**, so there is no reference back into the scene and no `RefCounted` cycle.
+
+| Member | |
+|---|---|
+| `request_walk(body, distance, direction, pixel, epsilon, wireframe, cover, facet_angle)` | asks for a selection; the walk itself is `StoichonPatches.select` on a pool thread |
+| `cover_angle(body, distance) -> float` | **how far a body's selection has to reach** — the union over the ground, its basins and every deck that is drawn |
+| `request_patch_build(body, lines)` | ask for a rebuild of the selection already published. Deferred behind an in-flight build rather than queued: the result is seen to be stale and starts the next |
+| `poll_walks(bodies)` | the main thread's half of a walk, once a frame: publish the selection and ask its rebuild in the same frame |
+| `poll_patch_builds(bodies)` | the arrays become a mesh, and the body starts drawing it |
+| `poll_publishes(bodies, force := false)` | collect a dispatch that has had a frame, hand the vertices to the pool, publish when that lands. `force` collects immediately — for a headless test with no frames to give |
+| `await_builds(bodies, rounds := 8)` | bounded `while`-poll over the whole handshake; what `StoichonSystemScene.await_patch_builds` delegates to |
+| `publish_surface_flags(bodies, flat)` | the debug tint and the `flat` mode, written only when one of them moves |
+| `count_drawn_triangles(bodies) -> int` | what is actually drawn this frame, and the tree's own numbers with it |
+| `static offset_vertices(points, directions, heights, sea, amplitude)` | the one operation a translated surface is: each vertex moved along its own direction by its own height |
+| `close()` | frees the heights device — its own `RenderingDevice`, so its own lifetime |
+
+**A publish is four stages, and everything is captured because a build can land mid-publish.**
+`_begin_publish` captures **everything the publish will draw** — the arrays, the origin, the sea, the
+interior, the sphere, each deck with its own origin, and the heights input — into one record, then
+dispatches the heights; `poll_publishes` collects them a frame later and hands the vertices to the pool;
+`_apply_offsets` moves them on a worker; `_finish_publish` builds the meshes. **One publish in flight per
+body**, enforced in `poll_patch_builds`. Reading those fields at publish time instead drew a newer lattice
+than the ground beside it, and a second publish over the same build nulled the sea until the ship moved.
 
 ### Derivation — `model/`
 

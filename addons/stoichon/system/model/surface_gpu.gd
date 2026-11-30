@@ -181,7 +181,7 @@ func heights(plan_data: StoichonSurfaceField.Plan, directions: PackedVector3Arra
 ##
 ## **This cannot be a `PackedVector3Array.to_byte_array()`.** That array is 24 bytes per element in this
 ## build (`real_t` is double) and the kernel reads 32-bit floats, so the downcast is a loop someone has to
-## pay for; `StoichonSystemScene._prepare_heights` pays it on a worker.
+## pay for; `StoichonScenePatches._prepare_heights` pays it on a worker.
 static func pack_directions(directions: PackedVector3Array) -> PackedByteArray:
 	if directions.is_empty():
 		return PackedByteArray()

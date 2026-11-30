@@ -10,6 +10,7 @@ that is what `Notes/Projects/Programming/Stoichon/Where to read.md` maps.
 | Section | What is in it |
 |---|---|
 | [The addon](#the-addon) | `plugin.cfg`/`plugin.gd`, and why nothing depends on the plugin being on |
+| [Where a feature lives](#where-a-feature-lives) | the file map: what each feature is made of, what is derivation and must not move, and where the wiring is |
 | [Update rule](#update-rule) | this file changes in the same commit as the interface, and an on-disk format is interface |
 | [Coordinate frames](#coordinate-frames) | `StoichonFrame`, the one-way transition rules, the frame tree |
 | [Travel unit](#travel-unit) | speed derived from the distance to the nearest body, and the motion it is carried by |
@@ -31,6 +32,39 @@ that is what `Notes/Projects/Programming/Stoichon/Where to read.md` maps.
 `addons/stoichon/plugin.cfg` and `plugin.gd` are the Godot plugin entry point, so Godot can enable
 the addon in the editor. The engine's classes are global by `class_name`, so nothing in the game
 depends on the plugin being switched on.
+
+## Where a feature lives
+
+**A feature is one place, and its boundary is a test: delete the directory and the rest still
+compiles and runs, with that feature absent.** The air and the clouds are the only feature built that
+way so far — `addons/stoichon/atmosphere/` on `atmosphere/unified`, one `StoichonSky` handed one call a
+frame — and it exists because the shell-and-deck version it replaces could not say where it ended:
+removing it touched **45 files and 6,603 lines**, with the drawing split across four directories and
+the wiring in `system_scene.gd`.
+
+**Two things are not features and must not move into one.** The **derivation** (`system/model/`) is
+content in and numbers out — no nodes, no shader that draws — which is what makes it testable
+headlessly, and what lets the surface, the lighting and the framing read the air without importing a
+renderer. The **tessellation** (`render/icosphere.gd`, `patches.gd`, `lod.gd`) is borrowed by every
+feature: a cloud deck IS the ground's own patch array scaled to its level, and that identity is
+deliberate. Everything else is a feature, and the folder it lives in is its own.
+
+| feature | the files it is |
+|---|---|
+| **the air and the clouds** | content `content/{atmosphere,clouds,cloud_layer}.gd` · derivation `model/{atmosphere_model,cloud_model,cloud_band,cloud_field,cloud_gpu,cloud_maps}.gd` · drawing `render/{air_shell,body_deck}.gdshader`, `render/{cloud_coverage,deck_shadow}.gdshaderinc`, `render/atmosphere_pass.gd` · wiring `system_scene.gd` (`air_for_eye`, `near_deck`, `_derive_air`, `_build_decks`, `_publish_air`, `_update_decks`, `_shadowing_deck`, `_publish_deck_shadow`, `_capture_decks`) and `scene_body.gd` (`air_shell`, `decks`, `Deck`) · switches `render.atmosphere_volume`, `render.cloud_decks`, `fog.gain` |
+| **the ground** | `render/{body_surface,body_ocean,body_interior}.gdshader`, `render/body_renderer.gd`, and the surface set in `model/`: `surface_model`, `surface_field`, `surface_gpu`, `surface_distribution`, with their `.gdshaderinc`s |
+| **a ring** | `system/ring_model.gd`, `system/particle_cloud.gd`, `render/ring_view.gd`, `render/shaders/{ring_sheet,ring_splats}.gdshader` · wiring `_build_rings`, `_bake_ring_shadows`, `update_rings` |
+| **the star field** | `sky/{star_catalogue,star_sky}.gd`, `celestial/` (the dome and the deep-sky bands), `render/sky_stars.gdshader` |
+| **the hub** | `system_scene.gd` — 90 functions in one file, and the wiring for **every** feature above. It is neither a feature nor derivation, which is why one feature's diff lands in the same file as every other's |
+
+**The air's and the clouds' files are not only theirs, and that is a dependency rather than a slip.**
+`cloud_coverage.gdshaderinc` and `deck_shadow.gdshaderinc` are included by `body_surface.gdshader` and
+`body_ocean.gdshader`, because a cloud's shadow is the *image* of the same cloud: the ground's own
+light is decided by the clouds' field and optical depth. `noise.gdshaderinc` is shared the same way,
+between the ground's field and the clouds'. And `body_renderer.gd` builds the deck's and the air's
+materials (`deck_material`, and `air_shell_material` for the shell) — the same file the ground's own
+material comes from. So "the air is one directory" is true only once the shadow and the materials go
+with it; until then the binding is real, and it belongs in this map rather than hidden by a folder.
 
 ## Update rule
 

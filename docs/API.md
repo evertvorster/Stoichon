@@ -36,11 +36,20 @@ depends on the plugin being switched on.
 ## Where a feature lives
 
 **A feature is one place, and its boundary is a test: delete the directory and the rest still
-compiles and runs, with that feature absent.** The air and the clouds are the first feature being
-moved to that shape — their drawing lives in `atmosphere/` since 2026-11-30, and the wiring follows —
-and the reason it did not, before, is that the shell-and-deck version could not say where it ended:
-removing it touched **45 files and 6,603 lines**, with the drawing split across four directories and
-the wiring in `system_scene.gd`.
+compiles and runs, with that feature absent.** The air and the clouds are the first feature that took
+that shape — `atmosphere/` holds their machinery and their drawing since 2026-11-30 — and the reason it
+did not, before, is that the shell-and-deck version could not say where it ended: removing it touched
+**45 files and 6,603 lines**, with the drawing split across four directories and the wiring in
+`system_scene.gd`.
+
+**What came out, and what did not.** The machines that were not the scene's left it: the patch pipeline
+(`StoichonScenePatches`), the air, the decks, the fog and the rings (`StoichonSceneRings`), and with them
+1,300 of the hub's 2,906 lines. **The rest stays, and that is settled** — Evert, 2026-11-30, on extracting
+orbits and the presentation getters as well: *"I wonder if there is any point in bringing those out."* A
+`Scene` that is a facade plus the things that genuinely are the scene is the goal; a scene dissolved into
+fourteen machines that each hold a reference to the others is not. Placement, the observer's frames, the
+star's light, the derived public queries and the presentation getters are the scene's own answers, and
+they stay with it.
 
 **Two things are not features and must not move into one.** The **derivation** (`system/model/`) is
 content in and numbers out — no nodes, no shader that draws — which is what makes it testable
@@ -55,7 +64,8 @@ deliberate. Everything else is a feature, and the folder it lives in is its own.
 | **the ground** | `render/{body_surface,body_ocean,body_interior}.gdshader`, `render/body_renderer.gd`, and the surface set in `model/`: `surface_model`, `surface_field`, `surface_gpu`, `surface_distribution`, with their `.gdshaderinc`s |
 | **a ring** | the machine `system/scene_rings.gd` (`StoichonSceneRings`: the bands, their rock managers, the belts) · derivation `system/ring_model.gd`, `system/particle_cloud.gd` · drawing `render/ring_view.gd`, `render/shaders/{ring_sheet,ring_splats}.gdshader` · the frame call is `StoichonSystemScene.update_rings`, a one-line delegate that supplies the star, the light and the material table |
 | **the star field** | `sky/{star_catalogue,star_sky}.gd`, `celestial/` (the dome and the deep-sky bands), `render/sky_stars.gdshader` |
-| **the hub** | `system_scene.gd` — the wiring for **every** feature above, and the scene's own concerns (placement, the observer, the light, the public counts). It is neither a feature nor derivation, which is why one feature's diff lands in the same file as every other's |
+| **the hub** | `system_scene.gd` — 2,906 lines on 2026-11-30, **1,606 after the split**. It is the scene: content into frames and nodes, placement and orbits, the observer's frames, the star's light, the derived public queries (`conditions_at`, `air_for_eye`, `sky_reach`, `body_luminance`) and the presentation getters. It calls every feature above and owns none of their machinery — a feature's diff lands here only when its *build order* or its inputs change |
+| **not brought out, and settled** | placement and orbits (`_place_bodies`, `_position_of`, `_phase_offset`, `add_body`, `_add_orbital_frame`, 138 lines), the observer's frame placement, and the presentation getters. They are the scene's own answers rather than a mechanism that could be handed to a caller. A `rings/` directory is the same call: `ring_model`, `particle_cloud`, `ring_view` and the two shaders move together with `StoichonSceneRings` when the ring is next touched, not before |
 | **the tessellation's machine** | `system/scene_patches.gd` — `StoichonScenePatches`: the walk, the rebuild, the publish and the tree's counts. 660 lines that share nothing with the rest of the scene but a body's own patch members, moved out of the hub on 2026-11-30 |
 
 **The air's and the clouds' files are not only theirs, and that is a dependency rather than a slip.**

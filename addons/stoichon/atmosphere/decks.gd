@@ -5,7 +5,7 @@ extends RefCounted
 ##
 ## **What it owns:** the stack's build (`build`, from a body's air and its content layers), the system-wide
 ## baked-map cache (`maps`), the shadow one deck casts on the ground and the light each deck's base receives
-## (`update`), and `near_deck` — the numbers the fog pass needs for the deck the eye is inside or under.
+## (`update`), and `deck_at` — the numbers the fog pass needs for whichever deck the eye is inside.
 ##
 ## **What it does not own, and must not take:**
 ##
@@ -142,8 +142,8 @@ func build(body: StoichonSceneBody, materials: StoichonMaterialTable, light: Vec
 				body.node, deck.material, "%sDeck%d" % [body.name, index]
 			)
 			body.decks.append(deck)
-	# **Highest first, which is the order every reader assumes** — `near_deck` and the fog take `decks[0]` for
-	# "the deck overhead". A haze is built AFTER the stack it sits on, so the append order is not that order.
+	# **Highest first, because that is the order every reader assumes**: the stack is drawn top-down, and a haze
+	# is built AFTER the stack it sits on, so the append order is not that order.
 	body.decks.sort_custom(func(a: StoichonSceneBody.Deck, b: StoichonSceneBody.Deck) -> bool:
 		return a.height > b.height)
 
@@ -355,24 +355,38 @@ func _publish_deck_shadow(
 		)
 
 
-## **The deck the near regime can draw, as the retired `StoichonAtmospherePass` wants it** — or `{}` when
-## there is nothing to draw, which is the honest answer for a body with no deck, a layer with no thickness, or
-## a map that has not landed. Nothing reads it today: the deck's own base is the boundary the second shell will
-## split on, and this is where that boundary's numbers already are.
+## **The deck the EYE IS INSIDE**, as `StoichonFog` wants it — or `{}` when the eye is in no deck's slab, which
+## is the honest answer for clear air, a body with no deck, a haze (which has no thickness by design), or a map
+## that has not landed.
+##
+## **Inside, not nearest, and not the top one.** The fog is the medium at the eye: it exists where the camera is
+## *in* cloud. This used to take `decks[0]` — the highest — which worked on a one-deck Earth and silently stopped
+## working on 2026-11-03 when Earth gained its ice sheet at 7.7 km: flying into the cumulus at 1.4 km prepared the
+## fog for the ice sheet, `eye_altitude` came out −6,300 m, and the shader's own gate refused it. Every deck is
+## reachable now, because every deck is asked on its own slab.
+##
+## **A haze is skipped and cannot be anything else**: its thickness is zero (a veil has no depth to state), so no
+## eye can be inside it. Its fog, if it should have one, is a different mechanism.
 ##
 ## **The material is the source, not a second copy of it.** Threshold, gain and colour are what the shell is
 ## drawing with this frame, fitted to the map it is sampling, so reading them back is what stops the slab and
 ## the shell from disagreeing about the same cloud. The extinction comes from the same law the test asserts
 ## (`StoichonCloudBand.extinction`) over the air's own derived scale height.
-##
-## **The top layer only, and that is this rung's named limit.** The near regime is live inside or just under
-## the top deck, where a lower deck is seen through the gaps of the one above — so the stack arrives with a
-## sampler array and a per-deck loop, not before.
-func near_deck(body: StoichonSceneBody, observer: Vector3) -> Dictionary:
+func deck_at(body: StoichonSceneBody, observer: Vector3) -> Dictionary:
 	if body == null or body.decks.is_empty() or body.air.is_empty():
 		return {}
-	var deck: StoichonSceneBody.Deck = body.decks[0]
-	if deck.material == null or deck.node == null or deck.thickness <= 0.0:
+	# **The altitude is measured from the BODY's centre**, the same origin the shader's `eye_altitude` uses (the
+	# pass hands it `air["centre"]`), so the deck this chooses and the slab the shader reasons about are one.
+	var eye_radius := observer.distance_to(body.position)
+	var deck: StoichonSceneBody.Deck = null
+	for candidate in body.decks:
+		if candidate.material == null or candidate.node == null or candidate.thickness <= 0.0:
+			continue
+		var base := body.radius + candidate.height
+		if eye_radius >= base and eye_radius <= base + candidate.thickness:
+			deck = candidate
+			break
+	if deck == null:
 		return {}
 	var cover = deck.material.get_shader_parameter("cover")
 	if cover == null or deck.published_width <= 0:

@@ -34,6 +34,7 @@ func run(h, root: Node) -> void:
 	_test_the_deck_goes_live(h, scene, root)
 	_test_the_deck_casts_a_shadow(h, scene)
 	_test_the_cameras_own_column(h, scene)
+	_test_the_fog_fits_the_deck_the_eye_is_in(h, scene)
 	_test_the_fog_ramp(h, scene, root)
 	_test_the_map_carries_a_pyramid(h)
 	_test_the_ramp_gain(h)
@@ -525,7 +526,7 @@ func _test_the_cameras_own_column(h, scene: StoichonSystemScene) -> void:
 	# **Straight up means the BODY's pole**, which is its orbit's normal tilted by its axial tilt — Earth's is
 	# 23.44 degrees off the engine's +Y, and a test that used +Y would be sampling a different latitude.
 	var sub_camera: Vector3 = centre + earth.node.global_transform.basis.y * (earth.radius + 2000.0)
-	var data := scene.deck_stack.near_deck(earth, sub_camera)
+	var data := scene.deck_stack.deck_at(earth, sub_camera)
 	h.check(not data.is_empty(), "the deck publishes the fog's lookup")
 	var eye_model: Vector3 = data["eye_model"]
 	h.check_near(eye_model.length(), earth.radius + 2000.0,
@@ -534,9 +535,60 @@ func _test_the_cameras_own_column(h, scene: StoichonSystemScene) -> void:
 		"pointing at the camera's own column: straight up over the sub-camera point")
 
 	# Off to one side, the direction must follow — a lookup that ignored the camera would not move.
-	var moved := scene.deck_stack.near_deck(earth, centre + Vector3(0.3, 0.9, 0.2).normalized() * (earth.radius + 2000.0))
+	var moved := scene.deck_stack.deck_at(earth, centre + Vector3(0.3, 0.9, 0.2).normalized() * (earth.radius + 2000.0))
 	h.check(moved["eye_model"].normalized().dot(eye_model.normalized()) < 0.99,
 		"and it moves with the camera rather than staying put")
+
+
+## **The fog is a medium at the EYE, so it is the deck the eye is inside** — whichever one that is.
+##
+## This is the fault Evert reported on 2026-11-30: *"fog does not trigger when I fly into the clouds on earth."*
+## `deck_at` used to take `decks[0]`, the HIGHEST, which was right on a one-deck Earth and silently wrong from
+## 2026-11-03, when Earth gained the ice sheet the `DEPOSITION` levels put at the tropopause: flying into the
+## cumulus at 1.4 km prepared the fog for the ice at 7.7 km, `eye_altitude` came out −6,300 m, and the shader's
+## own `eye_altitude > 0.0` gate refused it — a pass that was dispatched, armed, and drew nothing.
+##
+## So the checks are geometric and use each deck's own derived numbers: the water deck's slab, the ice sheet's, and
+## the clear air between them, which must be fogged by neither.
+func _test_the_fog_fits_the_deck_the_eye_is_in(h, scene: StoichonSystemScene) -> void:
+	var earth := scene.body_by_id("planet:earth")
+	if earth == null or earth.decks.size() < 2:
+		h.check(false, "Earth has a stack of two to sit the eye inside")
+		return
+	var ice: StoichonSceneBody.Deck = earth.decks[0]
+	var water: StoichonSceneBody.Deck = earth.decks[1]
+	var centre := earth.position
+	var up := earth.node.global_transform.basis.y.normalized()
+
+	var in_water := scene.deck_stack.deck_at(
+		earth, centre + up * (earth.radius + water.height + water.thickness * 0.5)
+	)
+	h.check(not in_water.is_empty(), "an eye inside the water deck is fogged by it")
+	h.check_near(float(in_water.get("base_radius", 0.0)), earth.radius + water.height,
+		"and it is THAT deck's base, not the ice sheet above it", 0.5)
+
+	var in_ice := scene.deck_stack.deck_at(
+		earth, centre + up * (earth.radius + ice.height + ice.thickness * 0.5)
+	)
+	h.check(not in_ice.is_empty(), "an eye inside the ice sheet is fogged by the ice sheet")
+	h.check_near(float(in_ice.get("base_radius", 0.0)), earth.radius + ice.height,
+		"at the ice sheet's own base", 0.5)
+
+	# **The gap between them is clear air**, and a fog there would be a fog with no cloud in it.
+	var gap := (water.height + water.thickness + ice.height) * 0.5
+	var in_air := scene.deck_stack.deck_at(earth, centre + up * (earth.radius + gap))
+	h.check(in_air.is_empty(),
+		"and the clear air between the two decks (%.0f m) is fogged by neither" % gap)
+
+	# **A haze has no thickness, so nothing can be inside it** — which is why it is skipped rather than special-cased.
+	var jupiter := scene.body_by_id("planet:jupiter")
+	if jupiter != null and not jupiter.decks.is_empty() and jupiter.decks[0].haze:
+		var haze_height: float = jupiter.decks[0].height
+		var in_haze := scene.deck_stack.deck_at(
+			jupiter, jupiter.position + jupiter.node.global_transform.basis.y.normalized()
+				* (jupiter.radius + haze_height)
+		)
+		h.check(in_haze.is_empty(), "and a haze, which has no thickness, can never contain the eye")
 
 
 ## **The fog's ramp, through `prepare()` itself**: full at the deck's TOP, nothing at its BASE, and identical

@@ -53,7 +53,7 @@ func update(camera: Camera3D, system: StoichonSystemScene, observer: Vector3) ->
 		return
 	var deck: Dictionary = air.get("deck", {})
 	if deck.is_empty():
-		status = "no deck to be fogged by"
+		status = "not inside a deck"
 		clear(camera)
 		return
 	# **Above the deck's top there is no fog, and the pass should not be dispatched to discover that.** The ramp is

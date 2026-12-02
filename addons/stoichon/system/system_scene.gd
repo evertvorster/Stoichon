@@ -980,7 +980,7 @@ func air_for_eye(observer: Vector3) -> Dictionary:
 			"atmosphere_radius": body.radius + body.sky_top,
 			"sun_direction": sun,
 			"air": body.air,
-			"deck": deck_stack.near_deck(body, observer),
+			"deck": deck_stack.deck_at(body, observer),
 		}
 	return best
 

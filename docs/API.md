@@ -639,7 +639,7 @@ it, as the sole writer. And the **derivation**: levels, scales and morphology ar
 | `build(body, materials, light: Vector2)` | one deck per level the model places, highest first, each paired to its content layer **by species**; a layer naming none takes the highest unclaimed level |
 | `poll()` | the maps' main-thread step: a finished `Image` becomes an `ImageTexture` here, because the texture is the `RenderingServer`'s |
 | `update(body, distance, show_decks)` | per frame per layer: the eye in the deck's own frame, the map it should sample, and the shadow it casts — publishing when a map lands, not every frame |
-| `near_deck(body, observer) -> Dictionary` | **what the fog needs for the top deck** — base and top radii, extinction from `deck.tau` and not a second derivation, threshold, column height, radiance, the cover map, the deck's basis and the camera in its model space. Empty when there is no deck, no thickness or no map, which is why the fog has nothing to draw there |
+| `deck_at(body, observer) -> Dictionary` | **what the fog needs for the deck the eye is INSIDE** — base and top radii, extinction from `deck.tau` and not a second derivation, threshold, column height, radiance, the cover map, the deck's basis and the camera in its model space. **Inside, not nearest and not the top one**: the fog is a medium at the eye, at most one slab can contain it, so this is a selection rather than a loop (the `Multiple Cloud Decks Plan`'s **M4**). Empty when the eye is in clear air, in a haze (no thickness, so it can contain nothing) or where no map has landed |
 | `close()` | lets the cache go: a refinement is a pool task, and the pool will not let a task outlive the engine |
 
 ### `StoichonFog` — `RefCounted`
@@ -657,7 +657,7 @@ depth therefore removed the fog from every pixel of sky, which inside a band is 
 | `effect: StoichonAtmospherePass` | the `CompositorEffect`. Named `effect` because `pass` is a GDScript keyword |
 | `gain: float` | **the fog's only free number**, hot from the `fog.gain` setting — the amount is the map's reading at the camera and the ramp's ends are geometry |
 | `status: String` | what the last frame did: `off`, `no air under the eye`, `no deck to be fogged by`, `above the deck`, or which body it is fogging |
-| `update(camera, system, observer)` | the query and the gate: the eye's air from `air_for_eye`, the top deck from `DeckStack.near_deck`, and `blend = 1` only when the eye is under the deck's top — **above it the pass is not dispatched at all**, because a ramp that is full at the base draws nothing up there |
+| `update(camera, system, observer)` | the query and the gate: the eye's air from `air_for_eye`, and the deck it is inside from `DeckStack.deck_at` — so **inside a cloud is what turns the fog on**, whichever deck that is. `blend = 1` only when the eye is under that deck's top; above it the pass is not dispatched at all, because a ramp that is full at the base draws nothing up there |
 | `clear(camera)` | `blend = 0`: the pass returns before it builds a pipeline or a uniform set, so a frame with no fog costs nothing |
 
 ### `StoichonSceneRings` — `RefCounted`

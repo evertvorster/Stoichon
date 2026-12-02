@@ -86,7 +86,9 @@ const BLOCK := 8
 
 var _built := false
 var _status := "not built"
-var _frames := 0
+## **How many frames this pass has drawn**, which is the one number that tells a pass that is not
+## dispatched at all from a pass that draws nothing: zero after a flight means it never ran.
+var frames := 0
 ## **How many per-frame uniform sets are alive**, which must return to zero: the set is rebuilt each frame
 ## because the colour texture's RID can change with the render target, and a set that is created and not
 ## freed is a RID gone from the frame device's allocator. Reported at teardown rather than watched, so the
@@ -316,7 +318,7 @@ func _render_callback(_callback_type: int, render_data: RenderData) -> void:
 	_values[21] = size.y
 	_status = "ready"
 
-	if _frames == 0:
+	if frames == 0:
 		# The numbers the handover depends on, printed once — a pass that quietly hands nothing over looks
 		# exactly like a shader that is right, and this is the cheapest way not to be fooled.
 		# **Whether the ground clip got a depth texture at all** — the one thing that can silently make this pass
@@ -348,7 +350,7 @@ func _render_callback(_callback_type: int, render_data: RenderData) -> void:
 	# this pass was the one place that created a set and never freed it.
 	rd.free_rid(frame_set)
 	_sets_live -= 1
-	_frames += 1
+	frames += 1
 
 
 func _uniform_set(rd: RenderingDevice, resources: Array) -> RID:

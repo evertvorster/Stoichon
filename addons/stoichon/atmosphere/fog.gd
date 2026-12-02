@@ -29,9 +29,16 @@ var gain := 2.0:
 		gain = value
 		effect.fog_gain = value
 
-## What the last frame did, in words — the cheap way to tell a pass that is drawing from one that is being
-## handed nothing, which is this pass's characteristic failure.
-var status := "idle"
+## What the last frame did, in words — and, behind `--debug`, **said once per change**. A pass that was never
+## dispatched, a pass that was armed and drew nothing, and a pass that is working read identically in a picture;
+## this is the line that tells them apart, and it carries the numbers that decided it plus the pass's own frame
+## count, which stays zero if the effect never ran at all.
+var status := "idle":
+	set(value):
+		if value == status:
+			return
+		status = value
+		StoichonDebug.say("FOG: " + value)
 
 
 ## **Once a frame**: what the eye is inside, and whether it is worth a dispatch.
@@ -69,7 +76,12 @@ func update(camera: Camera3D, system: StoichonSystemScene, observer: Vector3) ->
 		camera, air["centre"], float(air["planet_radius"]), float(air["atmosphere_radius"]),
 		air["sun_direction"], air["air"], 1.0, deck
 	)
-	status = "fogging %s" % air["body"].name
+	var top := float(deck.get("top_radius", 0.0))
+	var base := float(deck.get("base_radius", 0.0))
+	status = "fogging %s — eye %.0f m up a %.0f m deck, threshold %.3f, gain %.2f, pass frames %d" % [
+		air["body"].name, observer.distance_to(air["centre"]) - base,
+		top - base, float(deck.get("threshold", 0.0)), gain, effect.frames
+	]
 
 
 ## **Tell the pass to draw nothing**, which is `blend = 0`: it returns before it builds a pipeline or a uniform

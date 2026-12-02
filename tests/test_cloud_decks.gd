@@ -13,6 +13,10 @@ extends RefCounted
 
 const SOL_PATH := "res://systems/sol.tres"
 
+## The shader's `FOG_GATE` — how far below the deck's DRAWING threshold the fog's own gate sits. A medium
+## is foggy well before a shell would call the texel cloud.
+const FOG_GATE := 0.5
+
 
 func run(h, root: Node) -> void:
 	print("  cloud decks")
@@ -35,6 +39,7 @@ func run(h, root: Node) -> void:
 	_test_the_deck_casts_a_shadow(h, scene)
 	_test_the_cameras_own_column(h, scene)
 	_test_the_fog_fits_the_deck_the_eye_is_in(h, scene)
+	_test_the_fog_has_an_amount(h, scene)
 	_test_the_fog_ramp(h, scene, root)
 	_test_the_map_carries_a_pyramid(h)
 	_test_the_ramp_gain(h)
@@ -589,6 +594,49 @@ func _test_the_fog_fits_the_deck_the_eye_is_in(h, scene: StoichonSystemScene) ->
 				* (jupiter.radius + haze_height)
 		)
 		h.check(in_haze.is_empty(), "and a haze, which has no thickness, can never contain the eye")
+
+
+## **Is there any fog where the eye is?** — the shader's own amount, computed from the uniforms it is handed.
+##
+## The ramp test below checks the *selector* and both of its ends; this checks the other factor, which is the map
+## read at the camera's own column: `covered = smoothstep(threshold, 1, field)` and
+## `strength = clamp(field · gain, 0, 1) · covered`. Evert's flight of `f9456e4` showed the pass running with the
+## right deck and no fog on screen, so the amount is where it dies — and the deck's `threshold` is a *percentile*
+## of its map (0.890 on Earth's water deck), which is a silhouette's number: only the cloudiest part of the field
+## is above it. This says, with numbers, whether the eye's own column is one of those.
+func _test_the_fog_has_an_amount(h, scene: StoichonSystemScene) -> void:
+	var earth := scene.body_by_id("planet:earth")
+	if earth == null or earth.decks.size() < 2:
+		h.check(false, "Earth has a deck stack to sample the fog's amount in")
+		return
+	var water: StoichonSceneBody.Deck = earth.decks[1]
+	var up := earth.node.global_transform.basis.y.normalized()
+	var observer := earth.position + up * (earth.radius + water.height + water.thickness * 0.5)
+	var data := scene.deck_stack.deck_at(earth, observer)
+	if data.is_empty():
+		h.check(false, "the eye inside the water deck finds it")
+		return
+	var cover: Texture2D = data["texture"]
+	var image := cover.get_image()
+	var eye_model: Vector3 = data["eye_model"]
+	var dir := eye_model.normalized()
+	var u := 0.5 + atan2(dir.z, dir.x) / TAU
+	var v := 0.5 - asin(clampf(dir.y, -1.0, 1.0)) / PI
+	var texel_u := int(floor(u * image.get_width())) % image.get_width()
+	var texel_v := clampi(int(floor(v * image.get_height())), 0, image.get_height() - 1)
+	var field := image.get_pixel(texel_u, texel_v).r
+	var threshold: float = data["threshold"]
+	var gain := float(StoichonSettings.get_value("fog.gain"))
+	# Mirrors the shader's `covered`, gate and all — and the gate is a constant in the shader, so the source is
+	# checked below rather than trusted to stay in step.
+	var covered := smoothstep(threshold * FOG_GATE, 1.0, field)
+	var strength := clampf(field * gain, 0.0, 1.0) * covered
+	h.check(strength > 0.05,
+		"in cloud the fog has an amount: field %.3f, threshold %.3f gated to %.3f, gain %.2f -> strength %.3f"
+			% [field, threshold, threshold * FOG_GATE, gain, strength])
+	h.check(FileAccess.get_file_as_string("res://addons/stoichon/atmosphere/atmosphere_pass.gd").contains(
+		"params.deck.z * FOG_GATE"),
+		"and it is the shader's own gate this mirrors, not a number invented here")
 
 
 ## **The fog's ramp, through `prepare()` itself**: full at the deck's TOP, nothing at its BASE, and identical

@@ -611,7 +611,15 @@ void main() {
 		// Nothing of the deck's albedo, palette or `ramp_gain` is anywhere in this number — those belong to the
 		// deck's DRAWN brightness, which is a different quantity, and they were already not in it. What was
 		// attenuating the fog was the remap.
-		float covered = smoothstep(params.deck.z, 1.0, eye_field);
+		// **NOT the deck's DRAWING threshold.** `params.deck.z` is the coverage percentile — the value above which
+		// a texel is drawn as cloud on the SHELL — and using it here makes the fog zero over most of the sky. It
+		// is measured: on Earth's water deck the threshold is 0.890 and the map reads **0.796** at an eye in the
+		// middle of the slab, so `covered` was exactly 0 and the fog drew nothing in cloud (2026-12-02,
+		// `tests/test_cloud_decks.gd` asserts the amount now). A medium's opacity is the density it sits in, so
+		// the gate belongs well below the silhouette's: below `FOG_GATE` of it there is no fog, and from there the
+		// field enters directly.
+		const float FOG_GATE = 0.5;
+		float covered = smoothstep(params.deck.z * FOG_GATE, 1.0, eye_field);
 		float strength = clamp(eye_field * params.deck_radiance.w, 0.0, 1.0) * covered;
 		// **Thickest at the BASE, thinning as you climb**, full strength the instant you enter. The ramp's two ends
 		// are geometry: 1 at the deck's base, 0 at its top, so nothing has to be gated and there is no step at

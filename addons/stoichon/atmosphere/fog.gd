@@ -33,12 +33,17 @@ var gain := 2.0:
 ## dispatched, a pass that was armed and drew nothing, and a pass that is working read identically in a picture;
 ## this is the line that tells them apart, and it carries the numbers that decided it plus the pass's own frame
 ## count, which stays zero if the effect never ran at all.
+## **Said when the ANSWER changes, not when the metres do.** The status carries the eye's altitude, which moves
+## every frame — so a setter that compared the whole string printed once per frame for a whole flight, which is
+## not a diagnostic, it is a flood. The kind is the first clause, and that is what is compared.
 var status := "idle":
 	set(value):
 		if value == status:
 			return
+		var was := status.get_slice(" — ", 0)
 		status = value
-		StoichonDebug.say("FOG: " + value)
+		if value.get_slice(" — ", 0) != was:
+			StoichonDebug.say("FOG: " + value)
 
 
 ## **Once a frame**: what the eye is inside, and whether it is worth a dispatch.

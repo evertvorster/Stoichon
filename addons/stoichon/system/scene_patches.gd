@@ -40,10 +40,22 @@ var depth_tint := false
 var _flat_shaded := true
 
 
+## **Whether this pipeline has let go of its device**, after which it must do nothing at all.
+##
+## **A drain can still run after `close()`, and that is not hypothetical**: `main.gd` closes the scene on the way
+## out, and the container's `tree_exiting` then drains the pool — so a body holding a height request reaches
+## `_heights_gpu.collect_heights()` on a device that is gone. That was `Invalid call. Nonexistent function
+## 'collect_heights' in base 'Nil'` on 2026-12-02, three thousand frames into a flight, followed by the exit
+## segfault the whole `close()` dance exists to prevent: the request never completed, so the publish never
+## finished, so a pool task and a mesh outlived the engine.
+var _closed := false
+
+
 ## **Let go of the heights device.** A local `RenderingDevice` left alive for the process to destroy at teardown
 ## segfaults on exit (exit 139), and this one lives the whole session — so it is the one most likely to be left
 ## behind. Its own device, its own lifetime, which is why it is closed here and by nothing else.
 func close() -> void:
+	_closed = true
 	if _heights_gpu != null:
 		_heights_gpu.close()
 		_heights_gpu = null
@@ -149,6 +161,8 @@ func _walk_patches(
 
 ## **The main thread's half of a walk**, once a frame: publish the selection and ask its rebuild in the same frame.
 func poll_walks(bodies: Array[StoichonSceneBody]) -> void:
+	if _closed:
+		return
 	for body in bodies:
 		if body.patch_walk_task == -1:
 			continue
@@ -342,6 +356,8 @@ func _scaled_copy(arrays: Array, factor: float) -> Array:
 ## the task, so a second question about it answers *no* and the poll silently does nothing. That mistake
 ## cost a session, and it shows up as a body with no mesh rather than as a failure.
 func poll_patch_builds(bodies: Array[StoichonSceneBody]) -> void:
+	if _closed:
+		return
 	for body in bodies:
 		if body.patch_task == -1:
 			continue
@@ -597,6 +613,8 @@ func _capture_decks(body: StoichonSceneBody) -> Array:
 ## `force` collects immediately instead of waiting a frame — for [method await_patch_builds], which a headless
 ## test uses and which has no frames to give.
 func poll_publishes(bodies: Array[StoichonSceneBody], force := false) -> void:
+	if _closed:
+		return
 	for body in bodies:
 		if body.patch_offset_task != -1:
 			if not WorkerThreadPool.is_task_completed(body.patch_offset_task):
@@ -678,6 +696,8 @@ func _finish_publish(body: StoichonSceneBody) -> void:
 ## anything reading a mesh has to be able to wait for it. Polls between rounds because a publish can start
 ## the next build.
 func await_builds(bodies: Array[StoichonSceneBody], rounds: int = 8) -> void:
+	if _closed:
+		return
 	for _round in rounds:
 		var waiting := false
 		for body in bodies:

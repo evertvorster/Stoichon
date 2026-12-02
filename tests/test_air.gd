@@ -1,10 +1,11 @@
 extends RefCounted
-## **The seam between the scene and the air march**: which body the frame marches, and what it hands over.
+## **The seam between the scene and the air**: which body's air the frame draws, and what it hands over.
 ##
-## The march itself is `StoichonAtmospherePass`'s, its source is compiled by `tests/shader_check.sh`, and the
-## picture is flown. What can be asserted here is the contract either side of it, and it has failed before in
-## both directions: a pass given air for the wrong body, and a pass given *no* air by a scene that could not
-## find one. Both look exactly like a working pass drawing nothing.
+## The drawing is `air_shell.gdshader`'s, worn by the body, compiled by `tests/shader_check.sh` and flown. (The
+## march this file was written around — `StoichonAtmospherePass`'s — was deleted, first as dead code on
+## 2026-11-30 and then whole with the fog on 2026-12-02.) What can be asserted here is the contract either side of
+## it, and it has failed before in both directions: a shell given air for the wrong body, and a shell given *no*
+## air by a scene that could not find one. Both look exactly like a working shell drawing nothing.
 
 
 func run(h, _root: Node) -> void:

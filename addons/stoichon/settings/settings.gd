@@ -119,7 +119,7 @@ const REGISTRY := {
 	# cannot land in one and not the other. (It wore a unit icosphere scaled to its base radius until
 	# 2026-11-01, which made it a second geometry that could disagree with the ground about which triangles
 	# exist.) **Off by default because the clouds rung owns the tuning**, not because it does not draw: the
-	# layer's light (`§D6`), the near regime, and a fog that reads the deck the eye is inside are still open.
+	# layer's light (`§D6`) and the near regime are still open.
 	# Turn it on to see where the deck's look stands.
 	"render.cloud_decks": {"default": false, "scope": Scope.PLAYER, "tab": "troubleshooting"},
 	"camera.range_atmosphere": {
@@ -207,22 +207,6 @@ const REGISTRY := {
 	# quickly it closes on a change however large: at 2.0 the remaining gap halves every 0.35 s. Evert,
 	# 2026-10-21: close quickly when the difference is large, then fine-tune.
 	"exposure.adaptation_rate": {"default": 2.0, "scope": Scope.PLAYER, "min": 0.1, "max": 20.0,
-		"tab": "troubleshooting"},
-	# --- the fog inside a cloud deck, and the ONLY free number in it.
-	#
-	# The amount is the cloud map's reading at the camera, and that reading is *relative*: 0 at the coverage
-	# threshold, 1 only at the brightest texel the map can hold — so a patch anyone would call thick reads
-	# 0.5-0.7, and "full strength, dictated by the texture" arrived as a 50-70% veil. This scales that reading
-	# into the opacity it should mean, clamped at 1. The ramp needs no number: full at the base, zero at the
-	# shell's top, both fixed by geometry. Evert, 2026-10-21: *"maybe this should be a tunable so that I can
-	# iterate and find something that looks like I expect."*
-	#
-	# **Parked on 2026-11-02 and live again on 2026-11-03** (`07ed5c1`). The pass left the compositor with the
-	# air, and came back for the fog alone: Evert, 2026-11-03: *"Can we re-enable fog? We disabled it for reasons
-	# when doing the layered atmosphere shaders."* `main.gd::_apply_settings` reads this and `_update_fog` hands
-	# it to the pass, so it is a live control; the air march in the same effect is the part that is still
-	# unreachable (`MARCHES_DECK`). Zero is "do not draw" and costs no dispatch at all.
-	"fog.gain": {"default": 2.0, "scope": Scope.PLAYER, "min": 0.0, "max": 8.0,
 		"tab": "troubleshooting"},
 	# --- the HUD's own parts. **Each is a separate switch because each is a different annoyance**:
 	# the debug block is what a developer reads and a player stops seeing, the frame rate is an instrument, and

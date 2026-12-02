@@ -43,7 +43,7 @@ did not, before, is that the shell-and-deck version could not say where it ended
 `system_scene.gd`.
 
 **What came out, and what did not.** The machines that were not the scene's left it: the patch pipeline
-(`StoichonScenePatches`), the air, the decks, the fog and the rings (`StoichonSceneRings`), and with them
+(`StoichonScenePatches`), the air, the decks and the rings (`StoichonSceneRings`), and with them
 1,300 of the hub's 2,906 lines. **The rest stays, and that is settled** — Evert, 2026-11-30, on extracting
 orbits and the presentation getters as well: *"I wonder if there is any point in bringing those out."* A
 `Scene` that is a facade plus the things that genuinely are the scene is the goal; a scene dissolved into
@@ -60,7 +60,7 @@ deliberate. Everything else is a feature, and the folder it lives in is its own.
 
 | feature | the files it is |
 |---|---|
-| **the air and the clouds** | content `content/{atmosphere,clouds,cloud_layer}.gd` · derivation `model/{atmosphere_model,cloud_model,cloud_band,cloud_field,cloud_gpu,cloud_maps}.gd` · **the air** `atmosphere/air.gd` (`StoichonAir`: derive, shell, publish, gate, frame) · **the decks** `atmosphere/decks.gd` (`StoichonDeckStack`: the stack's build, the map cache, the per-frame publish and the near-deck query) · **the fog** `atmosphere/fog.gd` (`StoichonFog`: the pass at the eye, and whether it is dispatched) · drawing `atmosphere/{air_shell,body_deck}.gdshader` and `atmosphere/atmosphere_pass.gd`, with `render/{cloud_coverage,deck_shadow}.gdshaderinc` staying in `render/` because the ground and the sea include them · state on the body: `air`, `sky_top`, `air_shell`, `air_shell_material`, `decks`, `Deck` · switches `render.atmosphere_volume`, `render.cloud_decks`, `fog.gain` |
+| **the air and the clouds** | content `content/{atmosphere,clouds,cloud_layer}.gd` · derivation `model/{atmosphere_model,cloud_model,cloud_band,cloud_field,cloud_gpu,cloud_maps}.gd` · **the air** `atmosphere/air.gd` (`StoichonAir`: derive, shell, publish, gate, frame) · **the decks** `atmosphere/decks.gd` (`StoichonDeckStack`: the stack's build, the map cache, the per-frame publish and the near-deck query) · drawing `atmosphere/{air_shell,body_deck}.gdshader`, with `render/{cloud_coverage,deck_shadow}.gdshaderinc` staying in `render/` because the ground and the sea include them · state on the body: `air`, `sky_top`, `air_shell`, `air_shell_material`, `decks`, `Deck` · switches `render.atmosphere_volume`, `render.cloud_decks` |
 | **the ground** | `render/{body_surface,body_ocean,body_interior}.gdshader`, `render/body_renderer.gd`, and the surface set in `model/`: `surface_model`, `surface_field`, `surface_gpu`, `surface_distribution`, with their `.gdshaderinc`s |
 | **a ring** | the machine `system/scene_rings.gd` (`StoichonSceneRings`: the bands, their rock managers, the belts) · derivation `system/ring_model.gd`, `system/particle_cloud.gd` · drawing `render/ring_view.gd`, `render/shaders/{ring_sheet,ring_splats}.gdshader` · the frame call is `StoichonSystemScene.update_rings`, a one-line delegate that supplies the star, the light and the material table |
 | **the star field** | `sky/{star_catalogue,star_sky}.gd`, `celestial/` (the dome and the deep-sky bands), `render/sky_stars.gdshader` |
@@ -623,7 +623,7 @@ draw their terminators 20 degrees apart.
 ### `StoichonDeckStack` — `RefCounted`
 
 `atmosphere/decks.gd` — **the cloud decks, as one feature**: the stack a body's air condenses into, the maps
-those decks are made of, the per-frame publish, and the near-deck query the fog reads.
+those decks are made of, and the per-frame publish.
 
 **Three things it must not take.** The deck's **geometry**: a deck IS the ground's own patch array scaled to
 its level, so `StoichonScenePatches` builds and publishes it, and a deck that built its own sphere could
@@ -639,50 +639,7 @@ it, as the sole writer. And the **derivation**: levels, scales and morphology ar
 | `build(body, materials, light: Vector2)` | one deck per level the model places, highest first, each paired to its content layer **by species**; a layer naming none takes the highest unclaimed level |
 | `poll()` | the maps' main-thread step: a finished `Image` becomes an `ImageTexture` here, because the texture is the `RenderingServer`'s |
 | `update(body, distance, show_decks)` | per frame per layer: the eye in the deck's own frame, the map it should sample, and the shadow it casts — publishing when a map lands, not every frame |
-| `deck_at(body, observer) -> Dictionary` | **what the fog needs for the deck the eye is INSIDE** — base and top radii, extinction from `deck.tau` and not a second derivation, threshold, column height, radiance, the cover map, the deck's basis and the camera in its model space. **Inside, not nearest and not the top one**: the fog is a medium at the eye, at most one slab can contain it, so this is a selection rather than a loop (the `Multiple Cloud Decks Plan`'s **M4**). Empty when the eye is in clear air, in a haze (no thickness, so it can contain nothing) or where no map has landed |
 | `close()` | lets the cache go: a refinement is a pool task, and the pool will not let a task outlive the engine |
-
-### `StoichonFog` — `RefCounted`
-
-`atmosphere/fog.gd` — **the medium at the eye**, and it owns the pass and the gate in front of it. `main.gd` adds
-`effect` to the compositor before the exposure pass and calls `update` once a frame with the frame's air; it does
-not know what a uniform is.
-
-**Why a pass and not the shell.** The fog is what the camera is *sitting in*, not a segment on a ray: the shell
-marches per pixel and is clipped by the frame's depth, and a veil at the eye is neither. Returning early on empty
-depth therefore removed the fog from every pixel of sky, which inside a band is most of the frame (2026-11-01).
-
-| Member | |
-|---|---|
-| `effect: StoichonAtmospherePass` | the `CompositorEffect`. Named `effect` because `pass` is a GDScript keyword |
-| `gain: float` | **the fog's only free number**, hot from the `fog.gain` setting — the amount is the map's reading at the camera and the ramp's ends are geometry |
-| `status: String` | what the last frame did: `off`, `no air under the eye`, `no deck to be fogged by`, `above the deck`, or which body it is fogging |
-| `update(camera, system, observer)` | the query and the gate: the eye's air from `air_for_eye`, and the deck it is inside from `DeckStack.deck_at` — so **inside a cloud is what turns the fog on**, whichever deck that is. `blend = 1` only when the eye is under that deck's top; above it the pass is not dispatched at all, because a ramp that is full at the base draws nothing up there |
-| `clear(camera)` | `blend = 0`: the pass returns before it builds a pipeline or a uniform set, so a frame with no fog costs nothing |
-
-### `StoichonSceneRings` — `RefCounted`
-
-`system/scene_rings.gd` — **the rings and the belts, as one machine**: the bands a system's content draws as
-sheets, the rock managers their spots become, and the sets of rocks that are populations rather than bodies.
-Everything is built once, because **a ring is one object seen from every angle** — its particles are generated
-in the planet's frame at build and never touched again, which is the opposite of the belt: a belt is a density
-and can only be seen where the observer is.
-
-**It is not yet a `rings/` directory, and that is deliberate.** The derivation (`StoichonRingModel`), a
-population's rocks (`StoichonParticleCloud`, `StoichonPopulationRocks`) and the view (`StoichonRingView`, in
-`render/`) are four more files; moving this one apart from them would be a folder that lies about where the
-feature lives. When the ring is next touched, they move together.
-
-| Member | |
-|---|---|
-| `ROCK_CANDIDATES` | **24** — how many spots a band offers as bodies at once, so the nearest rock can be marked before it resolves |
-| `views: Array[StoichonRingView]` | one per band, in content order, drawn as a sheet at `RING_PRIORITY` |
-| `bodies: Array[StoichonFragmentBodies]` | the body manager for each band's spots — the same lifecycle a moon has |
-| `belts`, `belt_populations`, `belt_parents` | the populations that are rock sets, in parallel arrays: **a belt is not drawn**, its marker is how a rock is found |
-| `status` | what the last build did, in words |
-| `build(content, bodies_list, star_body, scene)` | the bands, then the belts. `scene` is **untyped and passed in** for one thing only: `StoichonFragmentBodies` keeps the scene it belongs to, and typing it would make the two classes depend on each other at parse time |
-| `bake_shadows(star_body)` | once, with the engine's own two-circle law rather than a shadow map: a ring's shadow is static, and Evert, 2026-11-15: *"Saturn itself casts shadows on the rings."* |
-| `update(pixel, observer, camera, star_body, star_light, materials)` | the band's radiance per frame. The tint carries the **hue** and the bond albedo carries the **level**, so neither can drift from the composition; the illuminance goes through `StoichonRadiance.light_lux`, because the rings sat 2048× below the light that lit them until they did |
 
 ### Derivation — `model/`
 
@@ -1007,7 +964,6 @@ and outshone every atmospheric limb.
 | `body_interior.gdshader` | **the opaque floor under a body with no surface** (2026-11-03, `3dc52e7`): one colour, `unshaded`, no map and no alpha — **a giant's interior IS opaque, so a gap between two decks must show darkness and never stars**. Drawn on the walk's own lattice scaled to `radius - H·ln(MODELLED_PRESSURE_MULTIPLE)`, i.e. the depth the model stops claiming to know the troposphere (that is the definition of a `DEEP` level): −65 km on Jupiter against its water deck's −43, −149 km on Saturn against −138, so a deck can never z-fight with it. `cull_disabled` because a descent puts the eye inside it, and the light is `interior_color × star_air_transmittance × star_transmission` — the same two terms every other layer here is lit by, so the floor darkens into the terminator rather than glowing at night. The colour is the DEEPEST deck's own, dimmed by `StoichonBodyRenderer.INTERIOR_DIM`; both numbers are `A GUESS`. **This closes the note `update_lod` carried since 2026-11-02**, which recorded the old hidden reference sphere filling these gaps "in a colour derived from the body's own gases" (a pale blue faceted ball on Saturn) and prescribed this as the fallback |
 | `sky_stars.gdshader` | a `shader_type sky` material on a `Sky` resource, `background_mode = BG_SKY`. One pixel a star, carrying its whole flux. **The air left this shader on 2026-11-02**: between 2026-11-01 and then it drew the far half of every column, which hid the air in front of every body the rasteriser drew (Luna came out black against a glowing sky) — the half a sky owns can never be drawn in front of anything. It is `air_shell.gdshader`'s now, and `set_air_off()` is called unconditionally |
 | `air_shell.gdshader` | **the air, one band per shell, worn by the body itself.** `unshaded, cull_front, depth_test_disabled, depth_draw_disabled, blend_mix, fog_disabled`, so the far face is drawn even where a mountain stands in front of it, and the march stops where the FRAME says the surface is (`hint_depth_texture` → unprojected distance) rather than where a depth test would reject it — which is what makes the air in front of a mountain drawable, and what makes a mountain poking through the shell harmless. It integrates the ray's chord through its own band only (`u_band_inner`, `u_band_outer`), so bands sum to the column and no instance needs to know the eye's altitude; `u_strength` is the host's ring-pixel gate, multiplied into alpha. `ALBEDO` is the in-scatter divided by alpha, because `blend_mix` multiplies by alpha itself; extinction is carried by one scalar (`1 - luminance(T)`), which is the corner it cuts — per-channel alpha does not exist |
-| `atmosphere/atmosphere_pass.gd` | `StoichonAtmospherePass` — a `CompositorEffect` that draws **only the fog**, and is registered for that alone (2026-11-03, `07ed5c1`): `StoichonFog.update` feeds it `fog.gain`, the deck's own numbers, the cover map and the camera's altitude, and it runs **ahead of the exposure pass** so the metre weighs the veil. **Its air march was deleted on 2026-11-30** — it had been unreachable behind `MARCHES_DECK = false` since the shells took the air, and `atmosphere/unified` had deleted the same march a day earlier; `march_air`, `march_deck`, `deck_span` and their constants went with it, 849 lines to 628. What is still dead and deliberately kept is the depth clip and the 68-float parameter block: the clip decides which pixels are handed back before the fog runs, so removing it is a flight's decision, and the block's layout is the GDScript marshalling. **A pass is the only place a medium at the eye can live** — see `fog.gain` — and its header says so |
 | `sky/star_catalogue.gd` | `StoichonStarCatalogue` — loads `sky/hyg_v44.stars` into three textures |
 | `sky/star_sky.gd` | `StoichonStarSky` — owns the `Sky` and hands the shader its host plumbing. **`set_air(air, planet_radius, atmosphere_radius, eye_local, sun_local, to_local)`** publishes the nearest body's scattering numbers in the body's own frame, plus the rotation that turns a world `EYEDIR` into it; `set_air_off()` is every frame with no atmosphere under the camera. Called from `StoichonSystemScene.update_sky()` once a frame, before the pass is prepared. **Since 2026-11-02 the host calls `set_air_off()` unconditionally** and `set_air()` is kept only as the switch's other half: the air is the shells' |
 | `sky/PROVENANCE.md` | where the data came from, its licence, its format, and the calibration |
@@ -1404,7 +1360,6 @@ on change (`camera.fov`, the marker pool and font size).
 | `markers.margin` | player | 24.0 — breathing room; labels are fitted inside it, so it is not the clearance a clamped pointer needed |
 | `markers.selected_color` | player | `Color(1.0, 0.9, 0.3)` — the one thing on the overlay that stands out, so it can be made to stand out against what it is seen against |
 | `exposure.range_stops` | player | 32.0 — **the ceiling on the metre's gain**, in stops above the light-adapted floor (`StoichonExposure.MIN_MULTIPLIER`). The metre drives the frame toward middle grey, and a frame of nothing but stars has almost no mean luminance to answer with, so it asks for the top of the window; this is what caps how far it may go. 32.0 reproduces the derived `MAX_MULTIPLIER` exactly and 0.0 allows no boost. Read by `main.gd` and handed to `StoichonExposurePass` |
-| `fog.gain` | player | **2.0** — **how opaque the cloud map's relative reading means**, and the only free number in the deck's fog. The amount is the map's value at the camera, and that value is *relative*: 0 at the coverage threshold, 1 only at the brightest texel the map can hold, so a patch anyone would call thick reads 0.5–0.7 and would fog at 50–70%. `share = clamp(density · gain, 0, 1) · (1 − altitude/full_column)`, so the ramp's two ends are geometry (full at the deck's base, zero at its top) and this scales what the texture says into the opacity it means. **Live again since 2026-11-03** (`07ed5c1`): parked for one day when the shells took the air, and given back because **the fog is a medium at the EYE** — what the camera is sitting in rather than a segment on a ray — which a per-pixel shell clipped at the frame's depth cannot express. `main.gd::_update_fog` reads it into `StoichonAtmospherePass`, which is in the compositor for this alone. **The fog is a medium at the eye and belongs over the whole view**, so when the pass began handing empty-depth pixels to the sky shader (2026-11-01) it had to stay outside that handover: returning early confined it to the pixels with geometry and removed it from every pixel of sky, which at 1.6 km inside a band is most of the frame |
 | `exposure.adaptation_rate` | player | **2.0** — **halvings per second** of the exposure's approach. The adaptation is exponential in STOPS, not linear in the multiplier, because a multiplier gap is a ratio: the remaining gap is multiplied by `1 − exp(−rate·delta)` each frame, so it halves every `ln2/rate` seconds whatever its size. Quick when the difference is large, fine-tuning when it is small, frame-rate independent by construction |
 
 There were six `frames.*` keys here until 2026-10-15. They were **read by nothing** and duplicated
@@ -1461,7 +1416,7 @@ the screen; grouping by key prefix in the panel instead would put that knowledge
 | **HUD** | everything the player looks through: the six `camera.*` — field of view and the five range bands, a matched set read as one — the three `hud.*` switches (readout, frame rate, key hints), and the four `markers.*`, the navigation labels' size, margin, pool and selection colour |
 | **Bindings** | `mouse.sensitivity`, plus **the thirteen actions, which are not settings**: they come from `StoichonActions` and are edited through `StoichonBindingsStore` |
 | **Devices** | **nothing from the registry**: the attached gamepads, their identity, **two lines per axis** — the numbers above the bar it belongs to (`centre`, `travel`) and below it the bar, the shaped value, a **deadband** field, **Calibrate** and **Centred** — every button laid out (21, lit when held), and a **Configure** box per device (below). Plugging a device in or out rebuilds this list |
-| **Troubleshooting** | **what you reach for when the picture is wrong**: the drawing switches (`render.mode`, the two wireframe toggles, `render.surface_translation`, `render.atmosphere_volume`, `render.cloud_decks`), the LOD knobs (`lod.error_budget`, `lod.facet_angle`) and the exposure/sky calibration (`exposure.range_stops`, `exposure.adaptation_rate`, `render.ev_compensation`, `render.depth_tint`, `fog.gain`, `sky.star_depth`, `sky.star_gain`) |
+| **Troubleshooting** | **what you reach for when the picture is wrong**: the drawing switches (`render.mode`, the two wireframe toggles, `render.surface_translation`, `render.atmosphere_volume`, `render.cloud_decks`), the LOD knobs (`lod.error_budget`, `lod.facet_angle`) and the exposure/sky calibration (`exposure.range_stops`, `exposure.adaptation_rate`, `render.ev_compensation`, `render.depth_tint`, `sky.star_depth`, `sky.star_gain`) |
 | **Rest** | the fallback: a row that declares no `tab` lands here rather than falling off the screen. **Empty today, so it is not built** |
 
 **A tab with nothing filed into it is not built**, because an empty page is a promise of settings that

@@ -1,11 +1,11 @@
 class_name StoichonDeckStack
 extends RefCounted
 ## **The cloud decks, as one feature**: the stack a body's air condenses into, the maps those decks are made
-## of, the per-frame publish, and the near-deck query the fog reads.
+## of, and the per-frame publish.
 ##
 ## **What it owns:** the stack's build (`build`, from a body's air and its content layers), the system-wide
 ## baked-map cache (`maps`), the shadow one deck casts on the ground and the light each deck's base receives
-## (`update`), and `deck_at` — the numbers the fog pass needs for whichever deck the eye is inside.
+## (`update`).
 ##
 ## **What it does not own, and must not take:**
 ##
@@ -355,74 +355,3 @@ func _publish_deck_shadow(
 		)
 
 
-## **The deck the EYE IS INSIDE**, as `StoichonFog` wants it — or `{}` when the eye is in no deck's slab, which
-## is the honest answer for clear air, a body with no deck, a haze (which has no thickness by design), or a map
-## that has not landed.
-##
-## **Inside, not nearest, and not the top one.** The fog is the medium at the eye: it exists where the camera is
-## *in* cloud. This used to take `decks[0]` — the highest — which worked on a one-deck Earth and silently stopped
-## working on 2026-11-03 when Earth gained its ice sheet at 7.7 km: flying into the cumulus at 1.4 km prepared the
-## fog for the ice sheet, `eye_altitude` came out −6,300 m, and the shader's own gate refused it. Every deck is
-## reachable now, because every deck is asked on its own slab.
-##
-## **A haze is skipped and cannot be anything else**: its thickness is zero (a veil has no depth to state), so no
-## eye can be inside it. Its fog, if it should have one, is a different mechanism.
-##
-## **The material is the source, not a second copy of it.** Threshold, gain and colour are what the shell is
-## drawing with this frame, fitted to the map it is sampling, so reading them back is what stops the slab and
-## the shell from disagreeing about the same cloud. The extinction comes from the same law the test asserts
-## (`StoichonCloudBand.extinction`) over the air's own derived scale height.
-func deck_at(body: StoichonSceneBody, observer: Vector3) -> Dictionary:
-	if body == null or body.decks.is_empty() or body.air.is_empty():
-		return {}
-	# **The altitude is measured from the BODY's centre**, the same origin the shader's `eye_altitude` uses (the
-	# pass hands it `air["centre"]`), so the deck this chooses and the slab the shader reasons about are one.
-	var eye_radius := observer.distance_to(body.position)
-	var deck: StoichonSceneBody.Deck = null
-	for candidate in body.decks:
-		if candidate.material == null or candidate.node == null or candidate.thickness <= 0.0:
-			continue
-		var base := body.radius + candidate.height
-		if eye_radius >= base and eye_radius <= base + candidate.thickness:
-			deck = candidate
-			break
-	if deck == null:
-		return {}
-	var cover = deck.material.get_shader_parameter("cover")
-	if cover == null or deck.published_width <= 0:
-		return {}
-	var palette: Color = deck.material.get_shader_parameter("cloud_color")
-	var gain := float(deck.material.get_shader_parameter("ramp_gain"))
-	var extinction := _deck_extinction(deck)
-	return {
-		"base_radius": body.radius + deck.height,
-		"top_radius": body.radius + deck.height + deck.thickness,
-		"extinction": extinction,
-		"threshold": float(deck.material.get_shader_parameter("threshold")),
-		"column_height": deck.thickness,
-		"radiance": Vector3(palette.r, palette.g, palette.b) * gain,
-		"texture": cover,
-		"basis": deck.node.global_transform.basis,
-		# **Where the camera is, in the deck's OWN model space, computed here in double.** The fog samples the map
-		# by the column above the camera, and that lookup used to be derived inside the shader from a float32
-		# matrix — which is how it came to sample somewhere other than where the camera was: random fog in clear
-		# air, and none where there was cloud. Computed here, the maths is double, it is one line to test, and the
-		# shader only normalises it.
-		# **From the BODY's centre, not this node's position.** The node's origin is a point on the near ground at the
-		# deck's own radius, and the offset from it passes through zero at that radius — so a direction taken from it
-		# flips sign at the base it is meant to describe. The fog only normalises this, so the body-relative offset is
-		# both the correct quantity and the smaller one.
-		"eye_model": (deck.node.global_transform.basis.inverse()
-			* (observer - body.node.global_position)),
-		# What the march needs to choose a mip: texels around the equator.
-		"width": deck.published_width,
-	}
-
-
-## The per-metre coefficient a march needs, from the layer's own column — `tau / thickness`, so the near
-## regime integrates exactly the depth the shell draws with.
-##
-## **`deck.tau` and not a second derivation.** There were two of these and they disagreed by up to 6.8x — see
-## `StoichonSceneBody.Deck.tau`.
-func _deck_extinction(deck: StoichonSceneBody.Deck) -> float:
-	return deck.tau / maxf(deck.thickness, 1.0)

@@ -980,7 +980,6 @@ func air_for_eye(observer: Vector3) -> Dictionary:
 			"atmosphere_radius": body.radius + body.sky_top,
 			"sun_direction": sun,
 			"air": body.air,
-			"deck": deck_stack.deck_at(body, observer),
 		}
 	return best
 
@@ -1329,7 +1328,8 @@ func _liquid_material(body: StoichonSceneBody, luminosity: float, distance: floa
 ## All three are in the BODY's own frame, because a GLSL float has ~7 digits and a body centre sits at 1.5e11 m;
 ## the subtraction happens in double here, and the shader only ever sees small numbers. `u_to_local` maps a
 ## fragment's VIEW space into that frame, which is what turns `normalize(VERTEX)` into the pixel's own ray —
-## `body⁻¹ · camera`, the same composition `StoichonAtmospherePass.prepare()` does for a deck's map.
+## `body⁻¹ · camera` — the composition the fog's preparation used to do for a deck's map, before the fog was
+## stripped on 2026-12-02.
 ##
 ## **The uniforms are the air's and are written by `StoichonAir.frame`; what is computed here is the SUN**, and
 ## that is deliberate — see the next comment. One writer for one sun, or the air and the surface disagree.

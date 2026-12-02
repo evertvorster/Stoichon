@@ -55,10 +55,6 @@ var _throttle_stop := false
 var _exposure: StoichonExposure
 ## The frame-wide exposure pass: the metre and the multiply, on the GPU. See `StoichonExposurePass`.
 var _exposure_pass: StoichonExposurePass
-## **The fog, at the eye** — the atmosphere's own business, which this file registers and feeds and does not
-## otherwise know about. See `StoichonFog`: it owns the pass and the gate that decides whether the pass is
-## dispatched at all.
-var _fog := StoichonFog.new()
 var _markers: StoichonMarkers
 var _ui_layer: CanvasLayer
 var _player: StoichonPlayer
@@ -179,10 +175,10 @@ func _ready() -> void:
 	#
 	# **The air is not a pass here any more.** It is `air_shell.gdshader` on each body's own geometry, so the
 	# rasteriser's depth is what clips it and the exposure still meters the finished frame.
-	# **The fog composites before the exposure**, so the metre weighs the finished frame — right for a veil over
-	# the view, and the ordering the exposure pass has always needed.
+	# **The exposure is the only compositor effect.** The fog was stripped on 2026-12-02 — see
+	# `atmosphere/fog.gd`'s note in the history — so nothing composites into the frame before the metre now.
 	var compositor := Compositor.new()
-	var effects: Array[CompositorEffect] = [_fog.effect, _exposure_pass]
+	var effects: Array[CompositorEffect] = [_exposure_pass]
 	compositor.compositor_effects = effects
 	_camera.compositor = compositor
 	_apply_settings()
@@ -498,7 +494,6 @@ func _apply_settings() -> void:
 	_exposure_pass.adaptation_rate = float(
 		StoichonSettings.get_value("exposure.adaptation_rate")
 	)
-	_fog.gain = float(StoichonSettings.get_value("fog.gain"))
 	_markers.font_size = int(StoichonSettings.get_value("markers.font_size"))
 	_markers.margin = float(StoichonSettings.get_value("markers.margin"))
 	_markers.selected_color = StoichonSettings.get_value("markers.selected_color")
@@ -517,7 +512,7 @@ func _apply_settings() -> void:
 
 func _on_setting_changed(key: String, _value: Variant) -> void:
 	match key:
-		"camera.fov", "markers.place_count", "markers.moon_count", "markers.rock_count", "markers.font_size", "markers.margin", "markers.selected_color", "exposure.range_stops", "exposure.adaptation_rate", "fog.gain":
+		"camera.fov", "markers.place_count", "markers.moon_count", "markers.rock_count", "markers.font_size", "markers.margin", "markers.selected_color", "exposure.range_stops", "exposure.adaptation_rate":
 			_apply_settings()
 		# The HUD's switches are visibility, so they are read by the readout's own refresh — which is
 		# once every `HUD_INTERVAL`, and would otherwise leave a toggle looking broken for a moment.
@@ -726,7 +721,6 @@ func _update_view(delta: float) -> void:
 	# frame — see `StoichonExposurePass` and the lighting plan's §6a. What this function owes the pass is
 	# the frame's own delta, because `_render_callback` has no clock of its own.
 	_exposure_pass.frame_delta = delta
-	_fog.update(_camera, _system, observer)
 	# **EV compensation, on or off.** On is the metre's — a compute pass over the rendered pixels, so the exposure and
 	# the frame cannot disagree. Off disables the pass, so the frame is drawn at Godot's own reference: no multiplier,
 	# and a difference in the picture is a difference in the geometry rather than in the exposure.

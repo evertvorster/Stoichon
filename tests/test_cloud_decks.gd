@@ -13,9 +13,6 @@ extends RefCounted
 
 const SOL_PATH := "res://systems/sol.tres"
 
-## The shader's `FOG_GATE` — how far below the deck's DRAWING threshold the fog's own gate sits. A medium
-## is foggy well before a shell would call the texel cloud.
-const FOG_GATE := 0.5
 
 
 func run(h, root: Node) -> void:
@@ -37,10 +34,6 @@ func run(h, root: Node) -> void:
 	_test_a_surface_less_body_has_a_floor(h, scene)
 	_test_the_deck_goes_live(h, scene, root)
 	_test_the_deck_casts_a_shadow(h, scene)
-	_test_the_cameras_own_column(h, scene)
-	_test_the_fog_fits_the_deck_the_eye_is_in(h, scene)
-	_test_the_fog_has_an_amount(h, scene)
-	_test_the_fog_ramp(h, scene, root)
 	_test_the_map_carries_a_pyramid(h)
 	_test_the_ramp_gain(h)
 
@@ -515,186 +508,6 @@ func _test_the_deck_casts_a_shadow(h, scene: StoichonSystemScene) -> void:
 			1.0, "and a floor of 1.0, which is no shadow by arithmetic as well as by gate", 1.0e-9)
 
 
-func _test_the_cameras_own_column(h, scene: StoichonSystemScene) -> void:
-	var earth := scene.body_by_id("planet:earth")
-	if earth == null or earth.decks.is_empty() or earth.node == null:
-		h.check(false, "Earth has a deck to sample")
-		return
-	var deck: StoichonSceneBody.Deck = earth.decks[0]
-	var top := earth.radius + deck.height + deck.thickness
-	var centre := earth.node.global_position
-
-	# Straight over the sub-camera point: the published position is the camera's offset from the BODY's centre, in
-	# metres, whose direction is the camera's own column. **Not an offset from the deck node's position** — that is now
-	# a point on the near ground at the deck's radius, and the offset from it passes through zero exactly at the base
-	# (so its direction would flip sign there, which is what the fog's lookup would then sample).
-	# **Straight up means the BODY's pole**, which is its orbit's normal tilted by its axial tilt — Earth's is
-	# 23.44 degrees off the engine's +Y, and a test that used +Y would be sampling a different latitude.
-	var sub_camera: Vector3 = centre + earth.node.global_transform.basis.y * (earth.radius + 2000.0)
-	var data := scene.deck_stack.deck_at(earth, sub_camera)
-	h.check(not data.is_empty(), "the deck publishes the fog's lookup")
-	var eye_model: Vector3 = data["eye_model"]
-	h.check_near(eye_model.length(), earth.radius + 2000.0,
-		"and it is the camera's offset from the body's centre, in metres", 1.0)
-	h.check(eye_model.normalized().dot(Vector3.UP) > 0.9999,
-		"pointing at the camera's own column: straight up over the sub-camera point")
-
-	# Off to one side, the direction must follow — a lookup that ignored the camera would not move.
-	var moved := scene.deck_stack.deck_at(earth, centre + Vector3(0.3, 0.9, 0.2).normalized() * (earth.radius + 2000.0))
-	h.check(moved["eye_model"].normalized().dot(eye_model.normalized()) < 0.99,
-		"and it moves with the camera rather than staying put")
-
-
-## **The fog is a medium at the EYE, so it is the deck the eye is inside** — whichever one that is.
-##
-## This is the fault Evert reported on 2026-11-30: *"fog does not trigger when I fly into the clouds on earth."*
-## `deck_at` used to take `decks[0]`, the HIGHEST, which was right on a one-deck Earth and silently wrong from
-## 2026-11-03, when Earth gained the ice sheet the `DEPOSITION` levels put at the tropopause: flying into the
-## cumulus at 1.4 km prepared the fog for the ice at 7.7 km, `eye_altitude` came out −6,300 m, and the shader's
-## own `eye_altitude > 0.0` gate refused it — a pass that was dispatched, armed, and drew nothing.
-##
-## So the checks are geometric and use each deck's own derived numbers: the water deck's slab, the ice sheet's, and
-## the clear air between them, which must be fogged by neither.
-func _test_the_fog_fits_the_deck_the_eye_is_in(h, scene: StoichonSystemScene) -> void:
-	var earth := scene.body_by_id("planet:earth")
-	if earth == null or earth.decks.size() < 2:
-		h.check(false, "Earth has a stack of two to sit the eye inside")
-		return
-	var ice: StoichonSceneBody.Deck = earth.decks[0]
-	var water: StoichonSceneBody.Deck = earth.decks[1]
-	var centre := earth.position
-	var up := earth.node.global_transform.basis.y.normalized()
-
-	var in_water := scene.deck_stack.deck_at(
-		earth, centre + up * (earth.radius + water.height + water.thickness * 0.5)
-	)
-	h.check(not in_water.is_empty(), "an eye inside the water deck is fogged by it")
-	h.check_near(float(in_water.get("base_radius", 0.0)), earth.radius + water.height,
-		"and it is THAT deck's base, not the ice sheet above it", 0.5)
-
-	var in_ice := scene.deck_stack.deck_at(
-		earth, centre + up * (earth.radius + ice.height + ice.thickness * 0.5)
-	)
-	h.check(not in_ice.is_empty(), "an eye inside the ice sheet is fogged by the ice sheet")
-	h.check_near(float(in_ice.get("base_radius", 0.0)), earth.radius + ice.height,
-		"at the ice sheet's own base", 0.5)
-
-	# **The gap between them is clear air**, and a fog there would be a fog with no cloud in it.
-	var gap := (water.height + water.thickness + ice.height) * 0.5
-	var in_air := scene.deck_stack.deck_at(earth, centre + up * (earth.radius + gap))
-	h.check(in_air.is_empty(),
-		"and the clear air between the two decks (%.0f m) is fogged by neither" % gap)
-
-	# **A haze has no thickness, so nothing can be inside it** — which is why it is skipped rather than special-cased.
-	var jupiter := scene.body_by_id("planet:jupiter")
-	if jupiter != null and not jupiter.decks.is_empty() and jupiter.decks[0].haze:
-		var haze_height: float = jupiter.decks[0].height
-		var in_haze := scene.deck_stack.deck_at(
-			jupiter, jupiter.position + jupiter.node.global_transform.basis.y.normalized()
-				* (jupiter.radius + haze_height)
-		)
-		h.check(in_haze.is_empty(), "and a haze, which has no thickness, can never contain the eye")
-
-
-## **Is there any fog where the eye is?** — the shader's own amount, computed from the uniforms it is handed.
-##
-## The ramp test below checks the *selector* and both of its ends; this checks the other factor, which is the map
-## read at the camera's own column: `covered = smoothstep(threshold, 1, field)` and
-## `strength = clamp(field · gain, 0, 1) · covered`. Evert's flight of `f9456e4` showed the pass running with the
-## right deck and no fog on screen, so the amount is where it dies — and the deck's `threshold` is a *percentile*
-## of its map (0.890 on Earth's water deck), which is a silhouette's number: only the cloudiest part of the field
-## is above it. This says, with numbers, whether the eye's own column is one of those.
-func _test_the_fog_has_an_amount(h, scene: StoichonSystemScene) -> void:
-	var earth := scene.body_by_id("planet:earth")
-	if earth == null or earth.decks.size() < 2:
-		h.check(false, "Earth has a deck stack to sample the fog's amount in")
-		return
-	var water: StoichonSceneBody.Deck = earth.decks[1]
-	var up := earth.node.global_transform.basis.y.normalized()
-	var observer := earth.position + up * (earth.radius + water.height + water.thickness * 0.5)
-	var data := scene.deck_stack.deck_at(earth, observer)
-	if data.is_empty():
-		h.check(false, "the eye inside the water deck finds it")
-		return
-	var cover: Texture2D = data["texture"]
-	var image := cover.get_image()
-	var eye_model: Vector3 = data["eye_model"]
-	var dir := eye_model.normalized()
-	var u := 0.5 + atan2(dir.z, dir.x) / TAU
-	var v := 0.5 - asin(clampf(dir.y, -1.0, 1.0)) / PI
-	var texel_u := int(floor(u * image.get_width())) % image.get_width()
-	var texel_v := clampi(int(floor(v * image.get_height())), 0, image.get_height() - 1)
-	var field := image.get_pixel(texel_u, texel_v).r
-	var threshold: float = data["threshold"]
-	var gain := float(StoichonSettings.get_value("fog.gain"))
-	# Mirrors the shader's `covered`, gate and all — and the gate is a constant in the shader, so the source is
-	# checked below rather than trusted to stay in step.
-	var covered := smoothstep(threshold * FOG_GATE, 1.0, field)
-	var strength := clampf(field * gain, 0.0, 1.0) * covered
-	h.check(strength > 0.05,
-		"in cloud the fog has an amount: field %.3f, threshold %.3f gated to %.3f, gain %.2f -> strength %.3f"
-			% [field, threshold, threshold * FOG_GATE, gain, strength])
-	h.check(FileAccess.get_file_as_string("res://addons/stoichon/atmosphere/atmosphere_pass.gd").contains(
-		"params.deck.z * FOG_GATE"),
-		"and it is the shader's own gate this mirrors, not a number invented here")
-
-
-## **The fog's ramp, through `prepare()` itself**: full at the deck's TOP, nothing at its BASE, and identical
-## whichever way the camera is travelling. Evert, 2026-10-21: *"entering the deck from below a thick cloud
-## instantly adds the fog at the bottom of the deck, and fades it to the top. From above it works correctly.
-## Direction of travel should not matter."*
-##
-## Nothing in the fog reads a velocity or a previous frame, so travel direction cannot enter it — which means the
-## ramp itself is what to check, and this checks the numbers the shader will be handed rather than the code.
-func _test_the_fog_ramp(h, scene: StoichonSystemScene, root: Node) -> void:
-	var earth := scene.body_by_id("planet:earth")
-	if earth == null or earth.decks.is_empty():
-		h.check(false, "Earth has a deck to ramp the fog over")
-		return
-	var deck: StoichonSceneBody.Deck = earth.decks[0]
-	var base := earth.radius + deck.height
-	var top := base + deck.thickness
-	var camera := Camera3D.new()
-	root.add_child(camera)
-	var effect := StoichonAtmospherePass.new()
-
-	var ramps: Array = []
-	for fraction: float in [0.0, 0.25, 0.5, 0.75, 1.0]:
-		var altitude: float = base + (top - base) * fraction
-		# The base itself is the boundary; sample just inside it so the gate is satisfied.
-		var observer: Vector3 = earth.node.global_position + Vector3.UP * (altitude + 0.5)
-		camera.global_position = observer
-		var air := scene.air_for_eye(observer)
-		if air.is_empty():
-			h.check(false, "the air is found at %.0f m" % altitude)
-			break
-		effect.prepare(camera, air["centre"], float(air["planet_radius"]),
-			float(air["atmosphere_radius"]), air["sun_direction"], air["air"], 1.0,
-			air.get("deck", {}))
-		var eye := Vector3(effect._values[0], effect._values[1], effect._values[2])
-		var deck_base: float = effect._values[28]
-		var column: float = effect._values[31]
-		ramps.append(clampf((eye.length() - deck_base) / maxf(column, 1.0), 0.0, 1.0))
-	camera.queue_free()
-
-	if ramps.size() < 5:
-		return
-	h.check(ramps[0] < 0.02, "at the BASE the fog's ramp is nothing (%.3f)" % ramps[0])
-	h.check(ramps[4] > 0.98, "and at the TOP it is full (%.3f)" % ramps[4])
-	var rising := true
-	for i in range(1, ramps.size()):
-		if ramps[i] < ramps[i - 1] - 1.0e-6:
-			rising = false
-	h.check(rising, "rising monotonically between them, so it cannot fade upward from the bottom")
-	h.check_near(ramps[2], 0.5, "half way up is half the fog", 0.05)
-
-
-## **The map is published with a pyramid, and the measured image is left alone.**
-##
-## The two halves of one decision: the shaders need mips (a grazing ray sweeps more than a texel per screen row,
-## and level 0 aliases into bands), while `threshold_for`, `mean_exceedance` and `mean_opacity` read
-## `image.get_data()` — which returns the WHOLE chain — so a mipmapped `entry.image` would move every calibrated
-## number. Hence the copy, and hence a check on each side of it.
 func _test_the_map_carries_a_pyramid(h) -> void:
 	var image := Image.create(64, 32, false, Image.FORMAT_R8)
 	image.fill(Color(0.5, 0.5, 0.5))

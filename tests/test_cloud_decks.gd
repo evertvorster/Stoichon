@@ -127,9 +127,15 @@ func _test_the_cloud_is_sampled_a_step_deep(h, scene: StoichonSystemScene) -> vo
 		"and reads the map with an explicit level, never an implicit derivative")
 	h.check(source.contains("alpha = 1.0 - (1.0 - alpha) * (1.0 - alpha_far);"),
 		"composited behind the near sample rather than replacing it")
-	# **And the edge detail is GONE, deliberately** — it broke the clouds up at any gain that roughened an edge.
-	h.check(not source.contains("fnl_os2s3"),
-		"and no noise is added to the coverage, because it broke the clouds apart")
+	# **The edge detail acts on the TRANSITION BAND only** — a cloud's body is nowhere near the threshold, so it
+	# cannot be touched, which is what broke the first two attempts. Evert: *"There absolutely should be big clouds,
+	# but the edges should be a little noisy."*
+	h.check(source.contains("1.0 - smoothstep(0.0, EDGE_WIDTH * softness, abs(field - threshold))"),
+		"the edge's raggedness is weighted by how close the texel is to the threshold")
+	h.check(source.contains("fnl_os2s3(edge_seed + octave, p * frequency)"),
+		"and it is the field's own generator, above the map's texel frequency")
+	h.check(source.contains("exp2(float(octave + EDGE_START))"),
+		"starting FINER than the map can hold, or it would only re-add what the map has")
 
 
 func run(h, root: Node) -> void:

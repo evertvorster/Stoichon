@@ -95,6 +95,20 @@ uniform float tau_full = 0.0;
 // A GUESS: the light a base shows that did not come straight through, standing in for the multiple scattering
 // inside the slab that nothing here models. Settled by a multiple-scattering term.
 const float UNDERSIDE_FLOOR = 0.12;
+// **THE RAGGEDNESS THE MAP CANNOT HOLD.** The map is 8,192 texels wide at most — 4.9 km on Earth — so the edge of a
+// cloud a few hundred metres from the eye is an arc between two texels, however much structure the bake has. This
+// adds detail *finer than the map*: `EDGE_START` octaves above its texel's own frequency (2^3 is ~600 m on Earth,
+// then 300 and 150), each faded by the pixel footprint so nothing is finer than a pixel and nothing survives at
+// distance.
+//
+// **It acts ONLY on the transition band.** That is the difference between this and the version that broke the
+// clouds into fragments (Evert: *"the clouds are completely broken up... There absolutely should be big clouds,
+// but the edges should be a little noisy"*): a cloud's body is nowhere near `threshold`, so `edge_band` is 0 there
+// and the interior cannot be touched. What moves is where the level set crosses — which is what an edge is.
+const int EDGE_START = 3;
+const int EDGE_OCTAVES = 3;
+const float EDGE_WIDTH = 2.0;
+const float EDGE_GAIN = 2.0;
 
 // ===== THE SLAB, AND ITS TWO SIDES ==================================================
 //
@@ -138,6 +152,8 @@ uniform vec3 u_eye_metres = vec3(0.0, 0.0, 6.5e6);
 // ammonia deck goes transparent within a few hundred. Zero means no fade at all, which is what a haze wants (it
 // has no thickness to be inside of).
 uniform float near_range = 1.0e9;
+// **The edge detail's own seed**, from the layer index, so a stack does not draw the same ragged edge twice.
+uniform int edge_seed = 0;
 // The body's own radius, in metres. **Declared here and not in the star include**, because the land and the
 // sea already declare it and a uniform declared twice in one program is a redefinition error — the same trap
 // the archive's air include recorded. It is what places a cloud's own horizon (`star_transmission`) and the
@@ -180,6 +196,8 @@ uniform vec3 patch_origin = vec3(0.0);
 #include "res://addons/stoichon/render/star_transmission.gdshaderinc"
 // **The coverage, reconstructed rather than interpolated** — shared with the ground shadow, so the shadow is the
 // image of the same cloud.
+// **The field's own generator, for the raggedness the MAP cannot hold.** See `EDGE_START`.
+#include "res://addons/stoichon/system/model/noise.gdshaderinc"
 #include "res://addons/stoichon/render/cloud_coverage.gdshaderinc"
 // **The shared shadow law, for the sun's crossing of this same map.** Evert, 2026-11-03: *"One idea I had was to
 // apply the shadow map the clouds make over the clouds from below… that might be a cheap trick to get the same
@@ -270,6 +288,28 @@ void fragment() {
 	// *"the clouds are completely broken up. The noise amplitude is way too high. There absolutely should be big
 	// clouds, but the edges should be a little noisy."* The attempt is in the history (`6f758e3`); if it comes back
 	// it has to keep the big clouds, which means the detail lives in the *threshold* rather than in the field.
+	// **The edge's own detail**, in octaves finer than the map, weighted by how close this texel is to the
+	// threshold — so a cloud's interior is untouched and a deck with no threshold (`threshold = 0`, a
+	// `FEATURELESS` body with a one-texel white map) has no edge to fray and gets none.
+	float edge_band = (
+		1.0 - smoothstep(0.0, EDGE_WIDTH * softness, abs(field - threshold))
+	) * float(threshold > 0.01);
+	if (edge_band > 0.01) {
+		float ragged = 0.0;
+		for (int octave = 0; octave < EDGE_OCTAVES; octave++) {
+			float frequency = float(max(cover_width, 1)) / TAU * exp2(float(octave + EDGE_START));
+			float wavelength = 1.0 / frequency;
+			float amplitude = 1.0 - smoothstep(0.35 * wavelength, wavelength, deck_footprint);
+			if (amplitude > 0.003) {
+				ragged += amplitude * fnl_os2s3(edge_seed + octave, p * frequency);
+			}
+		}
+		// **A multiple of the edge's own SOFTNESS**, so how far the crossing may move is the same number that says
+		// how soft the edge already is: a deck with a wide, hazy edge gets a wide raggedness and a crisp one a
+		// crisp raggedness, and neither needs a second authoring decision.
+		field += ragged * EDGE_GAIN * softness * edge_band;
+	}
+
 	// **The percentile as a step, softened**, then the thickness above it. `threshold = 0` makes the whole
 	// field cloud, which is what a body the model calls FEATURELESS should be and what a one-texel white map
 	// produces.

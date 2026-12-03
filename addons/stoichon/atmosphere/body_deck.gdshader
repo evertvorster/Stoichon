@@ -95,11 +95,6 @@ uniform float tau_full = 0.0;
 // A GUESS: the light a base shows that did not come straight through, standing in for the multiple scattering
 // inside the slab that nothing here models. Settled by a multiple-scattering term.
 const float UNDERSIDE_FLOOR = 0.12;
-// **The detail below the map**: three octaves, starting at the map's own texel and each half of the last, carrying
-// a fifth of the field's range between them. Three because a fourth is finer than a metre at any altitude the deck
-// is drawn from, and `FINE_GAIN` because more than this turns a ragged edge into a noisy one.
-const int FINE_OCTAVES = 3;
-const float FINE_GAIN = 0.20;
 
 // ===== THE SLAB, AND ITS TWO SIDES ==================================================
 //
@@ -143,8 +138,6 @@ uniform vec3 u_eye_metres = vec3(0.0, 0.0, 6.5e6);
 // ammonia deck goes transparent within a few hundred. Zero means no fade at all, which is what a haze wants (it
 // has no thickness to be inside of).
 uniform float near_range = 1.0e9;
-// **The detail's own seed**, from the layer index, so two decks on one body do not share an edge pattern.
-uniform int fine_seed = 0;
 // The body's own radius, in metres. **Declared here and not in the star include**, because the land and the
 // sea already declare it and a uniform declared twice in one program is a redefinition error — the same trap
 // the archive's air include recorded. It is what places a cloud's own horizon (`star_transmission`) and the
@@ -159,26 +152,22 @@ uniform float planet_radius = 1.0;
 // wrong directions would show the map sliding as it is rebuilt.
 uniform vec3 patch_origin = vec3(0.0);
 
-// ===== THE DETAIL BELOW THE MAP =====================================================
+// ===== THE DETAIL BELOW THE MAP, AND WHY THERE IS NONE =================================
 //
-// **The map is a sample of a field that is still a formula**, and this reads the same generator beneath the
-// map's own resolution. It cannot come from the map: 8,192 wide is 4.9 km a texel on Earth, so from low
-// altitude the visible cap is a hundred texels of flat colour.
+// **The map is a sample of a field that is still a formula**, and the obvious next step is to read that formula
+// beneath the map's own resolution: 8,192 wide is 4.9 km a texel on Earth, so from low altitude the visible cap is a
+// hundred texels of flat colour.
 //
-// **Same generator, not a second kind of weather.** `noise.gdshaderinc` is the FastNoiseLite the field was
-// baked from, so the detail belongs to the same spectrum. It declares no `shared` memory, which is what makes
-// it legal in a fragment shader — the field's vortex stack is why *that* file stays compute-only.
+// **It was built on 2026-12-03 and taken out the same day.** Three octaves of the same FastNoiseLite, band-limited
+// by the pixel footprint — the right machinery, and it broke the clouds apart. The reason is arithmetic: the map's
+// usable range here is not 0..1 but `threshold..1`, 0.11 wide on Earth, so the amplitude needed to move an edge at
+// all is a large fraction of the width of the whole cloud, and the detail ends up deciding *whether* there is cloud
+// rather than where its edge falls. Evert: *"the clouds are completely broken up. The noise amplitude is way too
+// high. There absolutely should be big clouds, but the edges should be a little noisy."*
 //
-// **Band-limited by the PIXEL FOOTPRINT, never by distance.** Each octave fades out where the pixel is too
-// big to resolve it; an unfiltered octave would not be "more detail", it would be sparkle and moiré, because
-// detail finer than the sampling rate is a mathematical defect and not a visual style. It is also what makes
-// a distant deck free: the fade kills every octave long before the fragment does the work.
-//
-// **Zero-mean, and small.** `fnl_os2s3` is already centred on zero, so the ladder adds the same amount either
-// side of the map's value. That matters because the threshold is a percentile of the *map's* distribution and
-// `ramp_gain` is fitted to its mean: a biased term would move the drawn coverage and the average with it.
-// **The coarsest detail feature, in radians on the unit sphere** — two texels of the map *in hand*, set on
-// every publish, so the ladder starts exactly where the map stops and can never duplicate it.
+// So the detail is a *threshold* problem, not an amplitude one: what comes back has to move only texels already near
+// the edge, and leave the body of a cloud untouched. The attempt is in the history (`6f758e3`) with its band-limit,
+// which is the part that was right.
 
 // **The star, and what the air leaves of it.** A cloud is a reflector like the ground: the light that wakes it
 // has crossed the air on the way in, and at the limb that path is thousands of kilometres long — so a cloud
@@ -191,9 +180,6 @@ uniform vec3 patch_origin = vec3(0.0);
 #include "res://addons/stoichon/render/star_transmission.gdshaderinc"
 // **The coverage, reconstructed rather than interpolated** — shared with the ground shadow, so the shadow is the
 // image of the same cloud.
-// **The field's own generator, for the detail below the map** — the same FastNoiseLite the coverage was baked
-// from, so the edge is finer weather and not a second kind laid over it.
-#include "res://addons/stoichon/system/model/noise.gdshaderinc"
 #include "res://addons/stoichon/render/cloud_coverage.gdshaderinc"
 // **The shared shadow law, for the sun's crossing of this same map.** Evert, 2026-11-03: *"One idea I had was to
 // apply the shadow map the clouds make over the clouds from below… that might be a cheap trick to get the same
@@ -275,32 +261,15 @@ void fragment() {
 	// it is where the banding and the extra noise came from.
 	//
 	// **This is only half of what the ground got**, and that is deliberate: there, the ladder was deleted *and* the
-	// field's own plate belts and crests were continued below the map in the same breath. **This is that
-	// continuation** (2026-12-03): the map ends at its own texel — 8192 wide is 4.9 km on Earth — so a cloud's edge
-	// seen from a few hundred metres is a smooth arc, which is the level set of a field sampled at 4.9 km and
-	// nothing more.
+	// field's own plate belts and crests were continued below the map in the same breath.
 	//
-	// **Octaves, band-limited by the PIXEL's footprint.** The first sits one map texel across — `cover_width`
-	// features per radian is a texel's own frequency — and each after it is twice as fine. **Each fades out where
-	// the footprint can no longer resolve it**, which is two things at once: no octave finer than a pixel, so no
-	// sparkle and no banding (that is what the deleted ladder cost), and nothing survives at distance, so a deck
-	// a thousand kilometres away pays for none of this.
-	float fine = 0.0;
-	for (int octave = 0; octave < FINE_OCTAVES; octave++) {
-		float frequency = float(max(cover_width, 1)) / TAU * exp2(float(octave));
-		// A feature of `1/frequency` radians is resolvable while the pixel is smaller than about one of them.
-		float wavelength = 1.0 / frequency;
-		float amplitude = 1.0 - smoothstep(0.35 * wavelength, 1.0 * wavelength, deck_footprint);
-		if (amplitude > 0.003) {
-			fine += amplitude * fnl_os2s3(fine_seed + octave, p * frequency);
-		}
-	}
-	// **A fifth of the field's own range**, and zero-mean. It is added to the map rather than replacing a share of
-	// it, so where the map says "thin cloud" the detail decides which side of the threshold the edge falls on —
-	// which is the whole point — and the drawn coverage moves a little with it. A coverage percentile is a
-	// silhouette's number; a ragged silhouette is worth a fraction of a percent of area.
-	field = clamp(field + fine * FINE_GAIN, 0.0, 1.0);
-
+	// **A cloud continuation was tried on 2026-12-03 and REMOVED the same day.** Three octaves of the field's own
+	// generator, band-limited by the pixel's footprint, added to the map — and at any gain that roughened an edge it
+	// also broke the clouds apart: the map's usable range here is `threshold..1`, 0.11 wide on Earth, so the
+	// amplitude needed to reach the edge at all is a large fraction of the width of the cloud itself. Evert:
+	// *"the clouds are completely broken up. The noise amplitude is way too high. There absolutely should be big
+	// clouds, but the edges should be a little noisy."* The attempt is in the history (`6f758e3`); if it comes back
+	// it has to keep the big clouds, which means the detail lives in the *threshold* rather than in the field.
 	// **The percentile as a step, softened**, then the thickness above it. `threshold = 0` makes the whole
 	// field cloud, which is what a body the model calls FEATURELESS should be and what a one-texel white map
 	// produces.

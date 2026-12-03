@@ -153,8 +153,6 @@ func build(body: StoichonSceneBody, materials: StoichonMaterialTable, light: Vec
 			deck.material.set_shader_parameter(
 				"near_range", fade_range(deck.thickness, deck.tau)
 			)
-			# The edge detail's seed, per layer, so a stack does not draw the same ragged edge twice.
-			deck.material.set_shader_parameter("fine_seed", index * 7919 + 13)
 			# **A haze gets the SECOND band scale and nothing else does** — see `body_deck.gdshader`'s
 			# `envelope_*` uniforms. `cells / BROAD_DIVISOR` broad cells a hemisphere, the floor from the same
 			# guess, and the phase from the body's own seed so two worlds' zones are not in the same places.

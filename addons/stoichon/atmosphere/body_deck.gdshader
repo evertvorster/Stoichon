@@ -95,13 +95,6 @@ uniform float tau_full = 0.0;
 // A GUESS: the light a base shows that did not come straight through, standing in for the multiple scattering
 // inside the slab that nothing here models. Settled by a multiple-scattering term.
 const float UNDERSIDE_FLOOR = 0.12;
-// **How many billows a radian holds, and how much of the height they carry.** The first is a *scale* on the unit
-// sphere, so its inverse is roughly the angular size of one lump: 60 is a lump every 1.7 degrees, which on a
-// 1 600 m deck is a few hundred metres across. The second is the share of the relief the lumps may add or remove —
-// 0.5 means a column varies between half and one and a half of the map's own thickness. Both are look values with
-// no derivation behind them, and they are the two numbers to move if the billows read as fizz or as a smooth swell.
-const float LUMPS_PER_RADIAN = 60.0;
-const float LUMPS_GAIN = 0.5;
 
 // ===== THE SLAB, AND ITS TWO SIDES ==================================================
 //
@@ -140,13 +133,6 @@ uniform vec3 eye_local = vec3(0.0, 0.0, 2.0);
 // cancellation this project has paid for before. Here the eye and the fragment are both ~6.4e6 m and their
 // difference is the hundreds of metres the fade is measured in, which float32 resolves to about a metre.
 uniform vec3 u_eye_metres = vec3(0.0, 0.0, 6.5e6);
-// **How far a column can billow, in metres** — the layer's own derived thickness scaled by how opaque it is, so a
-// dense cumulus puffs to its slab's height and a thin cirrus stays a sheet. The host publishes
-// `StoichonDeckStack.relief_metres(thickness, tau)`; zero for a haze, which has no thickness to billow into.
-uniform float relief = 0.0;
-// **The lumps' own seed**, from the layer index — otherwise every deck on every body billows identically, which
-// reads as a repeating texture rather than as weather.
-uniform int relief_seed = 0;
 // **How far the near fade reaches, in metres** — how see-through this layer actually is, derived by the host as
 // `thickness / tau` and bounded, NOT a constant: a thin cirrus stays visible from kilometres away while a dense
 // ammonia deck goes transparent within a few hundred. Zero means no fade at all, which is what a haze wants (it
@@ -198,10 +184,6 @@ uniform vec3 patch_origin = vec3(0.0);
 #include "res://addons/stoichon/render/star_transmission.gdshaderinc"
 // **The coverage, reconstructed rather than interpolated** — shared with the ground shadow, so the shadow is the
 // image of the same cloud.
-// **The field's own generator, for the relief's lumps** — the same FastNoiseLite the coverage map was baked from,
-// so the billows are structure the cloud has rather than a second kind of weather laid over it. Legal in a vertex
-// stage: no `shared` memory, no derivatives.
-#include "res://addons/stoichon/system/model/noise.gdshaderinc"
 #include "res://addons/stoichon/render/cloud_coverage.gdshaderinc"
 // **The shared shadow law, for the sun's crossing of this same map.** Evert, 2026-11-03: *"One idea I had was to
 // apply the shadow map the clouds make over the clouds from below… that might be a cheap trick to get the same
@@ -231,38 +213,8 @@ vec2 cloud_map_uv(vec3 p) {
 }
 
 
-// **The deck's thickness, as SHAPE.** A shell with no relief has no silhouette of its own, so the cloud is a
-// painted sphere however good the map is: no billowing top, no lumpy limb, no parallax between the cloud in front
-// of you and the one behind. The mesh is the ground's own patch array, so the cheap answer is to move its vertices
-// — no new vertices, no second mesh, no extra draw, and **nothing at all per fragment**.
-//
-// **Sample BEFORE displacing, and that order is the whole trick.** `local_position` is the direction the map is
-// sampled by; taken from the displaced vertex it slides as the vertex moves, which reads as crawling weather. So
-// the direction and the shading position come from the base sphere, and only `VERTEX` moves.
-//
-// **Two scales, because one gives a smooth swell rather than billows**: the map's own thickness for the big
-// structure, and this field's generator at a frequency above the map's for the clumps.
-vec3 relief_offset(vec3 base) {
-	vec3 from_centre = base + patch_origin;
-	float dir_len = max(length(from_centre), 1.0);
-	vec3 unit = from_centre / dir_len;
-	// The map at its own texel scale. **Not `cloud_coverage()`**: that kernel needs `fwidth`, which a vertex stage
-	// does not have — and a displacement does not need the reconstruction, only the field's shape.
-	float field = textureLod(cover, cloud_map_uv(unit), 0.0).r;
-	float thickness = clamp((field - threshold) / max(1.0 - threshold, 1.0e-4), 0.0, 1.0);
-	// **One clump per map texel's worth of sky**, so the lumps are the scale a cloud is seen at rather than a
-	// pixel-scale fizz, and centred on zero so the mean height stays where the map puts it.
-	float lumps = fnl_os2s3(relief_seed, unit * LUMPS_PER_RADIAN);
-	return unit * (relief * thickness * (1.0 + LUMPS_GAIN * lumps));
-}
-
-
 void vertex() {
 	local_position = (VERTEX + patch_origin) / max(planet_radius, 1.0);
-	vec3 base = VERTEX;
-	VERTEX += relief_offset(base);
-	// **The near fade's distance is to what is DRAWN**, so it is measured after the move — the fade has to thin
-	// the cloud where it actually is, not where the base sphere would have put it.
 	v_metres = VERTEX + patch_origin;
 }
 

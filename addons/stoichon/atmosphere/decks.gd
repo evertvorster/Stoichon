@@ -21,22 +21,6 @@ const NEAR_RANGE_MIN := 0.25
 const NEAR_RANGE_MAX := 4.0
 
 
-## **How far a deck's columns may billow**, in metres — its own derived thickness scaled by how opaque it is.
-##
-## **`saturate(tau)` and not a tunable**: an optical depth of one means the layer is effectively opaque over a
-## single one of its own column lengths, so it fills its slab and can puff to the top of it; a tenth of that is a
-## veil that stays where the map put it. Earth's water deck (tau 2.30) billows its full 1 604 m and its ice sheet
-## (tau 0.20) moves 156 m, which is what those two clouds are.
-##
-## **Bounded by the thickness because the thickness is the layer.** A column that bulged past its own slab would be
-## standing in the deck above it — Earth's two are 4.7 km apart and Jupiter's 40 to 140, so it is headroom rather
-## than a squeeze, but the bound is what keeps that true on a body nobody has looked at yet.
-static func relief_metres(thickness: float, tau: float) -> float:
-	if thickness <= 0.0:
-		return 0.0
-	return thickness * clampf(tau, 0.0, 1.0)
-
-
 static func fade_range(thickness: float, tau: float) -> float:
 	if thickness <= 0.0:
 		return 0.0
@@ -169,11 +153,6 @@ func build(body: StoichonSceneBody, materials: StoichonMaterialTable, light: Vec
 			deck.material.set_shader_parameter(
 				"near_range", fade_range(deck.thickness, deck.tau)
 			)
-			# **And how far its columns may billow** — the same two numbers, a different law: the slab's height
-			# scaled by its opacity, so the dense cumulus puffs and the cirrus sheet does not. The lumps' seed is
-			# the layer index, so no two decks share a weather pattern.
-			deck.material.set_shader_parameter("relief", relief_metres(deck.thickness, deck.tau))
-			deck.material.set_shader_parameter("relief_seed", index)
 			# **A haze gets the SECOND band scale and nothing else does** — see `body_deck.gdshader`'s
 			# `envelope_*` uniforms. `cells / BROAD_DIVISOR` broad cells a hemisphere, the floor from the same
 			# guess, and the phase from the body's own seed so two worlds' zones are not in the same places.

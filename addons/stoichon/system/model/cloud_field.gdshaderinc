@@ -181,6 +181,37 @@ float cloud_soft_ceiling(float value) {
 }
 
 
+// **THE DOMAIN IS WARPED BEFORE THE EDDIES ARE READ.** Evert, 2026-12-03: *"when really up close its smooth
+// blobs. Clouds are fractal in nature, like whispy and clumping together."* A single fBm is smooth by construction
+// — it is a sum of smooth blobs, and at close range that is exactly what it looks like. The standard answer (Inigo
+// Quilez, *Domain warping*) is not a different noise but the same one read at a displaced position:
+//
+//     p' = p + warp_amount · (fbm(p + a), fbm(p + b), fbm(p + c)) − ½
+//
+// which is what makes a cloud look stirred rather than poured. **Three decorrelated reads of the SAME generator**,
+// offset by a large constant, at a feature several times the eddies' — finer warping would just add small blobs
+// back. Only the eddies are warped: the bands are the zonal jets, and bending those would be bending the planet's
+// own circulation.
+//
+// **Cost: three fBm evaluations per bake texel**, and nothing at all per fragment — this lives in the field, which
+// is baked once per (body, layer) and shared by the map, the shadow and the mesh sampling.
+const float CLOUD_WARP_FEATURE = 4.0;
+const float CLOUD_WARP_AMOUNT = 0.12;
+
+vec3 cloud_warp(vec3 carried, float feature, CloudNoise noise, float footprint) {
+	if (feature <= 0.0) {
+		return carried;
+	}
+	float coarse_feature = feature * CLOUD_WARP_FEATURE;
+	vec3 offset = vec3(
+		cloud_eddy_at(carried + vec3(11.31, 0.0, 0.0), coarse_feature, noise, footprint),
+		cloud_eddy_at(carried + vec3(0.0, 23.71, 0.0), coarse_feature, noise, footprint),
+		cloud_eddy_at(carried + vec3(0.0, 0.0, 37.13), coarse_feature, noise, footprint)
+	) - 0.5;
+	return normalize(carried + offset * CLOUD_WARP_AMOUNT);
+}
+
+
 // **`StoichonCloudField.intensity_at()`**, in the order the physics puts it: carry the sample with the
 // eddies, read the bands at the carried position so an arm can drag cloud across a lane, and read the
 // eddies at the carried position too so the texture inside the arm is the arm's own. The fine half is
@@ -196,7 +227,10 @@ float cloud_intensity_from(
 	if (!has_coarse || field.mix_value <= 0.0) {
 		return envelope;
 	}
-	float eddy = cloud_eddy_at(carried, field.feature, coarse, footprint);
+	// The eddies read the WARPED carry; the fine half reads the still direction, as it always has.
+	float eddy = cloud_eddy_at(
+		cloud_warp(carried, field.feature, coarse, footprint), field.feature, coarse, footprint
+	);
 	if (has_fine) {
 		eddy = clamp(
 			eddy + (cloud_eddy_at(unit, field.feature, fine, footprint) - 0.5) * CLOUD_FINE_SHARE,

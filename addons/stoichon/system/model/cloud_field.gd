@@ -102,8 +102,8 @@ const FINE_SHARE := 0.55
 const WARP_FEATURE := 4.0
 ## **How hard the fine half erodes the base** — Quilez's `f −= e·f₂`, scaled by `(1 − eddy)` so it works on the edges
 ## and leaves the interior. The same constant as `CLOUD_EROSION` in the shader.
-const EROSION := 3.0   # PROBE: obnoxious
-const WARP_AMOUNT := 1.5   # PROBE: obnoxious, to see whether it is wired at all
+const EROSION := 0.60
+const WARP_AMOUNT := 0.25
 
 
 ## **How far a band's edge wanders, as a fraction of a band's own width.**

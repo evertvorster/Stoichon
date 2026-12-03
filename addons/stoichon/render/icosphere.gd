@@ -39,6 +39,15 @@ const FACES := [
 	[4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1],
 ]
 
+## **Let go of every built mesh.** These are `ArrayMesh`es — `RenderingServer` resources — and a `static var`
+## outlives the renderer at shutdown, so a cached mesh is a mesh the engine reports as leaked and, on this
+## machine, crashes on. See `StoichonSystemScene.close()` for where this is called.
+static func clear_caches() -> void:
+	_levels.clear()
+	_lines.clear()
+	_sagittas.clear()
+
+
 static var _levels: Array = []
 ## The same levels as line meshes, for the wireframe view. Built on demand.
 static var _lines: Array = []

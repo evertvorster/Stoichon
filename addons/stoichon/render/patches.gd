@@ -173,6 +173,14 @@ static var _chunk_cache: Dictionary = {}
 static var _chunk_cache_lock := Mutex.new()
 
 
+## **Let go of the chunk cache.** A `static var` outlives the renderer at shutdown; the arrays here are plain
+## `PackedVector3Array`s and hold no RID, but they are megabytes and nothing reads them after teardown.
+static func clear_caches() -> void:
+	_chunk_cache_lock.lock()
+	_chunk_cache.clear()
+	_chunk_cache_lock.unlock()
+
+
 ## **How far out a LAYER is visible, from an eye that may be under it** — the cap the walk has to cover.
 ##
 ## `select`'s own horizon is the *surface's*: `acos(radius / distance)`, the true horizon at the eye's altitude. That

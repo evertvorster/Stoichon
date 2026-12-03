@@ -85,6 +85,15 @@ const DECK_SOFTNESS := 0.05
 ## The wireframe view's one material — see [method wireframe_material].
 static var _wireframe: StandardMaterial3D
 static var _point_quad: QuadMesh
+
+
+## **Let go of the shared resources.** A material, a texture and a mesh are all `RenderingServer` resources, and a
+## `static var` outlives the renderer at shutdown — which is reported as a leak and, here, as a crash on the way
+## out. Called from `StoichonSystemScene.close()`.
+static func clear_caches() -> void:
+	_wireframe = null
+	_point_quad = null
+	_white = null
 ## The quad every point of light is drawn on: **one resource, shared, scaled by the node** — the same
 ## arrangement the icosphere uses, and for the same reason.
 static func point_quad() -> QuadMesh:

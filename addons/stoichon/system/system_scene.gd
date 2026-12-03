@@ -1296,6 +1296,14 @@ func close() -> void:
 	# device's dispatch), and the pool will not let a task outlive the engine. The bail goes up first so a 27 s
 	# bake stops at its next row rather than trading a crash for a hung exit.
 	deck_stack.close()
+	# **And every `static var` cache holding a `RenderingServer` resource.** A static outlives the renderer at
+	# shutdown, so a cached mesh, material or texture is one the engine reports as leaked — `4 shaders never
+	# freed, 5 materials, 3 textures` was Evert's exit log on 2026-12-02 — and the RID finalise that follows is
+	# the signal 11. Dropped here because this is the one teardown hook the scene already owns, and it costs
+	# nothing to rebuild a cache that is only built on demand anyway.
+	StoichonIcosphere.clear_caches()
+	StoichonPatches.clear_caches()
+	StoichonBodyRenderer.clear_caches()
 
 
 ## **Hand the surface maps a render-thread bake pass** — from `main.gd`, which owns the camera's compositor.

@@ -38,7 +38,7 @@ const float CLOUD_SOFT_KNEE = 0.85;
 // **How hard the fine half erodes the base.** A look constant, and a *small* one on purpose: the field's usable
 // range above its own percentile is narrow (0.11 on Earth's water deck), so anything that moves a texel near the
 // threshold breaks the cloud, and the version that did not scale by `(1 − eddy)` did exactly that.
-const float CLOUD_EROSION = 0.40;
+const float CLOUD_EROSION = 3.0;   // PROBE: obnoxious
 // `StoichonCloudField.VORTEX_BUDGET` — a cross-language invariant, like `cell_of` in the star
 // catalogue: the runner refuses a stack larger than this rather than quietly dropping vortices.
 const int CLOUD_VORTEX_MAX = 96;
@@ -200,7 +200,7 @@ float cloud_soft_ceiling(float value) {
 // **Cost: three fBm evaluations per bake texel**, and nothing at all per fragment — this lives in the field, which
 // is baked once per (body, layer) and shared by the map, the shadow and the mesh sampling.
 const float CLOUD_WARP_FEATURE = 4.0;
-const float CLOUD_WARP_AMOUNT = 0.12;
+const float CLOUD_WARP_AMOUNT = 1.5;   // PROBE: obnoxious, to see whether it is wired at all
 
 vec3 cloud_warp(vec3 carried, float feature, CloudNoise noise, float footprint) {
 	if (feature <= 0.0) {

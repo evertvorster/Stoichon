@@ -102,6 +102,39 @@ func _test_the_near_fade_is_derived(h, scene: StoichonSystemScene) -> void:
 		"min(alpha, near_cap)"),
 		"and the shader caps the alpha with it, the rings' rule rather than a scale on tau")
 
+## **The two things the deck does below its own map's resolution**, both per fragment and both gated so a distant
+## deck pays nothing: the coverage edge continues with the field's own generator, band-limited by the pixel's
+## footprint, and the cloud is sampled ONE STEP DEEP so a wisp in front of a thick patch reads thick.
+##
+## Evert, 2026-12-03: *"the edges of the clouds when up close are a bit too smooth, would adding an extra layer of
+## noise at very small scales slow things down?"* — it cannot, at distance, and that is what is checked here: the
+## octave fades out where the footprint can no longer resolve it.
+func _test_the_deck_continues_below_its_map(h, scene: StoichonSystemScene) -> void:
+	var earth := scene.body_by_id("planet:earth")
+	if earth == null or earth.decks.size() < 2:
+		h.check(false, "Earth has a deck whose edge can be checked")
+		return
+	var source := FileAccess.get_file_as_string("res://addons/stoichon/atmosphere/body_deck.gdshader")
+	h.check(source.contains("fnl_os2s3(fine_seed + octave"),
+		"the coverage edge continues with the field's own generator")
+	h.check(source.contains("1.0 - smoothstep(0.35 * wavelength, 1.0 * wavelength, deck_footprint)"),
+		"band-limited by the pixel's footprint, so no octave is finer than a pixel")
+	h.check(source.contains("field = clamp(field + fine * FINE_GAIN, 0.0, 1.0);"),
+		"and it is added to the map rather than replacing a share of it")
+	# **Every deck publishes a seed of its own**, or a stack draws one ragged edge twice.
+	var seeds := {}
+	for deck in earth.decks:
+		var seed: int = deck.material.get_shader_parameter("fine_seed")
+		seeds[seed] = true
+	h.check(seeds.size() == earth.decks.size(),
+		"and each layer gets its own seed (%d for %d decks)" % [seeds.size(), earth.decks.size()])
+	# **The second sample is one mean-free-path deep and gated by the pixel**, not by the eye: a step shorter than
+	# the footprint cannot change the picture, so a distant deck never runs it.
+	h.check(source.contains("deck_footprint * max(planet_radius, 1.0) < near_range"),
+		"the step-deep sample runs only where the step resolves on screen")
+	h.check(source.contains("alpha = 1.0 - (1.0 - alpha) * (1.0 - alpha_far);"),
+		"and it composites behind the near sample rather than replacing it")
+
 func run(h, root: Node) -> void:
 	print("  cloud decks")
 	var sol: StoichonSolarSystem = load(SOL_PATH)
@@ -123,6 +156,7 @@ func run(h, root: Node) -> void:
 	_test_the_deck_casts_a_shadow(h, scene)
 	_test_the_stack_is_ordered_from_the_eye(h, scene, root)
 	_test_the_near_fade_is_derived(h, scene)
+	_test_the_deck_continues_below_its_map(h, scene)
 	_test_the_map_carries_a_pyramid(h)
 	_test_the_ramp_gain(h)
 

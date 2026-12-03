@@ -95,6 +95,11 @@ uniform float tau_full = 0.0;
 // A GUESS: the light a base shows that did not come straight through, standing in for the multiple scattering
 // inside the slab that nothing here models. Settled by a multiple-scattering term.
 const float UNDERSIDE_FLOOR = 0.12;
+// **The detail below the map**: three octaves, starting at the map's own texel and each half of the last, carrying
+// a fifth of the field's range between them. Three because a fourth is finer than a metre at any altitude the deck
+// is drawn from, and `FINE_GAIN` because more than this turns a ragged edge into a noisy one.
+const int FINE_OCTAVES = 3;
+const float FINE_GAIN = 0.20;
 
 // ===== THE SLAB, AND ITS TWO SIDES ==================================================
 //
@@ -138,6 +143,8 @@ uniform vec3 u_eye_metres = vec3(0.0, 0.0, 6.5e6);
 // ammonia deck goes transparent within a few hundred. Zero means no fade at all, which is what a haze wants (it
 // has no thickness to be inside of).
 uniform float near_range = 1.0e9;
+// **The detail's own seed**, from the layer index, so two decks on one body do not share an edge pattern.
+uniform int fine_seed = 0;
 // The body's own radius, in metres. **Declared here and not in the star include**, because the land and the
 // sea already declare it and a uniform declared twice in one program is a redefinition error — the same trap
 // the archive's air include recorded. It is what places a cloud's own horizon (`star_transmission`) and the
@@ -184,6 +191,9 @@ uniform vec3 patch_origin = vec3(0.0);
 #include "res://addons/stoichon/render/star_transmission.gdshaderinc"
 // **The coverage, reconstructed rather than interpolated** — shared with the ground shadow, so the shadow is the
 // image of the same cloud.
+// **The field's own generator, for the detail below the map** — the same FastNoiseLite the coverage was baked
+// from, so the edge is finer weather and not a second kind laid over it.
+#include "res://addons/stoichon/system/model/noise.gdshaderinc"
 #include "res://addons/stoichon/render/cloud_coverage.gdshaderinc"
 // **The shared shadow law, for the sun's crossing of this same map.** Evert, 2026-11-03: *"One idea I had was to
 // apply the shadow map the clouds make over the clouds from below… that might be a cheap trick to get the same
@@ -265,10 +275,31 @@ void fragment() {
 	// it is where the banding and the extra noise came from.
 	//
 	// **This is only half of what the ground got**, and that is deliberate: there, the ladder was deleted *and* the
-	// field's own plate belts and crests were continued below the map in the same breath. A cloud continuation is the
-	// same idea — `StoichonCloudField.fine_for()`: the same seed, frequency 16, gain 0.8, sampled at the *physical*
-	// direction — but it needs the field's zonal stretch in the fragment stage, so it is its own step. Until then the
-	// deck draws its map, which refines by the same width law the ground's does.
+	// field's own plate belts and crests were continued below the map in the same breath. **This is that
+	// continuation** (2026-12-03): the map ends at its own texel — 8192 wide is 4.9 km on Earth — so a cloud's edge
+	// seen from a few hundred metres is a smooth arc, which is the level set of a field sampled at 4.9 km and
+	// nothing more.
+	//
+	// **Octaves, band-limited by the PIXEL's footprint.** The first sits one map texel across — `cover_width`
+	// features per radian is a texel's own frequency — and each after it is twice as fine. **Each fades out where
+	// the footprint can no longer resolve it**, which is two things at once: no octave finer than a pixel, so no
+	// sparkle and no banding (that is what the deleted ladder cost), and nothing survives at distance, so a deck
+	// a thousand kilometres away pays for none of this.
+	float fine = 0.0;
+	for (int octave = 0; octave < FINE_OCTAVES; octave++) {
+		float frequency = float(max(cover_width, 1)) / TAU * exp2(float(octave));
+		// A feature of `1/frequency` radians is resolvable while the pixel is smaller than about one of them.
+		float wavelength = 1.0 / frequency;
+		float amplitude = 1.0 - smoothstep(0.35 * wavelength, 1.0 * wavelength, deck_footprint);
+		if (amplitude > 0.003) {
+			fine += amplitude * fnl_os2s3(fine_seed + octave, p * frequency);
+		}
+	}
+	// **A fifth of the field's own range**, and zero-mean. It is added to the map rather than replacing a share of
+	// it, so where the map says "thin cloud" the detail decides which side of the threshold the edge falls on —
+	// which is the whole point — and the drawn coverage moves a little with it. A coverage percentile is a
+	// silhouette's number; a ragged silhouette is worth a fraction of a percent of area.
+	field = clamp(field + fine * FINE_GAIN, 0.0, 1.0);
 
 	// **The percentile as a step, softened**, then the thickness above it. `threshold = 0` makes the whole
 	// field cloud, which is what a body the model calls FEATURELESS should be and what a one-texel white map
@@ -358,6 +389,42 @@ void fragment() {
 		float sun_path = deck_column_path(p, body_sun, planet_radius, true, deck_footprint);
 		float sun_through = sun_path < 0.0 ? 1.0 : exp(-max(deck_tau * sun_path, 0.0));
 		radiance = cloud_color * ramp_gain * air_through * (sun_through + UNDERSIDE_FLOOR);
+	}
+
+	// ===== THE CLOUD IS A MEDIUM, ONE STEP DEEP ========================================
+	//
+	// **A shell gives one sample, so a wisp in front of a solid deck reads as a wisp and nothing else.** Evert,
+	// 2026-12-03: *"Is there no way we can just draw the clouds thicker when up close?"* — and there is, without
+	// moving any geometry: take a SECOND sample one optical mean-free-path along the ray and composite it behind
+	// this one. Where the step lands in more cloud the pixel thickens; where it lands in clear air it stays thin.
+	// That is the difference between a painted edge and a medium you can see into, and it costs one bilinear fetch.
+	//
+	// **The step is `near_range`** — the same derived number the fade caps with, one e-folding of optical depth,
+	// because a step of a metre would tell you nothing and a step of the whole slab would tell you only what the
+	// base already does.
+	//
+	// **Gated on the PIXEL, not on the eye.** A step shorter than the pixel's own footprint cannot change the
+	// picture — it lands inside the texel already sampled — so this only runs where the deck is close enough for
+	// the step to resolve, and a distant deck pays one comparison.
+	if (near_range > 1.0 && deck_footprint * max(planet_radius, 1.0) < near_range) {
+		vec3 further = normalize(p - to_eye * (near_range / max(planet_radius, 1.0)));
+		// **`textureLod`, never `texture`**: the uv comes from `atan(z, x)` and wraps inside one pixel at the
+		// antimeridian, where an implicit derivative reads the coarsest mip and draws a one-pixel vertical line —
+		// the fault `tests/test_cloud_decks.gd` forbids by name. The level is the footprint's, as everywhere here.
+		float field_far = textureLod(
+			cover, cloud_map_uv(further),
+			cloud_uv_lod(further, deck_footprint, float(max(cover_width, 1)))
+		).r;
+		float covered_far = smoothstep(threshold - softness, threshold + softness, field_far);
+		float thickness_far = clamp(
+			(field_far - threshold) / max(1.0 - threshold, 1.0e-4), 0.0, 1.0
+		);
+		// **The far sample's own alpha, halved** — it is *behind* this one and covers roughly the same column, so
+		// adding it at full strength would double the deck's opacity everywhere rather than deepening it where
+		// the cloud actually continues.
+		float alpha_far = covered_far * veil * envelope * (1.0 - exp(-max(tau_full * thickness_far / mu, 0.0))) * 0.5;
+		// Front to back, and the colour is the near sample's throughout: a step away is the same cloud.
+		alpha = 1.0 - (1.0 - alpha) * (1.0 - alpha_far);
 	}
 
 	// ===== THE NEAR FADE ================================================================

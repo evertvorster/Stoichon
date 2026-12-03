@@ -105,10 +105,20 @@ const float UNDERSIDE_FLOOR = 0.12;
 // clouds into fragments (Evert: *"the clouds are completely broken up... There absolutely should be big clouds,
 // but the edges should be a little noisy"*): a cloud's body is nowhere near `threshold`, so `edge_band` is 0 there
 // and the interior cannot be touched. What moves is where the level set crosses — which is what an edge is.
-const int EDGE_START = 3;
-const int EDGE_OCTAVES = 3;
-const float EDGE_WIDTH = 2.0;
-const float EDGE_GAIN = 2.0;
+//
+// **A RIPPLE, not a wobble of the whole cloud** — Evert, 2026-12-03: *"If you think of the noise as sine waves, the
+// clouds are huge amplitude waves, and we would like to keep that. What we want is to perturb the surface with
+// ripples."* The first version used `EDGE_GAIN 2.0`, i.e. an amplitude of twice `softness` — a fifth of the whole
+// band above the threshold — and it cut channels straight through cloud bodies, leaving small clouds where big ones
+// were. **The big structure is the map's and must not be moved; only the surface may be rippled**, so the amplitude
+// is a quarter of the edge's own width and the octaves are finer than before:
+//
+//   `EDGE_GAIN · softness` is ±0.0125 of the field on Earth, a tenth of the 0.11 band — a ripple on the crossing
+//   rather than a new field, and it displaces the level set by roughly a tenth of the edge's own width.
+const int EDGE_START = 4;
+const int EDGE_OCTAVES = 2;
+const float EDGE_WIDTH = 1.0;
+const float EDGE_GAIN = 0.25;
 
 // ===== THE SLAB, AND ITS TWO SIDES ==================================================
 //

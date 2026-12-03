@@ -696,8 +696,13 @@ func _finish_publish(body: StoichonSceneBody) -> void:
 ## anything reading a mesh has to be able to wait for it. Polls between rounds because a publish can start
 ## the next build.
 func await_builds(bodies: Array[StoichonSceneBody], rounds: int = 8) -> void:
-	if _closed:
-		return
+	# **This one does NOT return on `_closed`, and that distinction is the whole point.** The drain runs at
+	# `tree_exiting` to *join the pool tasks*, and a task still running when the engine goes away holds the body
+	# it writes into — the segfault this project has paid for more than once. `close()` runs first when the exit
+	# button does its own teardown, so a blanket early return here turned the join into a no-op: the pools were
+	# left running and the process died on the way out (Evert, 2026-12-03, after flying through a deck — a flight
+	# is what keeps a walk or a publish in the air). Only the *device* work is skipped when closed; the joins are
+	# not device work.
 	for _round in rounds:
 		var waiting := false
 		for body in bodies:

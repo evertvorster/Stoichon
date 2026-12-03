@@ -333,12 +333,10 @@ func open() -> bool:
 
 
 func close() -> void:
-	# **Sync before giving anything back**, the rule `StoichonSurfaceGpu.close()` learned on a flight: an
-	# uncollected dispatch is a SUBMITTED frame, and freeing RIDs and then the device underneath it is a segfault
-	# at exit. Every bake here submits and syncs in the same call, so this is normally a no-op — it is here so a
-	# bake interrupted by a teardown cannot be the exception that kills the process.
-	if _device != null:
-		_device.sync()
+	# **No `sync()` here, and that is the RD's rule rather than a choice**: a device that has not submitted
+	# refuses one — `ERROR: sync can only be called after a submit` (Evert's exit log, 2026-12-03). Every bake in
+	# this file submits and syncs in the same call, so there is never an uncollected frame to wait for; the
+	# `StoichonSurfaceGpu` sync exists because ITS dispatch is collected a frame later.
 	if _device != null and _flow_pipeline.is_valid():
 		_device.free_rid(_flow_pipeline)
 		_rids_live -= 1

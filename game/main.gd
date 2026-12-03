@@ -454,11 +454,13 @@ func _on_exit_requested() -> void:
 	# Unapplied edits are discarded, not applied: the Close button's colour said so. The file is
 	# written for anything already applied.
 	StoichonSettings.save()
-	# **The scene owns a local `RenderingDevice`** (the surface maps bake on it), and one left alive to be
-	# destroyed at teardown segfaults the process on exit — after everything else has shut down cleanly, which
-	# is what makes it look unrelated.
-	if _system != null:
-		_system.close()
+	# **The scene is NOT closed here, and closing it here is what crashed the process.** `close()` frees the
+	# local `RenderingDevice`s, but it also makes the pipeline refuse to poll, and the *drain* that joins the
+	# pool's patch work runs on the container's `tree_exiting` — after `quit()` — in that order on purpose:
+	# join, then close. Closing from the exit button reordered it, so the pool was joined by a pipeline that had
+	# already stopped, and a task outliving the engine is the segfault this project keeps paying for
+	# (Evert, 2026-12-03, exiting from the player panel). `build()` connects `close()` to `tree_exiting` for
+	# exactly this reason, and the window close button has always taken that path.
 	get_tree().quit()
 
 

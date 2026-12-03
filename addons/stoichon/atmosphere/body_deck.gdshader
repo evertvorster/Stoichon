@@ -128,6 +128,16 @@ const float UNDERSIDE_FLOOR = 0.12;
 // The eye's offset from the body's centre, **in top radii and in model space** — divided on the host, where
 // the numbers are doubles. Its length picks which of the three cases above this fragment is in.
 uniform vec3 eye_local = vec3(0.0, 0.0, 2.0);
+// **The same eye, in METRES**, for the near fade only. `eye_local` is in base radii, so near the eye it is
+// ~1.0002 and its difference to a fragment is a subtraction of two numbers agreeing to six digits — the
+// cancellation this project has paid for before. Here the eye and the fragment are both ~6.4e6 m and their
+// difference is the hundreds of metres the fade is measured in, which float32 resolves to about a metre.
+uniform vec3 u_eye_metres = vec3(0.0, 0.0, 6.5e6);
+// **How far the near fade reaches, in metres** — how see-through this layer actually is, derived by the host as
+// `thickness / tau` and bounded, NOT a constant: a thin cirrus stays visible from kilometres away while a dense
+// ammonia deck goes transparent within a few hundred. Zero means no fade at all, which is what a haze wants (it
+// has no thickness to be inside of).
+uniform float near_range = 1.0e9;
 // The body's own radius, in metres. **Declared here and not in the star include**, because the land and the
 // sea already declare it and a uniform declared twice in one program is a redefinition error — the same trap
 // the archive's air include recorded. It is what places a cloud's own horizon (`star_transmission`) and the
@@ -194,6 +204,8 @@ uniform vec3 patch_origin = vec3(0.0);
 // pixel up close, exactly where a footprint is measured. Divided by the radius it is a unit-magnitude vector at the
 // surface, as the old unit sphere was: the varying keeps its resolution, and `fwidth` of it is already an angle.
 varying vec3 local_position;
+// **The same offset in metres**, for the near fade — see `u_eye_metres` for why the pair is worth two varyings.
+varying vec3 v_metres;
 
 
 vec2 cloud_map_uv(vec3 p) {
@@ -203,6 +215,7 @@ vec2 cloud_map_uv(vec3 p) {
 
 void vertex() {
 	local_position = (VERTEX + patch_origin) / max(planet_radius, 1.0);
+	v_metres = VERTEX + patch_origin;
 }
 
 
@@ -345,6 +358,31 @@ void fragment() {
 		float sun_path = deck_column_path(p, body_sun, planet_radius, true, deck_footprint);
 		float sun_through = sun_path < 0.0 ? 1.0 : exp(-max(deck_tau * sun_path, 0.0));
 		radiance = cloud_color * ramp_gain * air_through * (sun_through + UNDERSIDE_FLOOR);
+	}
+
+	// ===== THE NEAR FADE ================================================================
+	//
+	// **The cloud around the eye goes transparent, per pixel, so crossing a deck is not a step.** Evert,
+	// 2026-12-02: *"The idea here is to hide the sharp transition from above a deck to below the deck."* It is the
+	// rings' rule (`ring_sheet.gdshader`), copied deliberately:
+	//
+	//   * **per PIXEL, not per deck** — `length(u_eye_metres - v_metres)` is this fragment's own distance, so the
+	//     gradient falls out by itself: the cloud in front of you thins, the same cloud a kilometre away is a wall.
+	//     One distance for the whole deck gave the ring one opacity everywhere and looked like a flat surface.
+	//   * **a CAP on alpha, not a scale on tau** — looking along a deck `mu` is at its floor and `exp(-tau/mu)`
+	//     saturates however small tau is, so scaling the depth changes nothing at the one place the rule exists for.
+	//   * **and the light follows the opacity down** — capping only the alpha leaves the cloud exactly as bright
+	//     while letting what is behind it through, which reads as a bright fog wall rather than as thinned cloud.
+	float near_share = clamp(
+		length(u_eye_metres - v_metres) / max(near_range, 1.0), 0.0, 1.0
+	);
+	float near_cap = smoothstep(0.0, 1.0, near_share);
+	if (near_cap < 0.999) {
+		float thinned = min(alpha, near_cap);
+		if (alpha > 1.0e-5) {
+			radiance *= thinned / alpha;
+		}
+		alpha = thinned;
 	}
 
 	// **Both faces draw the same way otherwise**: the same alpha, the same engine light. What differs is which

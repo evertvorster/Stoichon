@@ -1,5 +1,35 @@
 class_name StoichonDeckStack
 extends RefCounted
+## **How far from the eye a deck stops being a wall** — the near fade's range, in metres, derived rather than
+## authored.
+##
+## **One e-folding of optical depth along the ray**: a slab of vertical depth `tau` over a thickness `T` costs
+## `tau / T` per metre, so a path of `T / tau` metres carries one unit and is where the cloud visibly lets go of
+## what is behind it. Both terms are already per deck — `T` is the derived condensate scale height and `tau` the
+## layer's own stated depth (or `−ln(1 − opacity)`) — which is what makes this right on every body rather than an
+## Earth number written into a shader. Earth's water deck, 1 604 m at tau 2.30, comes to about 700 m: Evert's own
+## guess was *"hundreds of metres to a kilometre or so"*.
+##
+## **Bounded, because the ratio alone is not always sane.** A nearly transparent sheet (4 km at tau 0.2) would
+## stay see-through from twenty kilometres away and read as a hole, and a very thick one (tau 5) would flick out
+## within a few hundred metres of its own surface. So the fade lives between a quarter of the slab and four
+## slabs: wide enough never to bite a deck it describes, narrow enough to keep a paper-thin one a cloud.
+##
+## **Zero means no fade at all**, and that is the haze's case: a veil has no thickness, so there is no interior to
+## be inside of. The shader's own `max(near_range, 1.0)` makes that come out as a cap of 1.
+const NEAR_RANGE_MIN := 0.25
+const NEAR_RANGE_MAX := 4.0
+
+
+static func fade_range(thickness: float, tau: float) -> float:
+	if thickness <= 0.0:
+		return 0.0
+	var path := thickness
+	if tau > 0.0:
+		path = thickness / tau
+	return clampf(path, thickness * NEAR_RANGE_MIN, thickness * NEAR_RANGE_MAX)
+
+
 ## **The cloud decks, as one feature**: the stack a body's air condenses into, the maps those decks are made
 ## of, and the per-frame publish.
 ##
@@ -117,6 +147,12 @@ func build(body: StoichonSceneBody, materials: StoichonMaterialTable, light: Vec
 				deck.tau = -log(maxf(1.0 - clouds.opacity_at(index), 1.0e-3))
 			deck.morphology = morphology
 			deck.material = StoichonBodyRenderer.deck_material(body, deck.palette, index)
+			# **How near this layer stops being a wall**, in metres — see `fade_range`. Per deck, because it is
+			# the layer's own thickness against its own optical depth: Earth's water deck comes to ~700 m and its
+			# ice sheet to ~3 km, and no constant could be right for both.
+			deck.material.set_shader_parameter(
+				"near_range", fade_range(deck.thickness, deck.tau)
+			)
 			# **A haze gets the SECOND band scale and nothing else does** — see `body_deck.gdshader`'s
 			# `envelope_*` uniforms. `cells / BROAD_DIVISOR` broad cells a hemisphere, the floor from the same
 			# guess, and the phase from the body's own seed so two worlds' zones are not in the same places.

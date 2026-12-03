@@ -51,6 +51,57 @@ func _test_the_stack_is_ordered_from_the_eye(h, scene: StoichonSystemScene, root
 	)
 	camera.queue_free()
 
+## **The near fade's range is the layer's own see-through-ness, not a constant.** A deck goes transparent over
+## `thickness / tau` metres — one e-folding of optical depth along the ray — bounded to a quarter of the slab and
+## four slabs so a transparent sheet cannot fog out from twenty kilometres and a dense one cannot flick out at its
+## own surface. Evert, 2026-12-02: *"if we can derive the range dynamically it would be great"*, with the layers on
+## every planet in mind.
+func _test_the_near_fade_is_derived(h, scene: StoichonSystemScene) -> void:
+	var sol: StoichonSolarSystem = load(SOL_PATH)
+	# **The spread across the system, said once**: every deck's own numbers, so a body that comes out absurd is
+	# visible here rather than in a flight.
+	var said: Array[String] = []
+	for body in scene.bodies:
+		for deck in body.decks:
+			said.append("%s %.0f m/tau %.2f -> %.0f m" % [
+				body.name, deck.thickness, deck.tau, StoichonDeckStack.fade_range(deck.thickness, deck.tau)
+			])
+			# **A haze is the exception and it is the right answer**: no thickness means no interior, so it
+			# never fades — every other deck must have a range or the fade is doing nothing.
+			h.check(
+				deck.thickness <= 0.0 or StoichonDeckStack.fade_range(deck.thickness, deck.tau) > 0.0,
+				"%s's near fade has a range" % body.name)
+			h.check(
+				StoichonDeckStack.fade_range(deck.thickness, deck.tau)
+					<= deck.thickness * StoichonDeckStack.NEAR_RANGE_MAX + 0.01,
+				"%s's fade stays within four slabs" % body.name)
+	print("    ranges: " + ", ".join(said))
+
+	var earth := scene.body_by_id("planet:earth")
+	if earth == null or earth.decks.size() < 2:
+		h.check(false, "Earth has a stack to compare")
+		return
+	var ice: StoichonSceneBody.Deck = earth.decks[0]
+	var water: StoichonSceneBody.Deck = earth.decks[1]
+	# **The derivation, checked against the numbers**: 1604 m at tau 2.30 is ~700 m, 778 m at tau 0.20 is kilometres.
+	h.check_near(water.thickness / maxf(water.tau, 1.0e-6),
+		StoichonDeckStack.fade_range(water.thickness, water.tau), "the water deck's fade is one e-folding", 0.01)
+	h.check(
+		StoichonDeckStack.fade_range(ice.thickness, ice.tau)
+			> StoichonDeckStack.fade_range(water.thickness, water.tau),
+		"and the see-through ice sheet reaches further than the dense cumulus"
+	)
+	# **A deck that states neither depth nor opacity** falls back to one slab, not to zero and not to infinity.
+	h.check_near(StoichonDeckStack.fade_range(1200.0, 0.0), 1200.0,
+		"a layer with no optical depth fades over its own thickness", 0.01)
+	# **And a haze has no interior**, so it never fades.
+	h.check(StoichonDeckStack.fade_range(0.0, 1.0) == 0.0,
+		"while a haze, which has no thickness, has no fade at all")
+	# **The call site is the shader's**: a range nothing publishes is a law nobody reads.
+	h.check(FileAccess.get_file_as_string("res://addons/stoichon/atmosphere/body_deck.gdshader").contains(
+		"min(alpha, near_cap)"),
+		"and the shader caps the alpha with it, the rings' rule rather than a scale on tau")
+
 func run(h, root: Node) -> void:
 	print("  cloud decks")
 	var sol: StoichonSolarSystem = load(SOL_PATH)
@@ -71,6 +122,7 @@ func run(h, root: Node) -> void:
 	_test_the_deck_goes_live(h, scene, root)
 	_test_the_deck_casts_a_shadow(h, scene)
 	_test_the_stack_is_ordered_from_the_eye(h, scene, root)
+	_test_the_near_fade_is_derived(h, scene)
 	_test_the_map_carries_a_pyramid(h)
 	_test_the_ramp_gain(h)
 

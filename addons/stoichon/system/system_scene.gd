@@ -1411,6 +1411,10 @@ func _publish_body_frame(
 		StoichonBodyRenderer.face_deck(
 			deck.material, eye_model / maxf(body.radius + deck.height, 1.0)
 		)
+		# **The near fade's eye, in metres** — the same offset `eye_local` carries in radii, and the reason for a
+		# second copy is precision: near the eye the radii form is a difference of two numbers agreeing to six
+		# digits, where the metres form resolves the fade's own hundreds of metres to about a metre.
+		deck.material.set_shader_parameter("u_eye_metres", eye_model)
 	# **The stack's order is the EYE's, and it has to be restated every frame because it flips.**
 	#
 	# A deck is `blend_mix` and writes depth, so whichever deck is drawn *later* wins where the two overlap —

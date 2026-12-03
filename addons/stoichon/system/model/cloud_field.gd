@@ -100,6 +100,9 @@ const FINE_SHARE := 0.55
 ## **How big the warp's features are against the eddies', and how far it may move the sample.** A look constant of
 ## the same kind as `EDDY_STRETCH`: the *shape* is Quilez's domain warp, these two are what it is scaled to.
 const WARP_FEATURE := 4.0
+## **How hard the fine half erodes the base** — Quilez's `f −= e·f₂`, scaled by `(1 − eddy)` so it works on the edges
+## and leaves the interior. The same constant as `CLOUD_EROSION` in the shader.
+const EROSION := 0.40
 const WARP_AMOUNT := 0.12
 
 
@@ -469,7 +472,12 @@ static func intensity_at(
 	var coarse := eddy_at(warp(sample, feature, noise), feature, noise)
 	var eddy := coarse
 	if fine != null:
-		eddy = clampf(coarse + (eddy_at(unit, feature, fine) - 0.5) * FINE_SHARE, 0.0, 1.0)
+		var detail := eddy_at(unit, feature, fine) - 0.5
+		eddy = clampf(coarse + detail * FINE_SHARE, 0.0, 1.0)
+		# **Erosion, scaled by how thin the cloud is here** — `cloud_field.gdshaderinc`'s `CLOUD_EROSION`, the same
+		# arithmetic. It acts on the texels already near the threshold and leaves a cloud's body alone, which is the
+		# difference between "edges a little noisy" and "completely broken up".
+		eddy = clampf(eddy - EROSION * (1.0 - eddy) * detail, 0.0, 1.0)
 	if mix <= 0.0 or noise == null:
 		return envelope
 	# **Normalising this by `1 + mix` was tried and reverted: it broke the light budget.** Bounding the

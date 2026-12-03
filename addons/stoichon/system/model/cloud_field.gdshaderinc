@@ -35,6 +35,10 @@ const float CLOUD_MEANDER_SECOND_SHARE = 0.6;
 const float CLOUD_FINE_SHARE = 0.55;
 // `StoichonCloudField.SOFT_KNEE`
 const float CLOUD_SOFT_KNEE = 0.85;
+// **How hard the fine half erodes the base.** A look constant, and a *small* one on purpose: the field's usable
+// range above its own percentile is narrow (0.11 on Earth's water deck), so anything that moves a texel near the
+// threshold breaks the cloud, and the version that did not scale by `(1 − eddy)` did exactly that.
+const float CLOUD_EROSION = 0.40;
 // `StoichonCloudField.VORTEX_BUDGET` — a cross-language invariant, like `cell_of` in the star
 // catalogue: the runner refuses a stack larger than this rather than quietly dropping vortices.
 const int CLOUD_VORTEX_MAX = 96;
@@ -231,11 +235,18 @@ float cloud_intensity_from(
 	float eddy = cloud_eddy_at(
 		cloud_warp(carried, field.feature, coarse, footprint), field.feature, coarse, footprint
 	);
+	float detail = 0.0;
 	if (has_fine) {
-		eddy = clamp(
-			eddy + (cloud_eddy_at(unit, field.feature, fine, footprint) - 0.5) * CLOUD_FINE_SHARE,
-			0.0, 1.0
-		);
+		detail = cloud_eddy_at(unit, field.feature, fine, footprint) - 0.5;
+		eddy = clamp(eddy + detail * CLOUD_FINE_SHARE, 0.0, 1.0);
+		// **EROSION, and it is scaled by how thin the cloud is here** (Inigo Quilez, *Clouds*: `f −= e·f₂`, the
+		// base minus finer noise). A plain subtraction roughens everything at the same strength; multiplying by
+		// `(1 − eddy)` makes it act where the field is already low — a cloud's edge and its gaps — and leave the
+		// body of a cloud alone. Evert, 2026-12-03: *"There absolutely should be big clouds, but the edges should
+		// be a little noisy."* This is the operation that can do that and the amplitude-adding that could not:
+		// what was tried on the deck shader moved whole texels across the threshold, where erosion only breaks
+		// the ones already near it.
+		eddy = clamp(eddy - CLOUD_EROSION * (1.0 - eddy) * detail, 0.0, 1.0);
 	}
 	return cloud_soft_ceiling(envelope * (1.0 - field.mix_value + field.mix_value * eddy * 2.0));
 }

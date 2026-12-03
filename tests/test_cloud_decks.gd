@@ -118,8 +118,11 @@ func _test_the_cloud_is_sampled_a_step_deep(h, scene: StoichonSystemScene) -> vo
 	# **A second sample one mean-free-path along the ray**, composited behind the first — a wisp in front of a thick
 	# patch then reads thick, which one sample on a shell cannot do. Evert, 2026-12-03: *"Is there no way we can
 	# just draw the clouds thicker when up close?"*
-	h.check(source.contains("deck_footprint * max(planet_radius, 1.0) < near_range"),
-		"the step-deep sample runs only where the step resolves on screen")
+	# **A weight, not a gate**: a gate's `if` drew a visible radius in the cloud around the eye.
+	h.check(source.contains("float march_weight = 1.0 - smoothstep("),
+		"the step-deep sample fades in with the step's own resolution")
+	h.check(not source.contains("if (near_range > 1.0 && deck_footprint"),
+		"rather than switching on at a radius, which drew a circle around the eye")
 	h.check(source.contains("textureLod(\n\t\t\tcover, cloud_map_uv(further),"),
 		"and reads the map with an explicit level, never an implicit derivative")
 	h.check(source.contains("alpha = 1.0 - (1.0 - alpha) * (1.0 - alpha_far);"),

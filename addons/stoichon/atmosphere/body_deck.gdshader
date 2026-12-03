@@ -372,10 +372,16 @@ void fragment() {
 	// because a step of a metre would tell you nothing and a step of the whole slab would tell you only what the
 	// base already does.
 	//
-	// **Gated on the PIXEL, not on the eye.** A step shorter than the pixel's own footprint cannot change the
-	// picture — it lands inside the texel already sampled — so this only runs where the deck is close enough for
-	// the step to resolve, and a distant deck pays one comparison.
-	if (near_range > 1.0 && deck_footprint * max(planet_radius, 1.0) < near_range) {
+	// **FADED IN on the PIXEL, not gated on it.** A step shorter than the pixel's footprint cannot change the
+	// picture — it lands inside the texel already sampled — so the weight below runs from none, where the step is
+	// a quarter of a pixel, to full where it spans a pixel and more. **And it is a weight and not a gate because a
+	// gate draws a circle**: Evert, 2026-12-03: *"I see a hard radius between where it applies and where it does
+	// not apply."* The radius was the gate's own `if`, visible as an edge in the cloud.
+	float step_pixels = deck_footprint * max(planet_radius, 1.0);
+	float march_weight = 1.0 - smoothstep(
+		0.25 * near_range, near_range, step_pixels
+	) * float(near_range > 1.0);
+	if (march_weight > 0.003) {
 		vec3 further = normalize(p - to_eye * (near_range / max(planet_radius, 1.0)));
 		// **`textureLod`, never `texture`**: the uv comes from `atan(z, x)` and wraps inside one pixel at the
 		// antimeridian, where an implicit derivative reads the coarsest mip and draws a one-pixel vertical line —
@@ -391,7 +397,10 @@ void fragment() {
 		// **The far sample's own alpha, halved** — it is *behind* this one and covers roughly the same column, so
 		// adding it at full strength would double the deck's opacity everywhere rather than deepening it where
 		// the cloud actually continues.
-		float alpha_far = covered_far * veil * envelope * (1.0 - exp(-max(tau_full * thickness_far / mu, 0.0))) * 0.5;
+		float alpha_far = (
+			covered_far * veil * envelope * (1.0 - exp(-max(tau_full * thickness_far / mu, 0.0))) * 0.5
+				* march_weight
+		);
 		// Front to back, and the colour is the near sample's throughout: a step away is the same cloud.
 		alpha = 1.0 - (1.0 - alpha) * (1.0 - alpha_far);
 	}

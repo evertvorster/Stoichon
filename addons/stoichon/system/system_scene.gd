@@ -1403,6 +1403,32 @@ func _publish_body_frame(
 		StoichonBodyRenderer.face_deck(
 			deck.material, eye_model / maxf(body.radius + deck.height, 1.0)
 		)
+	# **The stack's order is the EYE's, and it has to be restated every frame because it flips.**
+	#
+	# A deck is `blend_mix` and writes depth, so whichever deck is drawn *later* wins where the two overlap —
+	# and every deck is centred on the same body, so a distance sort cannot separate them (`StoichonBodyRenderer`
+	# says why). Until 2026-12-02 the order was stated as "the deepest first, the highest left over the top",
+	# which is right from above and **wrong from below**: looking up through a half-transparent cumulus, the
+	# water deck drew first and wrote solid depth, and the ice sheet above it was depth-rejected — a plain blue
+	# patch where the two overlapped, clear sky where the water had no cloud. Evert flew it: *"in the areas where
+	# the bottom layers of clouds needs to be translucent, you can't see the layer of clouds above them."*
+	#
+	# So the order is by **distance from the eye in radii**, farthest first: from above the lowest deck is the
+	# far one and draws first, from below it is the top deck — the two cases that matter — and an eye between
+	# them gets the same rule, which is the best a static depth sort can do. The decks' order against the AIR is
+	# untouched: this only ever ranges inside the band `DECK_PRIORITY_BASE - n … DECK_PRIORITY_BASE`.
+	var eye_radius := eye_model.length()
+	for deck in body.decks:
+		var reach := absf(body.radius + deck.height - eye_radius)
+		var rank := 0
+		for other in body.decks:
+			if absf(body.radius + other.height - eye_radius) > reach:
+				rank += 1
+		# **Farthest first means farthest gets the LOWER priority** — drawn earlier — and the deck nearest the
+		# eye is left on top. `rank` counts how many decks are farther away.
+		deck.material.render_priority = (
+			StoichonBodyRenderer.DECK_PRIORITY_BASE - (body.decks.size() - 1 - rank)
+		)
 	# **The air's own uniforms**, in the same frame as everything else here: the eye, the star and the
 	# rotation, all in the body's model space, plus the gate's strength.
 	air.frame(body, to_local * camera_basis, eye_model, sun_model, air_strength)

@@ -463,6 +463,12 @@ static func deck_material(
 	# **Every deck is centred on the same body, so a distance sort cannot separate the stack** — the order has
 	# to be stated. The deepest composites first (lower priority is drawn earlier), leaving the highest deck
 	# over the top of it, which is what a belt *is*: a thin bright deck over a browner one.
+	#
+	# **This is the value for an eye above the stack, and only an opening one**: since 2026-12-02
+	# `_publish_body_frame` restates it every frame by distance from the eye, because from below the nearest
+	# deck is the LOW one and the stack has to be ordered the other way round. A deck that draws later and
+	# writes depth hides the one behind it, which is how a half-transparent cumulus came to hide the ice
+	# sheet above it. Everything here still holds for the first frame and for a body nobody looks at.
 	material.render_priority = DECK_PRIORITY_BASE - seed_layer
 	return material
 

@@ -15,6 +15,42 @@ const SOL_PATH := "res://systems/sol.tres"
 
 
 
+## **The stack's order is the EYE's.** A deck draws later and writes depth, so the one drawn later hides the one
+## behind it — and until 2026-12-02 the order was stated once, right from above and wrong from below. Evert flew
+## it: *"in the areas where the bottom layers of clouds needs to be translucent, you can't see the layer of
+## clouds above them."* From below, the TOP deck has to be drawn first; from above, the bottom one has to.
+func _test_the_stack_is_ordered_from_the_eye(h, scene: StoichonSystemScene, root: Node) -> void:
+	var earth := scene.body_by_id("planet:earth")
+	if earth == null or earth.decks.size() < 2:
+		h.check(false, "Earth has a stack whose order can flip")
+		return
+	var ice: StoichonSceneBody.Deck = earth.decks[0]
+	var water: StoichonSceneBody.Deck = earth.decks[1]
+	var camera := Camera3D.new()
+	root.add_child(camera)
+	var up := earth.node.global_transform.basis.y.normalized()
+
+	# Under the water deck: the ice sheet is the far one, so it is drawn first — a LOWER priority.
+	var below := earth.position + up * (earth.radius + 300.0)
+	camera.global_position = below
+	scene.update_lod(camera, below)
+	h.check(
+		water.material.render_priority > ice.material.render_priority,
+		"from below, the near deck draws last (%d > %d)"
+			% [water.material.render_priority, ice.material.render_priority]
+	)
+
+	# Above the ice sheet: now the water is the far one, and it draws first.
+	var above := earth.position + up * (earth.radius + 12000.0)
+	camera.global_position = above
+	scene.update_lod(camera, above)
+	h.check(
+		ice.material.render_priority > water.material.render_priority,
+		"and from above the near deck is the ice (%d > %d)"
+			% [ice.material.render_priority, water.material.render_priority]
+	)
+	camera.queue_free()
+
 func run(h, root: Node) -> void:
 	print("  cloud decks")
 	var sol: StoichonSolarSystem = load(SOL_PATH)
@@ -34,6 +70,7 @@ func run(h, root: Node) -> void:
 	_test_a_surface_less_body_has_a_floor(h, scene)
 	_test_the_deck_goes_live(h, scene, root)
 	_test_the_deck_casts_a_shadow(h, scene)
+	_test_the_stack_is_ordered_from_the_eye(h, scene, root)
 	_test_the_map_carries_a_pyramid(h)
 	_test_the_ramp_gain(h)
 

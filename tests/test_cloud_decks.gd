@@ -63,8 +63,10 @@ func _test_the_near_fade_is_derived(h, scene: StoichonSystemScene) -> void:
 	var said: Array[String] = []
 	for body in scene.bodies:
 		for deck in body.decks:
-			said.append("%s %.0f m/tau %.2f -> %.0f m" % [
-				body.name, deck.thickness, deck.tau, StoichonDeckStack.fade_range(deck.thickness, deck.tau)
+			said.append("%s %.0f m/tau %.2f -> fade %.0f m, relief %.0f m" % [
+				body.name, deck.thickness, deck.tau,
+				StoichonDeckStack.fade_range(deck.thickness, deck.tau),
+				StoichonDeckStack.relief_metres(deck.thickness, deck.tau),
 			])
 			# **A haze is the exception and it is the right answer**: no thickness means no interior, so it
 			# never fades — every other deck must have a range or the fade is doing nothing.
@@ -102,6 +104,40 @@ func _test_the_near_fade_is_derived(h, scene: StoichonSystemScene) -> void:
 		"min(alpha, near_cap)"),
 		"and the shader caps the alpha with it, the rings' rule rather than a scale on tau")
 
+## **How far a deck's columns may billow**: its own thickness scaled by how opaque it is, and never past the slab.
+##
+## Evert, 2026-12-03: *"I would like the thickness to not be uniform, especially at the bottom layer where the clouds
+## are thick... some billowing effect would be nice."* The displacement itself is `body_deck.gdshader`'s and cannot
+## be asserted headlessly; what can be is the bound it is given — a cloud may puff to its own slab and no further, so
+## it can never stand in the deck above it, and a veil that has no thickness never moves at all.
+func _test_the_relief_is_bounded_by_the_slab(h, scene: StoichonSystemScene) -> void:
+	var earth := scene.body_by_id("planet:earth")
+	if earth == null or earth.decks.size() < 2:
+		h.check(false, "Earth has a stack to bound the relief against")
+		return
+	var ice: StoichonSceneBody.Deck = earth.decks[0]
+	var water: StoichonSceneBody.Deck = earth.decks[1]
+	for body in scene.bodies:
+		for deck in body.decks:
+			var relief := StoichonDeckStack.relief_metres(deck.thickness, deck.tau)
+			h.check(relief <= deck.thickness + 0.01,
+				"%s's columns cannot billow past their own slab (%.0f <= %.0f)"
+					% [body.name, relief, deck.thickness])
+	# **The dense deck puffs and the sheet does not**: tau 2.30 saturates, tau 0.20 is a fifth.
+	h.check_near(StoichonDeckStack.relief_metres(water.thickness, water.tau), water.thickness,
+		"a dense deck billows its whole slab", 1.0)
+	h.check_near(StoichonDeckStack.relief_metres(ice.thickness, ice.tau), ice.thickness * ice.tau,
+		"a thin sheet moves by its own opacity", 1.0)
+	h.check(StoichonDeckStack.relief_metres(0.0, 1.0) == 0.0,
+		"and a haze, having no thickness, does not billow")
+	# **The displacement is the shader's, in the vertex stage, and it samples before it moves** — a map read from
+	# the displaced position slides as the vertex travels, which reads as crawling weather.
+	var source := FileAccess.get_file_as_string("res://addons/stoichon/atmosphere/body_deck.gdshader")
+	h.check(source.contains("VERTEX += relief_offset(base)"),
+		"the vertex stage moves the vertex by the relief")
+	h.check(source.contains("noise.gdshaderinc"),
+		"and the lumps come from the field's own generator, not a second kind of weather")
+
 func run(h, root: Node) -> void:
 	print("  cloud decks")
 	var sol: StoichonSolarSystem = load(SOL_PATH)
@@ -123,6 +159,7 @@ func run(h, root: Node) -> void:
 	_test_the_deck_casts_a_shadow(h, scene)
 	_test_the_stack_is_ordered_from_the_eye(h, scene, root)
 	_test_the_near_fade_is_derived(h, scene)
+	_test_the_relief_is_bounded_by_the_slab(h, scene)
 	_test_the_map_carries_a_pyramid(h)
 	_test_the_ramp_gain(h)
 

@@ -115,10 +115,15 @@ const float UNDERSIDE_FLOOR = 0.12;
 //
 //   `EDGE_GAIN · softness` is ±0.0125 of the field on Earth, a tenth of the 0.11 band — a ripple on the crossing
 //   rather than a new field, and it displaces the level set by roughly a tenth of the edge's own width.
-const int EDGE_START = 4;
+//
+// **Half the ripple again, and reaching further out** — Evert, 2026-12-03: *"even less amplitude, and visible from a
+// little further away."* The amplitude is now an eighth of the edge's width (±0.006 on Earth, a nineteenth of the
+// band), and the octaves start one step coarser: a coarser ripple is the one that survives at distance, because the
+// band limit kills a wavelength as soon as the pixel is bigger than it.
+const int EDGE_START = 3;
 const int EDGE_OCTAVES = 2;
 const float EDGE_WIDTH = 1.0;
-const float EDGE_GAIN = 0.25;
+const float EDGE_GAIN = 0.125;
 
 // ===== THE SLAB, AND ITS TWO SIDES ==================================================
 //
@@ -309,7 +314,10 @@ void fragment() {
 		for (int octave = 0; octave < EDGE_OCTAVES; octave++) {
 			float frequency = float(max(cover_width, 1)) / TAU * exp2(float(octave + EDGE_START));
 			float wavelength = 1.0 / frequency;
-			float amplitude = 1.0 - smoothstep(0.35 * wavelength, wavelength, deck_footprint);
+			// **A wider window than the map's own octaves use**: it survives until the pixel is half again the
+			// wavelength, because a ripple this small has to hold on a little past the point where a full-size
+			// octave would have given up, or it is only visible from a few hundred metres out.
+			float amplitude = 1.0 - smoothstep(0.5 * wavelength, 1.5 * wavelength, deck_footprint);
 			if (amplitude > 0.003) {
 				ragged += amplitude * fnl_os2s3(edge_seed + octave, p * frequency);
 			}

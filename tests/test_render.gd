@@ -36,6 +36,7 @@ func run(h, root: Node) -> void:
 	_test_the_star_is_a_source(h, scene)
 	_test_the_background_is_the_real_sky(h, scene)
 	_test_the_phase_term_is_a_disc_average(h)
+	_test_the_noise_comes_from_one_generator(h)
 	_test_shader_defaults_are_the_hosts(h)
 	_test_the_star_occludes_itself(h, scene, root)
 	_test_the_sky_is_derived(h, scene, sol, earth, luna)
@@ -1226,6 +1227,69 @@ func _test_the_star_occludes_itself(h, scene: StoichonSystemScene, root: Node) -
 ##
 ## **Checked against the source text**, because a `ShaderMaterial` whose parameter was never set returns
 ## `null` rather than the shader's own default: the mistake is invisible to anything that reads a material.
+## **One noise generator, and it is `noise.gdshaderinc`'s.**
+##
+## **This exists because it was asked for and not looked for.** Evert, 2026-12-03: *"the type of noise we use for the
+## clouds... when really up close its smooth blobs... Don't we have a type of noise that is fast that fits that
+## description?"* — and we do: `fnl_os2s3` and `fnl_fbm3_banded` in `system/model/noise.gdshaderinc`, which is what
+## the clouds were baked FROM, with an LOD-aware octave fade already in the signature (`footprint`). The next
+## mechanism for cloud detail is a *composition* of that generator — domain warp, erosion — never a second one.
+##
+## So the rule is checked mechanically: a shader that wants noise includes the shared generator, and nothing
+## hand-rolls a hash. A shader doing its own `fract(sin(...))` is a second field with a second spectrum, and the map
+## and the detail stop agreeing about what a cloud is.
+func _test_the_noise_comes_from_one_generator(h) -> void:
+	const ORIGIN := "res://addons/stoichon/system/model/noise.gdshaderinc"
+	const INCLUDE := '#include "res://addons/stoichon/system/model/noise.gdshaderinc"'
+	var files := _shader_files("res://addons/stoichon")
+	h.check(files.size() > 10, "the addon's shaders are found (%d)" % files.size())
+	var users := 0
+	for path in files:
+		var code := FileAccess.get_file_as_string(path)
+		var named := String(path).get_file()
+		# Only the generator itself may define a field.
+		if path != ORIGIN:
+			h.check(not code.contains("float hash(") and not code.contains("float noise(")
+				and not code.contains("float snoise("),
+				"%s does not roll its own noise" % named)
+		# **A COMPILED shader that uses the generator has to include it.** An `.gdshaderinc` need not: it is text
+		# pasted into something else, and `cloud_field.gdshaderinc` is concatenated by `StoichonCloudGpu` rather
+		# than `#include`d at all. A one-off scalar hash (`fract(sin(...))` for an index) is not a field and is
+		# left alone — `ring_sheet` and `deep_sky_profile` use one.
+		if path.ends_with(".gdshader"):
+			users += 1 if code.contains(INCLUDE) else 0
+			# A compiled shader that calls the generator directly must include it. One that gets the field through
+			# an include of its own — `body_surface.gdshader` through `surface_field.gdshaderinc` — still includes
+			# the generator, because the include is text: nothing reaches `fnl_` without it in the same translation
+			# unit.
+			if code.contains("fnl_"):
+				h.check(code.contains(INCLUDE),
+					"%s takes its noise from the shared generator" % named)
+	h.check(users >= 1, "and the generator has a compiled user (%d)" % users)
+
+
+## **Every shader below a directory**, so a rule about them cannot be dodged by where a file is put.
+static func _shader_files(root: String) -> Array[String]:
+	var found: Array[String] = []
+	var directory := DirAccess.open(root)
+	if directory == null:
+		return found
+	directory.list_dir_begin()
+	var entry := directory.get_next()
+	while entry != "":
+		if entry.begins_with("."):
+			entry = directory.get_next()
+			continue
+		var path := root.path_join(entry)
+		if directory.current_is_dir():
+			found.append_array(_shader_files(path))
+		elif entry.ends_with(".gdshader") or entry.ends_with(".gdshaderinc"):
+			found.append(path)
+		entry = directory.get_next()
+	directory.list_dir_end()
+	return found
+
+
 func _test_shader_defaults_are_the_hosts(h) -> void:
 	var surface := "res://addons/stoichon/render/body_surface.gdshader"
 	var pairs := [

@@ -106,7 +106,7 @@ const EROSION := 0.60
 ## **How big the patches of character are, and how quiet a quiet one gets** — `CLOUD_PATCH_FEATURE` and
 ## `CLOUD_PATCH_FLOOR` in the shader, the same two numbers.
 const PATCH_FEATURE := 6.0
-const PATCH_FLOOR := 0.15
+const PATCH_RANGE := 0.6
 ## **How much of the eddy is replaced by its ridged form** — `CLOUD_STRING` in the shader.
 const STRING := 0.25
 const WARP_AMOUNT := 0.25
@@ -480,7 +480,9 @@ static func intensity_at(
 	# decorrelated by a large offset, scaling the eddy's excursion about its mean. Some regions are big clean cloud
 	# and others shredded, which is what "patchy in large ways" means.
 	var blotch := eddy_at(sample + Vector3(51.7, 0.0, 68.3), feature * PATCH_FEATURE, noise)
-	coarse = 0.5 + (coarse - 0.5) * lerpf(PATCH_FLOOR, 1.0, blotch)
+	# **Mean-neutral about 1.0**: `1 ± PATCH_RANGE` gives some regions more structure than they had and others less,
+	# instead of taking 40% out of everywhere — which made the whole field smoother.
+	coarse = 0.5 + (coarse - 0.5) * (1.0 + (blotch - 0.5) * 2.0 * PATCH_RANGE)
 	var eddy := coarse
 	if fine != null:
 		var detail := eddy_at(unit, feature, fine) - 0.5

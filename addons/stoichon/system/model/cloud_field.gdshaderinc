@@ -39,11 +39,11 @@ const float CLOUD_SOFT_KNEE = 0.85;
 // range above its own percentile is narrow (0.11 on Earth's water deck), so anything that moves a texel near the
 // threshold breaks the cloud, and the version that did not scale by `(1 − eddy)` did exactly that.
 const float CLOUD_EROSION = 0.60;
-// **How big the patches of character are, and how quiet a quiet one gets.** Look constants, the pair that decides
-// between "one texture everywhere" and "some regions calm, others shredded"; the operation (a slow mask on the
-// excursion) is Quilez's, these are what it is scaled to.
+// **How big the patches of character are, and how far either side of neutral they go.** Look constants: the operation
+// (a slow mask on the excursion) is standard, these are what it is scaled to. The pair is symmetric by design — the
+// asymmetry of the first version averaged the field's structure away.
 const float CLOUD_PATCH_FEATURE = 6.0;
-const float CLOUD_PATCH_FLOOR = 0.15;
+const float CLOUD_PATCH_RANGE = 0.6;
 // **How much of the eddy is replaced by its ridged form.** 0 is blobs, 1 is nothing but veins; a half keeps the
 // clouds' bodies and puts a filigree through and around them.
 const float CLOUD_STRING = 0.25;
@@ -261,7 +261,12 @@ float cloud_intensity_from(
 	float blotch = cloud_eddy_at(
 		carried + vec3(51.7, 0.0, 68.3), field.feature * CLOUD_PATCH_FEATURE, coarse, footprint
 	);
-	eddy = 0.5 + (eddy - 0.5) * mix(CLOUD_PATCH_FLOOR, 1.0, blotch);
+	// **Mean-NEUTRAL about 1.0, and that is a correction.** `mix(0.15, 1.0, blotch)` averages 0.575, so every region
+	// lost 40% of its structure and the whole field got SMOOTHER — Evert, 2026-12-03: *"On a large scale the clouds
+	// now looks too smooth and wrong, too."* A patch mask has to give structure somewhere to take it away elsewhere:
+	// `1 ± PATCH_RANGE` averages exactly 1, so some regions are shredded beyond what they were and others are calm,
+	// and the field as a whole keeps the character it had.
+	eddy = 0.5 + (eddy - 0.5) * (1.0 + (blotch - 0.5) * 2.0 * CLOUD_PATCH_RANGE);
 	float detail = 0.0;
 	if (has_fine) {
 		detail = cloud_eddy_at(unit, field.feature, fine, footprint) - 0.5;

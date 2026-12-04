@@ -325,7 +325,15 @@ void fragment() {
 		// **A multiple of the edge's own SOFTNESS**, so how far the crossing may move is the same number that says
 		// how soft the edge already is: a deck with a wide, hazy edge gets a wide raggedness and a crisp one a
 		// crisp raggedness, and neither needs a second authoring decision.
-		field += ragged * EDGE_GAIN * softness * edge_band;
+		// **And it is not the same along every edge.** Evert, 2026-12-03: *"There seems to be some sort of noise at the
+		// finest level, and that is the noise that I'm complaining about being uniform."* One more read of the same
+		// generator at a fraction of the coarsest octave gives a slow "streak" along the edge, and the ripple is
+		// faded in and out with it — so one stretch of a cloud's edge is frayed and the next is clean. One extra
+		// evaluation, inside the `edge_band` branch, so it costs nothing away from an edge.
+		float streak = fnl_os2s3(
+			edge_seed + 41, p * (float(max(cover_width, 1)) / TAU * 0.5)
+		);
+		field += ragged * EDGE_GAIN * softness * edge_band * smoothstep(-0.35, 0.35, streak);
 	}
 
 	// **The percentile as a step, softened**, then the thickness above it. `threshold = 0` makes the whole

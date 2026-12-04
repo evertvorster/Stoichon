@@ -67,6 +67,8 @@ uniform vec3 body_sun = vec3(0.0, 1.0, 0.0);
 //
 // **Zero is the degenerate case, not a branch**: an airless body's coefficients are zero, every optical depth
 // is zero, and the transmittance is exactly 1.
+#include "res://addons/stoichon/render/air_optics.gdshaderinc"
+
 uniform vec3 air_rayleigh = vec3(0.0);
 uniform float air_rayleigh_height = 0.0;
 uniform vec3 air_absorption = vec3(0.0);
@@ -90,7 +92,7 @@ const float STAR_MIN_HALF_WIDTH = 1.0e-6;
 // rides through `exp` into `ALBEDO` and comes out of the tonemap as a bloomed white halo around a black disc.
 // A zero scale height must give a *finite* mass so the caller's zero can multiply it away.
 float star_air_mass(float mu, float scale_height, float solid_radius) {
-	return inversesqrt(mu * mu + max(2.0 * scale_height / (PI * max(solid_radius, 1.0)), 1.0e-12));
+	return cloud_air_mass(mu, scale_height, solid_radius);
 }
 
 
@@ -105,16 +107,12 @@ float star_air_mass(float mu, float scale_height, float solid_radius) {
 // elevation, and it grows without bound as the star sets — so the light dies continuously into the sunset
 // rather than being cut.
 vec3 star_air_transmittance(vec3 up, vec3 star_direction, float altitude, float solid_radius) {
-	float height = max(altitude, 0.0);
-	float ratio = solid_radius / max(solid_radius + height, 1.0e-3);
-	float dip = sqrt(max(1.0 - ratio * ratio, 0.0));
-	float mu = clamp(dot(up, star_direction) + dip, 0.0, 1.0);
-	// A zero scale height is an airless body: the column is zero, not a division.
-	float rayleigh_path = air_rayleigh_height * exp(-height / max(air_rayleigh_height, 1.0e-3))
-		* star_air_mass(mu, air_rayleigh_height, solid_radius);
-	float mie_path = air_mie_height * exp(-height / max(air_mie_height, 1.0e-3))
-		* star_air_mass(mu, air_mie_height, solid_radius);
-	return exp(-(air_rayleigh + air_absorption) * rayleigh_path - vec3(air_mie) * mie_path);
+	// **The law is `air_optics.gdshaderinc`'s**, shared with the composition pass's kernel — one transcription, so the
+	// fog, the deck, the shell and the surface cannot come to disagree about how orange the sunset is.
+	return cloud_air_sun_transmittance(
+		air_rayleigh, air_rayleigh_height, air_absorption, air_mie, air_mie_height,
+		dot(up, star_direction), altitude, solid_radius
+	);
 }
 
 

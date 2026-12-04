@@ -1086,15 +1086,21 @@ func _test_the_air_takes_its_share_of_the_starlight(h, scene: StoichonSystemScen
 
 	# The shader carries the same law, and the same shape is what makes it a transcription rather than a
 	# second opinion. Checked as source, because a shader cannot be run here at all.
+	#
+	# **And it is checked in `air_optics.gdshaderinc`, where the law now lives** — the same file the composition
+	# pass's kernel concatenates for the fog's colour, so the two cannot drift (2026-12-05).
 	var code := FileAccess.get_file_as_string(
-		"res://addons/stoichon/render/star_transmission.gdshaderinc"
+		"res://addons/stoichon/render/air_optics.gdshaderinc"
 	)
-	h.check(code.contains("star_air_mass(") and code.contains("2.0 * scale_height / (PI *"),
+	h.check(code.contains("float cloud_air_mass(") and code.contains("2.0 * scale_height / (PI *"),
 		"the shader's air mass is the round/spherical form, not the secant")
 	h.check(code.contains("max(2.0 * scale_height / (PI * max(solid_radius, 1.0)), 1.0e-12)"),
 		"with its denominator floored, or an airless body's night side is 0 * inf = NaN")
-	h.check(code.contains("star_air_transmittance(") and code.contains("vec3(air_mie) * mie_path"),
+	h.check(code.contains("vec3 cloud_air_sun_transmittance(") and code.contains("vec3(mie) * mie_path"),
 		"and its transmittance is per channel, with Mie through its own column")
+	# The Godot shaders reach it through one wrapper, so the call sites below still name one function.
+	h.check(code.contains("rayleigh_height") and code.contains("mie_height"),
+		"with each species through its own scale height")
 	h.check(FileAccess.get_file_as_string(
 		"res://addons/stoichon/render/body_surface.gdshader"
 	).contains("star_air_transmittance(up, body_sun, air_altitude, planet_radius)"),

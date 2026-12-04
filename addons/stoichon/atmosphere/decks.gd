@@ -310,6 +310,8 @@ func fog_for(body: StoichonSceneBody) -> Dictionary:
 			share = clampf((top - altitude) / maxf(top - middle, 1.0), 0.0, 1.0)
 		if share <= 0.0:
 			continue
+		var threshold := float(deck.material.get_shader_parameter("threshold"))
+		var softness := float(deck.material.get_shader_parameter("softness"))
 		var colour: Variant = deck.material.get_shader_parameter("cloud_color")
 		var gain: float = float(deck.material.get_shader_parameter("ramp_gain"))
 		var palette: Vector3 = (colour as Vector3) * gain if colour is Vector3 else Vector3.ONE
@@ -321,14 +323,13 @@ func fog_for(body: StoichonSceneBody) -> Dictionary:
 		var up := (eye as Vector3).normalized()
 		return {
 			"palette": palette,
-			"alpha": share,
-			# **What the kernel needs to read the density itself**: the map, the eye's direction in the body's frame,
-			# and the ramp the deck draws with. Evert, 2026-12-05: *"the shader knows how deep the cloud is at the
-			# camera… why are we sampling the texel?"*
-			"cover": deck.material.get_shader_parameter("cover"),
-			"eye_direction": (eye as Vector3).normalized(),
-			"threshold": float(deck.material.get_shader_parameter("threshold")),
-			"softness": float(deck.material.get_shader_parameter("softness")),
+			# **The density at the camera is the FIELD's, not the map's** — one evaluation of the function the map is a
+			# sample of, through the same `covered` ramp the deck draws with. Evert, 2026-12-05: *"the shader knows how
+			# deep the cloud is at the camera… why are we sampling the texel?"*
+			"alpha": share * smoothstep(
+				threshold - softness, threshold + softness,
+				maps.field_at(body.id, deck.index, (eye as Vector3).normalized())
+			),
 			"air": {
 				"rayleigh": deck.material.get_shader_parameter("air_rayleigh") if deck.material.get_shader_parameter("air_rayleigh") != null else Vector3.ZERO,
 				"rayleigh_height": float(deck.material.get_shader_parameter("air_rayleigh_height")),

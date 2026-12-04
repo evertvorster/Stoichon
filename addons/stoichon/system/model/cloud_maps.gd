@@ -66,6 +66,10 @@ class Entry:
 	var last_used := 0
 	## Kept so a refinement can rebuild the field with the same morphology the floor used.
 	var morphology: StoichonCloudModel.Morphology
+	## **The field's own parameters, built on first need and kept** — a plan is a generator and an eddy stack, and
+	## rebuilding it once a frame for the fog would be pointless work. The fog asks one question per frame: the field
+	## at the eye.
+	var plan: StoichonCloudField.Plan
 
 
 var _entries: Dictionary = {}
@@ -411,6 +415,29 @@ func pending() -> int:
 func width_of(body_id: String, layer: int) -> int:
 	var entry: Entry = _entries.get("%s#%d" % [body_id, layer])
 	return 0 if entry == null else entry.width
+
+
+## **The FIELD at a direction, 0 to 1 — the cloud's density at that exact point, not a texel of it.**
+##
+## Evert, 2026-12-05: *"the shader knows how deep the cloud is at the camera… why are we sampling the texel?"* — and
+## the map cannot answer that: it is 4.9 km a texel on an 8,192-wide Earth, so a fog driven by it lingers a texel past
+## an edge. The field is the thing the map is a sample *of*, and one evaluation of it costs **7 microseconds
+## interpreted** — measured, the bake's own number — against one per frame here.
+func field_at(body_id: String, layer: int, direction: Vector3) -> float:
+	var entry: Entry = _entries.get("%s#%d" % [body_id, layer])
+	if entry == null or entry.morphology == null:
+		return 0.0
+	if entry.plan == null:
+		entry.plan = StoichonCloudField.plan(
+			StoichonCloudField.seed_for(body_id, layer), entry.morphology
+		)
+	var plan := entry.plan
+	if plan.noise == null:
+		return 1.0
+	return StoichonCloudField.intensity_at(
+		direction, plan.mix, plan.cells, plan.ratio, plan.feature,
+		plan.noise, plan.stack, plan.phase, plan.fine
+	)
 
 
 ## The threshold the map in hand was baked with.

@@ -44,12 +44,7 @@ extends RefCounted
 ## or by fitting Jupiter's own albedo map's belt/zone contrast.
 const MIXING_BANDED := 0.25
 ## A GUESS: the same, for a `SHREDDED` body. Settled the same way, against a real Earth cloud map.
-##
-## **Tried at 0.55, from 0.85.** At 0.85 the envelope sits in 0.85..1.0, so the whole field is squeezed into a
-## fifteenth of its nominal range and the coverage percentile lands at 0.92–0.95 — the drawn clouds are literally
-## the field's tail, where only extremes cross and everything between is too rare to see. A lower floor lets the
-## envelope vary, which puts the threshold back in the body of the field where the middle octaves decide the shape.
-const MIXING_SHREDDED := 0.55
+const MIXING_SHREDDED := 0.85
 const MIXING_NONE := 0.0 ## both `FEATURELESS` and `UNKNOWN`: a uniform field
 
 ## How much longer an eddy is in longitude than in latitude. Also a look judgement.

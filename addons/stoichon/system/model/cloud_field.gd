@@ -97,17 +97,12 @@ const FINE_FREQUENCY := 16.0
 ## How much of the fine half survives on top of the coarse, as a fraction of its own deviation. The two
 ## halves carry comparable amplitude in the 8-octave spectrum, so this is close to one half of it.
 const FINE_SHARE := 0.55
-## **How big the warp's features are against the eddies', and how far it may move the sample.** A look constant of
-## the same kind as `EDDY_STRETCH`: the *shape* is Quilez's domain warp, these two are what it is scaled to.
-const WARP_FEATURE := 4.0
-## **How hard the fine half erodes the base** — Quilez's `f −= e·f₂`, scaled by `(1 − eddy)` so it works on the edges
-## and leaves the interior. The same constant as `CLOUD_EROSION` in the shader.
-const EROSION := 0.60
-## **How big the patches of character are, and how quiet a quiet one gets** — `CLOUD_PATCH_FEATURE` and
-## `CLOUD_PATCH_FLOOR` in the shader, the same two numbers.
-const PATCH_FEATURE := 6.0
-const PATCH_RANGE := 0.6
-const WARP_AMOUNT := 0.25
+## **The patch mask: how big the patches of character are**, as a multiple of the layer's own eddy feature, and **how
+## coarse and how fine a patch may be** as a multiple of it. The mask moves the SCALE, never the strength — every
+## patch has structure, which is what separates this from "smooth here, noisy there".
+const PATCH_FEATURE := 24.0
+const PATCH_COARSE := 3.0
+const PATCH_FINE := 0.7
 
 
 ## **How far a band's edge wanders, as a fraction of a band's own width.**
@@ -441,24 +436,6 @@ static func advect(unit: Vector3, stack: Vortices) -> Vector3:
 ## [method mixing], and `cells`, `ratio` and `feature` are the `Morphology`'s own fields (the last from
 ## [method feature_angle]). Everything here is then either a scalar or a packed array, which is what makes
 ## the GLSL twin a port rather than a rewrite — see vault `GPU Texture Generation Plan`.
-## **The domain, warped before the eddies are read** — `cloud_warp()` in `cloud_field.gdshaderinc`, and the same
-## arithmetic, because this is the reference the GPU path is checked against.
-##
-## Three decorrelated reads of the *same* generator at a feature `WARP_FEATURE` times the eddies', used as an offset.
-## A single fBm is a sum of smooth blobs; a warped one curls, which is what a cloud looks like up close. Evert,
-## 2026-12-03: *"when really up close its smooth blobs. Clouds are fractal in nature, like whispy and clumping."*
-static func warp(carried: Vector3, feature: float, noise: FastNoiseLite) -> Vector3:
-	if noise == null or feature <= 0.0:
-		return carried
-	var coarse_feature := feature * WARP_FEATURE
-	var offset := Vector3(
-		eddy_at(carried + Vector3(11.31, 0.0, 0.0), coarse_feature, noise) - 0.5,
-		eddy_at(carried + Vector3(0.0, 23.71, 0.0), coarse_feature, noise) - 0.5,
-		eddy_at(carried + Vector3(0.0, 0.0, 37.13), coarse_feature, noise) - 0.5
-	)
-	return (carried + offset * WARP_AMOUNT).normalized()
-
-
 static func intensity_at(
 	direction: Vector3,
 	mix: float, cells: float, ratio: float, feature: float,
@@ -472,23 +449,15 @@ static func intensity_at(
 	var envelope := mix + (1.0 - mix) * bands_at(sample, cells, ratio, phase)
 	# **The eddies read the carried sample; the detail reads the still one.** `fine` may be null, in which
 	# case there is no high half to add — which is what a caller that only has one generator gets.
-	# **The eddies read the WARPED sample**, and the fine half reads the still direction as it always has.
-	var coarse := eddy_at(warp(sample, feature, noise), feature, noise)
-	# **The patch mask** — `cloud_field.gdshaderinc`'s, the same arithmetic: a much slower read of the same generator,
-	# decorrelated by a large offset, scaling the eddy's excursion about its mean. Some regions are big clean cloud
-	# and others shredded, which is what "patchy in large ways" means.
+	# **The patch mask moves the SCALE, not the strength**: reading the same generator at a modulated feature size
+	# gives every patch structure — coarse in one place, finer in the next — instead of "smooth here, noisy there".
 	var blotch := eddy_at(sample + Vector3(51.7, 0.0, 68.3), feature * PATCH_FEATURE, noise)
-	# **Mean-neutral about 1.0**: `1 ± PATCH_RANGE` gives some regions more structure than they had and others less,
-	# instead of taking 40% out of everywhere — which made the whole field smoother.
-	coarse = 0.5 + (coarse - 0.5) * (1.0 + (blotch - 0.5) * 2.0 * PATCH_RANGE)
+	var patch_scale := lerpf(PATCH_COARSE, PATCH_FINE, blotch)
+	var coarse := eddy_at(sample, feature * patch_scale, noise)
 	var eddy := coarse
 	if fine != null:
 		var detail := eddy_at(unit, feature, fine) - 0.5
 		eddy = clampf(coarse + detail * FINE_SHARE, 0.0, 1.0)
-		# **Erosion, scaled by how thin the cloud is here** — `cloud_field.gdshaderinc`'s `CLOUD_EROSION`, the same
-		# arithmetic. It acts on the texels already near the threshold and leaves a cloud's body alone, which is the
-		# difference between "edges a little noisy" and "completely broken up".
-		eddy = clampf(eddy - EROSION * (1.0 - eddy) * detail, 0.0, 1.0)
 	if mix <= 0.0 or noise == null:
 		return envelope
 	# **Normalising this by `1 + mix` was tried and reverted: it broke the light budget.** Bounding the

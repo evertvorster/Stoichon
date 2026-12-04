@@ -35,15 +35,14 @@ const float CLOUD_MEANDER_SECOND_SHARE = 0.6;
 const float CLOUD_FINE_SHARE = 0.55;
 // `StoichonCloudField.SOFT_KNEE`
 const float CLOUD_SOFT_KNEE = 0.85;
-// **How hard the fine half erodes the base.** A look constant, and a *small* one on purpose: the field's usable
-// range above its own percentile is narrow (0.11 on Earth's water deck), so anything that moves a texel near the
-// threshold breaks the cloud, and the version that did not scale by `(1 − eddy)` did exactly that.
-const float CLOUD_EROSION = 0.60;
-// **How big the patches of character are, and how far either side of neutral they go.** Look constants: the operation
-// (a slow mask on the excursion) is standard, these are what it is scaled to. The pair is symmetric by design — the
-// asymmetry of the first version averaged the field's structure away.
-const float CLOUD_PATCH_FEATURE = 6.0;
-const float CLOUD_PATCH_RANGE = 0.6;
+// **How big the patches of character are** — a multiple of the layer's own eddy feature, so a patch spans four times
+// the structure inside it. Evert, 2026-12-03: *"the frequency between smooth and grainy is way, way too high"*, at 6.
+const float CLOUD_PATCH_FEATURE = 24.0;
+// **How coarse and how fine a patch may be**, as a multiple of the layer's own eddy feature: a patch at
+// `CLOUD_PATCH_COARSE` has features three times the authored size, one at `CLOUD_PATCH_FINE` somewhat finer. Both
+// ends still hold structure, which is the point — see the patch block in `cloud_intensity_from()`.
+const float CLOUD_PATCH_COARSE = 3.0;
+const float CLOUD_PATCH_FINE = 0.7;
 // `StoichonCloudField.VORTEX_BUDGET` — a cross-language invariant, like `cell_of` in the star
 // catalogue: the runner refuses a stack larger than this rather than quietly dropping vortices.
 const int CLOUD_VORTEX_MAX = 96;
@@ -190,37 +189,6 @@ float cloud_soft_ceiling(float value) {
 }
 
 
-// **THE DOMAIN IS WARPED BEFORE THE EDDIES ARE READ.** Evert, 2026-12-03: *"when really up close its smooth
-// blobs. Clouds are fractal in nature, like whispy and clumping together."* A single fBm is smooth by construction
-// — it is a sum of smooth blobs, and at close range that is exactly what it looks like. The standard answer (Inigo
-// Quilez, *Domain warping*) is not a different noise but the same one read at a displaced position:
-//
-//     p' = p + warp_amount · (fbm(p + a), fbm(p + b), fbm(p + c)) − ½
-//
-// which is what makes a cloud look stirred rather than poured. **Three decorrelated reads of the SAME generator**,
-// offset by a large constant, at a feature several times the eddies' — finer warping would just add small blobs
-// back. Only the eddies are warped: the bands are the zonal jets, and bending those would be bending the planet's
-// own circulation.
-//
-// **Cost: three fBm evaluations per bake texel**, and nothing at all per fragment — this lives in the field, which
-// is baked once per (body, layer) and shared by the map, the shadow and the mesh sampling.
-const float CLOUD_WARP_FEATURE = 4.0;
-const float CLOUD_WARP_AMOUNT = 0.25;
-
-vec3 cloud_warp(vec3 carried, float feature, CloudNoise noise, float footprint) {
-	if (feature <= 0.0) {
-		return carried;
-	}
-	float coarse_feature = feature * CLOUD_WARP_FEATURE;
-	vec3 offset = vec3(
-		cloud_eddy_at(carried + vec3(11.31, 0.0, 0.0), coarse_feature, noise, footprint),
-		cloud_eddy_at(carried + vec3(0.0, 23.71, 0.0), coarse_feature, noise, footprint),
-		cloud_eddy_at(carried + vec3(0.0, 0.0, 37.13), coarse_feature, noise, footprint)
-	) - 0.5;
-	return normalize(carried + offset * CLOUD_WARP_AMOUNT);
-}
-
-
 // **`StoichonCloudField.intensity_at()`**, in the order the physics puts it: carry the sample with the
 // eddies, read the bands at the carried position so an arm can drag cloud across a lane, and read the
 // eddies at the carried position too so the texture inside the arm is the arm's own. The fine half is
@@ -236,46 +204,28 @@ float cloud_intensity_from(
 	if (!has_coarse || field.mix_value <= 0.0) {
 		return envelope;
 	}
-	// The eddies read the WARPED carry; the fine half reads the still direction, as it always has.
-	float eddy = cloud_eddy_at(
-		cloud_warp(carried, field.feature, coarse, footprint), field.feature, coarse, footprint
-	);
-	// **THE PATCH MASK: some regions are big clean cloud, others are shredded.** Evert, 2026-12-03: *"something
-	// that bothers me is the noise's uniformity. It needs to be both patchy in large ways and superfine in other
-	// ways."* One fBm everywhere gives every region the same character — the field is uniform in *scale*, not in
-	// value, and that is the uniformity that reads.
+	// **THE PATCH MASK MOVES THE SCALE, not the strength.** Evert, 2026-12-03: *"it alternates between completely
+	// smooth, and noisy. Is there no finer noise? Can't the noise be modulated into more coarse and more fine noise
+	// rather than these two polar opposites?"* The first version scaled the eddy's EXCURSION, so a patch was either
+	// shredded or flat — two opposites and nothing between. Reading the same generator at a **modulated feature
+	// size** instead gives every patch structure, coarse in one place and finer in the next, which is one continuous
+	// change of character rather than a switch.
 	//
-	// So a much slower fBm scales the eddy's EXCURSION about its own mean: where the mask is 0 the eddy sits at
-	// 0.5 and the envelope is all there is (a smooth, solid cloud), and where it is 1 the eddies are at full
-	// strength. `PATCH_FLOOR` keeps a little structure everywhere, so a "quiet" region is a smooth cloud rather
-	// than a painted flat.
-	//
-	// **Decorrelated from the eddies themselves** by a large offset in the same generator, as the warp's three
-	// reads are: reading the same field at a bigger feature would give patches shaped like the clouds.
 	// **`blotch`, not `patch`**: `patch` is a RESERVED WORD in Vulkan GLSL (the tessellation stage), so the kernel
 	// refused to compile with `unexpected PATCH` — and only `tests/gpu_check.sh` catches that, because the field is
 	// compiled through a `RenderingDevice` and `shader_check.sh` never sees it.
+	//
+	// **Decorrelated from the eddies by a large offset in the same generator**: reading the same field at a bigger
+	// feature would give patches shaped like the clouds.
 	float blotch = cloud_eddy_at(
 		carried + vec3(51.7, 0.0, 68.3), field.feature * CLOUD_PATCH_FEATURE, coarse, footprint
 	);
-	// **Mean-NEUTRAL about 1.0, and that is a correction.** `mix(0.15, 1.0, blotch)` averages 0.575, so every region
-	// lost 40% of its structure and the whole field got SMOOTHER — Evert, 2026-12-03: *"On a large scale the clouds
-	// now looks too smooth and wrong, too."* A patch mask has to give structure somewhere to take it away elsewhere:
-	// `1 ± PATCH_RANGE` averages exactly 1, so some regions are shredded beyond what they were and others are calm,
-	// and the field as a whole keeps the character it had.
-	eddy = 0.5 + (eddy - 0.5) * (1.0 + (blotch - 0.5) * 2.0 * CLOUD_PATCH_RANGE);
+	float patch_scale = mix(CLOUD_PATCH_COARSE, CLOUD_PATCH_FINE, blotch);
+	float eddy = cloud_eddy_at(carried, field.feature * patch_scale, coarse, footprint);
 	float detail = 0.0;
 	if (has_fine) {
 		detail = cloud_eddy_at(unit, field.feature, fine, footprint) - 0.5;
 		eddy = clamp(eddy + detail * CLOUD_FINE_SHARE, 0.0, 1.0);
-		// **EROSION, and it is scaled by how thin the cloud is here** (Inigo Quilez, *Clouds*: `f −= e·f₂`, the
-		// base minus finer noise). A plain subtraction roughens everything at the same strength; multiplying by
-		// `(1 − eddy)` makes it act where the field is already low — a cloud's edge and its gaps — and leave the
-		// body of a cloud alone. Evert, 2026-12-03: *"There absolutely should be big clouds, but the edges should
-		// be a little noisy."* This is the operation that can do that and the amplitude-adding that could not:
-		// what was tried on the deck shader moved whole texels across the threshold, where erosion only breaks
-		// the ones already near it.
-		eddy = clamp(eddy - CLOUD_EROSION * (1.0 - eddy) * detail, 0.0, 1.0);
 	}
 	return cloud_soft_ceiling(envelope * (1.0 - field.mix_value + field.mix_value * eddy * 2.0));
 }

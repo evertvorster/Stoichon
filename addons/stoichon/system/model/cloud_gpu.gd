@@ -476,6 +476,8 @@ func bake(
 	var w := maxi(width, 1)
 	var h := maxi(height, 1)
 	var planned := StoichonCloudField.plan(seed, morphology)
+	# **The same band limit the CPU bake applies**, so the two paths describe one field.
+	StoichonCloudField.limit_to_raster(planned, w)
 	if planned.stack.centres.size() > StoichonCloudField.VORTEX_BUDGET:
 		_error = "the eddy stack has %d vortices against a shader budget of %d" % [
 			planned.stack.centres.size(), StoichonCloudField.VORTEX_BUDGET

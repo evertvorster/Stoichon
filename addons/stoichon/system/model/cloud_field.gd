@@ -629,6 +629,41 @@ class Plan:
 	var fine: FastNoiseLite = null
 
 
+## **How many octaves a map of this width can resolve.**
+##
+## The drawing path band-limits every octave by the pixel's own footprint — `fnl_fbm3_banded`'s last argument — so a
+## distant deck pays nothing for detail it cannot show. **The bake passed zero, which means "no limit", and that is
+## not the same thing as respecting the raster**: any octave finer than the map's texel does not disappear, it aliases
+## into isolated one-texel dots, all the same size and spread uniformly.
+##
+## Evert, 2026-12-04: *"Could be that the little clouds I am complaining about are single pixels in the bake..."* — they
+## are. Measured on a 256-texel patch of the field: at every coverage from 25 % to 70 % the **median blob is exactly
+## one texel** and ninety per cent are under eight, against a handful spanning tens of thousands. Dust of one size,
+## plus continents, and nothing between — which is what "all the clouds are the same size" looks like.
+##
+## So the octave count becomes a function of the map's width: keep an octave while its feature is more than two
+## texels across (the same two-times rule the shader's fade uses), and stop there.
+static func octaves_for(feature: float, width: int, ceiling: int) -> int:
+	if feature <= 0.0 or width <= 0:
+		return ceiling
+	var texel := TAU / float(width)
+	return clampi(int(floor(log(feature / (2.0 * texel)) / log(2.0))) + 1, 1, ceiling)
+
+
+## **Apply that limit to a plan, in place**, for both halves of the spectrum. Called by the CPU bake and by the GPU
+## bake, so the two cannot be limited differently — `tests/gpu_check.sh` compares them texel for texel.
+static func limit_to_raster(baked: Plan, width: int) -> void:
+	if baked.noise != null:
+		baked.noise.fractal_octaves = octaves_for(
+			baked.feature, width, baked.noise.fractal_octaves
+		)
+	if baked.fine != null:
+		# The fine half sits at `FINE_FREQUENCY` times the eddies, so its own limit is that much finer.
+		baked.fine.fractal_octaves = octaves_for(
+			baked.feature / FINE_FREQUENCY, width, baked.fine.fractal_octaves
+		)
+
+
 ## The plan for one bake: the four derived numbers, the meander phase, the eddy spectrum and the two
 ## generators.
 static func plan(seed: int, morphology: StoichonCloudModel.Morphology) -> Plan:
@@ -692,6 +727,8 @@ static func bake(
 	var bytes := PackedByteArray()
 	bytes.resize(w * h)
 	var baked := plan(seed, morphology)
+	# **The map's own band limit**, so no octave aliases into one-texel dots.
+	limit_to_raster(baked, w)
 	var mix := baked.mix
 	var cells := baked.cells
 	var ratio := baked.ratio

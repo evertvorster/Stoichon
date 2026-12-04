@@ -97,6 +97,11 @@ func set_fog(palette: Vector3, alpha: float, air: Dictionary, layer: Dictionary)
 	var cover: Variant = layer.get("cover")
 	if cover is Texture2D:
 		_cover = RenderingServer.texture_get_rd_texture((cover as Texture2D).get_rid())
+	# **No map, no fog.** The kernel's binding falls back to a white texel so the uniform set stays complete, and a
+	# white texel would read as "cloud everywhere" — so the alpha is switched off here instead, where the reason is
+	# known, rather than left to a fallback that draws the wrong picture.
+	if not _cover.is_valid():
+		_fog.w = 0.0
 	# **An empty dictionary means "keep the last air"**: with no fog the kernel never evaluates the tint, so the air
 	# it would have used does not matter — and replacing it with `{}` would make the packing read a missing key.
 	if not air.is_empty():
@@ -258,27 +263,23 @@ layout(std430, set = 0, binding = 1) buffer State {
 	vec4 value;
 } state;
 layout(set = 0, binding = 2) uniform sampler2D cover_map;
+// **`vec4`s only, and that is not laziness — it is the fix for a real fault.** `std430` aligns a `vec3` to 16 bytes,
+// so a struct that mixes `vec3` with `float` members is packed with padding the GDScript side has to know about; the
+// first version of this block did not, every field after the first `vec3` was read one slot off, and the fog came out
+// the wrong colour in the wrong places. Four-float groups have no padding at all, and the packing array below is then
+// literally this struct read in order.
 layout(push_constant, std430) uniform Params {
-	vec2 size;
-	float inv_gain;
-	float fog_alpha;
-	vec3 eye_direction;
-	float layer_threshold;
-	float layer_softness;
-	vec3 fog_palette;
-	float cos_elevation;
-	vec3 air_rayleigh;
-	float air_rayleigh_height;
-	vec3 air_absorption;
-	float air_mie;
-	float air_mie_height;
-	float air_altitude;
-	float solid_radius;
-	float pad;
+	vec4 screen;      // size.xy, inv_gain, fog_alpha
+	vec4 palette;     // the cloud's palette rgb, the star's cosine elevation
+	vec4 eye;         // the eye's direction in the body's frame, the layer's threshold
+	vec4 layer;       // the layer's softness
+	vec4 rayleigh;    // the air's Rayleigh vector, its scale height
+	vec4 absorption;  // the air's absorption vector, Mie
+	vec4 misc;        // Mie scale height, altitude, solid radius
 } params;
 void main() {
 	ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
-	if (pos.x >= int(params.size.x) || pos.y >= int(params.size.y)) {
+	if (pos.x >= int(params.screen.x) || pos.y >= int(params.screen.y)) {
 		return;
 	}
 	vec4 c = imageLoad(color_image, pos);
@@ -286,7 +287,7 @@ void main() {
 	// how things composite rather than how they look.
 	// **`inv_gain` is the last step of the lift**: the frame was written `GAIN` times its radiance, so the
 	// multiplier is applied against a frame that is that much larger. See `StoichonRadiance`.
-	vec3 exposed = c.rgb * state.value.x * params.inv_gain;
+	vec3 exposed = c.rgb * state.value.x * params.screen.z;
 	// **The fog's colour is the cloud's colour AS THE LIGHT LEAVES IT** — its palette times the air's own per-channel
 	// transmittance at the eye, from the shared law above. At the terminator that is the blue cut by ~140x against the
 	// red's ~7x, so the veil turns orange with the cloud instead of staying white.
@@ -294,16 +295,14 @@ void main() {
 	// deck's own `cloud_covered()` ramp, so a clear gap between two clouds is clear and fog only exists where the deck
 	// would have drawn cloud at that spot.
 	float density = 1.0;
-	if (params.fog_alpha > 0.0) {
-		float field = texture(cover_map, cloud_map_uv(normalize(params.eye_direction))).r;
-		density = cloud_covered(field, params.layer_threshold, params.layer_softness);
-	}
 	vec3 tint = vec3(1.0);
-	if (params.fog_alpha > 0.0) {
+	if (params.screen.w > 0.0) {
+		float field = texture(cover_map, cloud_map_uv(normalize(params.eye.xyz))).r;
+		density = cloud_covered(field, params.eye.w, params.layer.x);
 		tint = cloud_air_sun_transmittance(
-			params.air_rayleigh, params.air_rayleigh_height, params.air_absorption,
-			params.air_mie, params.air_mie_height, params.cos_elevation,
-			params.air_altitude, params.solid_radius
+			params.rayleigh.xyz, params.rayleigh.w, params.absorption.xyz,
+			params.absorption.w, params.misc.x, params.palette.w,
+			params.misc.y, params.misc.z
 		);
 	}
 	// **THE CLOUD'S VEIL, mixed in AFTER the gain** — one term, one place, and the picture underneath is exactly the
@@ -314,7 +313,7 @@ void main() {
 	// this pass, so a fog applied here cannot drive the exposure up as the eye enters a cloud. It is also why the
 	// colour is the cloud's own bright radiance rather than a dimmed one — a cloud is bright, and a veil that is
 	// darker than what it covers is not fog, it is a shadow.
-	vec3 veiled = mix(exposed, params.fog_palette * tint, params.fog_alpha * density);
+	vec3 veiled = mix(exposed, params.palette.xyz * tint, params.screen.w * density);
 	imageStore(color_image, pos, vec4(veiled, c.a));
 }
 """

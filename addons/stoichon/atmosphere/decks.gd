@@ -310,18 +310,6 @@ func fog_for(body: StoichonSceneBody) -> Dictionary:
 			share = clampf((top - altitude) / maxf(top - middle, 1.0), 0.0, 1.0)
 		if share <= 0.0:
 			continue
-		# **The density at the eye, from the map itself.** The authored `coverage` was a placeholder and it fogged a
-		# clear gap as hard as a cloud. The map's own value at the eye's direction goes through the same `covered`
-		# ramp the deck draws with — its own threshold and softness, read off its material — so the fog exists exactly
-		# where the deck would have drawn cloud at that spot.
-		var field := maps.value_at(body.id, deck.index, (eye as Vector3).normalized())
-		var map_threshold := float(deck.material.get_shader_parameter("threshold"))
-		var map_softness := float(deck.material.get_shader_parameter("softness"))
-		var density := smoothstep(
-			map_threshold - map_softness, map_threshold + map_softness, field
-		)
-		if density <= 0.0:
-			continue
 		var colour: Variant = deck.material.get_shader_parameter("cloud_color")
 		var gain: float = float(deck.material.get_shader_parameter("ramp_gain"))
 		var palette: Vector3 = (colour as Vector3) * gain if colour is Vector3 else Vector3.ONE
@@ -333,7 +321,14 @@ func fog_for(body: StoichonSceneBody) -> Dictionary:
 		var up := (eye as Vector3).normalized()
 		return {
 			"palette": palette,
-			"alpha": share * density,
+			"alpha": share,
+			# **What the kernel needs to read the density itself**: the map, the eye's direction in the body's frame,
+			# and the ramp the deck draws with. Evert, 2026-12-05: *"the shader knows how deep the cloud is at the
+			# camera… why are we sampling the texel?"*
+			"cover": deck.material.get_shader_parameter("cover"),
+			"eye_direction": (eye as Vector3).normalized(),
+			"threshold": float(deck.material.get_shader_parameter("threshold")),
+			"softness": float(deck.material.get_shader_parameter("softness")),
 			"air": {
 				"rayleigh": deck.material.get_shader_parameter("air_rayleigh") if deck.material.get_shader_parameter("air_rayleigh") != null else Vector3.ZERO,
 				"rayleigh_height": float(deck.material.get_shader_parameter("air_rayleigh_height")),

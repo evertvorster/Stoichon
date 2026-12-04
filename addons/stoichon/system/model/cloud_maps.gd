@@ -413,28 +413,6 @@ func width_of(body_id: String, layer: int) -> int:
 	return 0 if entry == null else entry.width
 
 
-## **The map's own value at a direction, 0 to 1** — what a caller standing inside the cloud needs in order to know
-## whether it is in cloud or in the clear gap between two clouds. Evert, 2026-12-05: *"I'm still getting fog when I am
-## in a clear area of the cloud shell, so its not sampling the cloud density at the camera."*
-##
-## **The same map the deck draws, sampled the same way**: `u` around the equator from the +x axis and `v` from the
-## north pole down, matching `cloud_map_uv()` in `cloud_coverage.gdshaderinc`. Nearest texel, not filtered — this is
-## one point rather than a picture, and a bilinear blend of two texels either side of a percentile threshold would
-## invent a density that neither of them has.
-func value_at(body_id: String, layer: int, direction: Vector3) -> float:
-	var entry: Entry = _entries.get("%s#%d" % [body_id, layer])
-	if entry == null or entry.image == null:
-		return 0.0
-	var unit := direction.normalized()
-	var u := 0.5 + atan2(unit.z, unit.x) / TAU
-	var v := 0.5 - asin(clampf(unit.y, -1.0, 1.0)) / PI
-	var width := entry.image.get_width()
-	var height := entry.image.get_height()
-	var x := clampi(int(u * float(width)), 0, width - 1)
-	var y := clampi(int(v * float(height)), 0, height - 1)
-	return entry.image.get_pixel(x, y).r
-
-
 ## The threshold the map in hand was baked with.
 func threshold_of(body_id: String, layer: int) -> float:
 	var entry: Entry = _entries.get("%s#%d" % [body_id, layer])

@@ -69,6 +69,15 @@ var _fog := Vector4(0.0, 0.0, 0.0, 0.0)
 
 ## The air the fog is tinted through, and where the eye is in it. Read off the deck's material by the game, because
 ## those are the numbers the deck itself draws with.
+## The eye's direction in the fogged body's frame, the layer's own threshold and softness, and the map to sample —
+## all handed over by the game from the deck itself.
+var _eye := Vector3.ZERO
+var _layer := Vector2(0.0, 0.05)
+var _cover: RID
+var _sampler: RID
+## The one-texel stand-in for binding 2 when there is no map, so the uniform set is always complete.
+var _blank: RID
+
 var _air := {
 	"rayleigh": Vector3.ZERO, "rayleigh_height": 0.0, "absorption": Vector3.ZERO,
 	"mie": 0.0, "mie_height": 0.0, "cos_elevation": 0.0, "altitude": 0.0, "radius": 0.0,
@@ -77,8 +86,17 @@ var _air := {
 
 ## Hand the veil its numbers for this frame: the cloud's palette (its bright hue without any light), how much of the
 ## frame it covers, and the air between the eye and the star — which the kernel turns into the colour.
-func set_fog(palette: Vector3, alpha: float, air: Dictionary) -> void:
+func set_fog(palette: Vector3, alpha: float, air: Dictionary, layer: Dictionary) -> void:
 	_fog = Vector4(palette.x, palette.y, palette.z, clampf(alpha, 0.0, 1.0))
+	# The density lookup's own three inputs: where the eye is in the body's frame, and the ramp the deck draws with.
+	_eye = layer.get("eye_direction", Vector3.ZERO)
+	_layer = Vector2(layer.get("threshold", 0.0), layer.get("softness", 0.05))
+	# **The map's own texture, as a RenderingDevice handle.** `texture_get_rd_texture()` is the documented way to hand
+	# a `Texture2D` to a compute kernel; it does not take ownership, so nothing is freed here.
+	_cover = RID()
+	var cover: Variant = layer.get("cover")
+	if cover is Texture2D:
+		_cover = RenderingServer.texture_get_rd_texture((cover as Texture2D).get_rid())
 	# **An empty dictionary means "keep the last air"**: with no fog the kernel never evaluates the tint, so the air
 	# it would have used does not matter — and replacing it with `{}` would make the packing read a missing key.
 	if not air.is_empty():
@@ -110,7 +128,7 @@ func _notification(what: int) -> void:
 		var rd := RenderingServer.get_rendering_device()
 		if rd != null:
 			for rid in [_pipeline_sample, _pipeline_finalize, _pipeline_apply, _shader_sample,
-					_shader_finalize, _shader_apply, _partials, _state]:
+					_shader_finalize, _shader_apply, _partials, _state, _sampler, _blank]:
 				if (rid as RID).is_valid():
 					rd.free_rid(rid)
 
@@ -228,15 +246,25 @@ void main() {
 ## that we can't just read what the shader already compiles, why do we have to re-invent the wheel?"*
 const AIR_OPTICS := "res://addons/stoichon/render/air_optics.gdshaderinc"
 
+## **The cloud map's own `(u, v)` and its coverage ramp**, the same file the deck `#include`s. Evert, 2026-12-05:
+## *"the shader knows how deep the cloud is at the camera, it uses that calculation to do the fading to opagueness,
+## why are we sampling the texel?"* — so the density at the eye is read here, from the map itself, through the deck's
+## own ramp, rather than sampled on the CPU and handed over.
+const CLOUD_UV := "res://addons/stoichon/render/cloud_uv.gdshaderinc"
+
 const APPLY_BODY := """layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 layout(rgba16f, set = 0, binding = 0) uniform image2D color_image;
 layout(std430, set = 0, binding = 1) buffer State {
 	vec4 value;
 } state;
+layout(set = 0, binding = 2) uniform sampler2D cover_map;
 layout(push_constant, std430) uniform Params {
 	vec2 size;
 	float inv_gain;
 	float fog_alpha;
+	vec3 eye_direction;
+	float layer_threshold;
+	float layer_softness;
 	vec3 fog_palette;
 	float cos_elevation;
 	vec3 air_rayleigh;
@@ -262,6 +290,14 @@ void main() {
 	// **The fog's colour is the cloud's colour AS THE LIGHT LEAVES IT** — its palette times the air's own per-channel
 	// transmittance at the eye, from the shared law above. At the terminator that is the blue cut by ~140x against the
 	// red's ~7x, so the veil turns orange with the cloud instead of staying white.
+	// **The density at the eye, from the map the deck draws with.** One fetch at the eye's own direction, through the
+	// deck's own `cloud_covered()` ramp, so a clear gap between two clouds is clear and fog only exists where the deck
+	// would have drawn cloud at that spot.
+	float density = 1.0;
+	if (params.fog_alpha > 0.0) {
+		float field = texture(cover_map, cloud_map_uv(normalize(params.eye_direction))).r;
+		density = cloud_covered(field, params.layer_threshold, params.layer_softness);
+	}
 	vec3 tint = vec3(1.0);
 	if (params.fog_alpha > 0.0) {
 		tint = cloud_air_sun_transmittance(
@@ -278,7 +314,7 @@ void main() {
 	// this pass, so a fog applied here cannot drive the exposure up as the eye enters a cloud. It is also why the
 	// colour is the cloud's own bright radiance rather than a dimmed one — a cloud is bright, and a veil that is
 	// darker than what it covers is not fog, it is a shadow.
-	vec3 veiled = mix(exposed, params.fog_palette * tint, params.fog_alpha);
+	vec3 veiled = mix(exposed, params.fog_palette * tint, params.fog_alpha * density);
 	imageStore(color_image, pos, vec4(veiled, c.a));
 }
 """
@@ -290,10 +326,37 @@ func _build(rd: RenderingDevice) -> void:
 	# **The shared law goes in front of the body, after the version pragma** — the one place in this pass where a
 	# `.gdshaderinc` is read as text rather than `#include`d, which is what a raw `RenderingDevice` kernel requires.
 	var optics := FileAccess.get_file_as_string(AIR_OPTICS)
-	_shader_apply = _compile(rd, "#version 450\n" + optics + "\n" + APPLY_BODY)
+	var cloud := FileAccess.get_file_as_string(CLOUD_UV)
+	_shader_apply = _compile(rd, "#version 450\n" + optics + "\n" + cloud + "\n" + APPLY_BODY)
 	if not _shader_sample.is_valid() or not _shader_finalize.is_valid() or not _shader_apply.is_valid():
 		_status = "a shader failed to compile — see the errors above"
 		return
+	# **The sampler the map is read through**, created once: repeat because the map wraps in `u`, linear because
+	# `cloud_map_uv()` can land between texels.
+	var state := RDSamplerState.new()
+	state.repeat_u = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
+	state.repeat_v = RenderingDevice.SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE
+	state.min_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
+	state.mag_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
+	_sampler = rd.sampler_create(state)
+	# **A binding the shader declares must always exist.** With no map in hand the fog is off, but the set still needs
+	# something in slot 2 or the frame fails validation — a one-texel white image is the cheapest honest answer.
+	var blank := PackedByteArray([255, 255, 255, 255])
+	var blank_format := RDTextureFormat.new()
+	blank_format.format = RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM
+	blank_format.width = 1
+	blank_format.height = 1
+	blank_format.depth = 1
+	blank_format.array_layers = 1
+	blank_format.mipmaps = 1
+	blank_format.texture_type = RenderingDevice.TEXTURE_TYPE_2D
+	# **A texture needs usage bits or the device refuses it** — "No usage bits specified (at least one is needed)".
+	blank_format.usage_bits = (
+		RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT
+		| RenderingDevice.TEXTURE_USAGE_CAN_UPDATE_BIT
+		| RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
+	)
+	_blank = rd.texture_create(blank_format, RDTextureView.new(), [blank])
 	_pipeline_sample = rd.compute_pipeline_create(_shader_sample)
 	_pipeline_finalize = rd.compute_pipeline_create(_shader_finalize)
 	_pipeline_apply = rd.compute_pipeline_create(_shader_apply)
@@ -354,7 +417,9 @@ func _render_callback(_callback_type: int, render_data: RenderData) -> void:
 	# the binding and the set.
 	var sample_set := _uniform_set(rd, _shader_sample, [color, _partials], [false, true])
 	var finalize_set := _uniform_set(rd, _shader_finalize, [_partials, _state], [true, true])
-	var apply_set := _uniform_set(rd, _shader_apply, [color, _state], [false, true])
+	# **Three bindings for the apply kernel**: the frame, the exposure state, and the cloud map the fog's density is
+	# read from. The third is a sampler-with-texture, which `_uniform_set()` cannot express — hence its own builder.
+	var apply_set := _apply_set(rd, color)
 	if not sample_set.is_valid() or not finalize_set.is_valid() or not apply_set.is_valid():
 		_status = "a uniform set could not be built"
 		# **Whatever was built still has to go back.** The early return is the failure path, which is exactly
@@ -394,10 +459,12 @@ func _render_callback(_callback_type: int, render_data: RenderData) -> void:
 	rd.compute_list_set_push_constant(list, PackedFloat32Array([
 		size.x, size.y, 1.0 / StoichonRadiance.GAIN, _fog.w,
 		_fog.x, _fog.y, _fog.z, _air.cos_elevation,
+		_eye.x, _eye.y, _eye.z, _layer.x,
+		_layer.y, 0.0, 0.0, 0.0,
 		rayleigh.x, rayleigh.y, rayleigh.z, _air.rayleigh_height,
 		absorption.x, absorption.y, absorption.z, _air.mie,
 		_air.mie_height, _air.altitude, _air.radius, 0.0,
-	]).to_byte_array(), 80)
+	]).to_byte_array(), 112)
 	rd.compute_list_dispatch(
 		list, ceili(size.x / float(BLOCK)), ceili(size.y / float(BLOCK)), 1
 	)
@@ -418,6 +485,31 @@ func _render_callback(_callback_type: int, render_data: RenderData) -> void:
 	rd.free_rid(apply_set)
 
 	_status = "ready"
+
+
+## **The apply kernel's own uniform set**, because one of its three bindings is a sampler with a texture and the
+## generic builder cannot express that. An invalid map RID leaves the binding out rather than crashing the frame: the
+## kernel only samples it when the fog is on, and the fog is off when there is no map.
+func _apply_set(rd: RenderingDevice, color: RID) -> RID:
+	var uniforms: Array[RDUniform] = []
+	var image := RDUniform.new()
+	image.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
+	image.binding = 0
+	image.add_id(color)
+	uniforms.append(image)
+	var state := RDUniform.new()
+	state.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
+	state.binding = 1
+	state.add_id(_state)
+	uniforms.append(state)
+	if _sampler.is_valid():
+		var map := RDUniform.new()
+		map.uniform_type = RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE
+		map.binding = 2
+		map.add_id(_sampler)
+		map.add_id(_cover if _cover.is_valid() else _blank)
+		uniforms.append(map)
+	return rd.uniform_set_create(uniforms, _shader_apply, 0)
 
 
 ## A uniform set for one shader. `storage[i]` says whether entry `i` is a storage buffer rather than an

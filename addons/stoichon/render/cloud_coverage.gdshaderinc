@@ -75,3 +75,7 @@ float cloud_coverage(sampler2D map, vec2 uv, vec2 texel, float lod) {
 	}
 	return total;
 }
+
+// **The map's `(u, v)` and its coverage ramp are `cloud_uv.gdshaderinc`'s**, shared with the composition pass's
+// kernel, which cannot read this file: it declares `uniform`s and uses Godot's built-ins.
+#include "res://addons/stoichon/render/cloud_uv.gdshaderinc"

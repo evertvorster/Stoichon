@@ -237,11 +237,6 @@ varying vec3 local_position;
 varying vec3 v_metres;
 
 
-vec2 cloud_map_uv(vec3 p) {
-	return vec2(0.5 + atan(p.z, p.x) / TAU, 0.5 - asin(clamp(p.y, -1.0, 1.0)) / PI);
-}
-
-
 void vertex() {
 	local_position = (VERTEX + patch_origin) / max(planet_radius, 1.0);
 	v_metres = VERTEX + patch_origin;

@@ -732,9 +732,9 @@ func _update_view(delta: float) -> void:
 	# so the metre cannot see the fog.
 	var fog: Dictionary = _system.fog()
 	if fog.is_empty():
-		_exposure_pass.set_fog(Vector3.ZERO, 0.0, {})
+		_exposure_pass.set_fog(Vector3.ZERO, 0.0, {}, {})
 	else:
-		_exposure_pass.set_fog(fog.palette, fog.alpha, fog.air)
+		_exposure_pass.set_fog(fog.palette, fog.alpha, fog.air, fog)
 	_update_markers(_camera)
 	_update_camera(_camera)
 	_hud_since += delta

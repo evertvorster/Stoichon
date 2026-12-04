@@ -44,9 +44,6 @@ const float CLOUD_EROSION = 0.60;
 // asymmetry of the first version averaged the field's structure away.
 const float CLOUD_PATCH_FEATURE = 6.0;
 const float CLOUD_PATCH_RANGE = 0.6;
-// **How much of the eddy is replaced by its ridged form.** 0 is blobs, 1 is nothing but veins; a half keeps the
-// clouds' bodies and puts a filigree through and around them.
-const float CLOUD_STRING = 0.25;
 // `StoichonCloudField.VORTEX_BUDGET` — a cross-language invariant, like `cell_of` in the star
 // catalogue: the runner refuses a stack larger than this rather than quietly dropping vortices.
 const int CLOUD_VORTEX_MAX = 96;
@@ -270,11 +267,7 @@ float cloud_intensity_from(
 	float detail = 0.0;
 	if (has_fine) {
 		detail = cloud_eddy_at(unit, field.feature, fine, footprint) - 0.5;
-		// **In PATCHES, not everywhere.** The fine half used to be added at one strength across the whole body,
-		// which is the other half of "the noise is uniform": every region had the same grain. Scaling it by the
-		// patch mask gives some regions a fine grain and leaves others smooth — Evert, 2026-12-03: *"It needs to be
-		// both patchy in large ways and superfine in other ways."*
-		eddy = clamp(eddy + detail * CLOUD_FINE_SHARE * blotch, 0.0, 1.0);
+		eddy = clamp(eddy + detail * CLOUD_FINE_SHARE, 0.0, 1.0);
 		// **EROSION, and it is scaled by how thin the cloud is here** (Inigo Quilez, *Clouds*: `f −= e·f₂`, the
 		// base minus finer noise). A plain subtraction roughens everything at the same strength; multiplying by
 		// `(1 − eddy)` makes it act where the field is already low — a cloud's edge and its gaps — and leave the
@@ -284,20 +277,6 @@ float cloud_intensity_from(
 		// the ones already near it.
 		eddy = clamp(eddy - CLOUD_EROSION * (1.0 - eddy) * detail, 0.0, 1.0);
 	}
-	// **STRINGY.** Evert, 2026-12-03: *"Also... more stringy?"* Ridged noise is `1 − |n|` with `n` centred on
-	// zero — which puts a ridge along every place the field CROSSES its own mean, so blobs become veins. It is the
-	// same generator read the same way; only the shape of the answer changes.
-	//
-	// **ADDED, not substituted** — and that is a correction the coverage test found: substituting a share of the
-	// ridged form halves the field's SPREAD (the transform reflects everything about 0.5 back toward it), so the
-	// percentiles crowd and "asking for 25% coverage gives 34.6%, threshold 0.992". A zero-mean ridge added on top
-	// keeps the distribution where the ramp gain, the coverage percentile and the light budget were calibrated, and
-	// puts the veins where the patch mask says they belong.
-	// **SUBTRACTIVE, so the veins are clear lanes rather than added lumps.** Adding a ridge pushes texels into the
-	// ceiling, where a percentile cannot separate them from each other — the coverage test says so: "asking for 25%
-	// gives 29.2%, threshold 0.953". Cutting them out instead is both the safe direction and the truer picture: the
-	// strings a cloud shows are the CLEAR lanes between streets of cloud, not brighter cloud.
-	eddy = clamp(eddy - (1.0 - abs(2.0 * eddy - 1.0)) * CLOUD_STRING * blotch, 0.0, 1.0);
 	return cloud_soft_ceiling(envelope * (1.0 - field.mix_value + field.mix_value * eddy * 2.0));
 }
 

@@ -107,6 +107,8 @@ const EROSION := 0.60
 ## `CLOUD_PATCH_FLOOR` in the shader, the same two numbers.
 const PATCH_FEATURE := 6.0
 const PATCH_FLOOR := 0.15
+## **How much of the eddy is replaced by its ridged form** — `CLOUD_STRING` in the shader.
+const STRING := 0.25
 const WARP_AMOUNT := 0.25
 
 
@@ -482,11 +484,19 @@ static func intensity_at(
 	var eddy := coarse
 	if fine != null:
 		var detail := eddy_at(unit, feature, fine) - 0.5
-		eddy = clampf(coarse + detail * FINE_SHARE, 0.0, 1.0)
+		# **In patches, not everywhere**: the fine half is scaled by the same mask, so some regions have a fine
+		# grain and others are smooth.
+		eddy = clampf(coarse + detail * FINE_SHARE * blotch, 0.0, 1.0)
 		# **Erosion, scaled by how thin the cloud is here** — `cloud_field.gdshaderinc`'s `CLOUD_EROSION`, the same
 		# arithmetic. It acts on the texels already near the threshold and leaves a cloud's body alone, which is the
 		# difference between "edges a little noisy" and "completely broken up".
 		eddy = clampf(eddy - EROSION * (1.0 - eddy) * detail, 0.0, 1.0)
+	# **Stringy**: `1 − |n|` puts a ridge along every zero crossing, so blobs become veins. ADDED rather than
+	# substituted — substituting halves the field's spread, which moved the coverage percentile (25% asked gave
+	# 34.6% with the threshold pinned at 0.992).
+	# Subtractive: the strings a cloud shows are the CLEAR lanes between streets of cloud, and cutting them out
+	# cannot push a texel into the ceiling, where a percentile could not separate it.
+	eddy = clampf(eddy - (1.0 - absf(2.0 * eddy - 1.0)) * STRING * blotch, 0.0, 1.0)
 	if mix <= 0.0 or noise == null:
 		return envelope
 	# **Normalising this by `1 + mix` was tried and reverted: it broke the light budget.** Bounding the

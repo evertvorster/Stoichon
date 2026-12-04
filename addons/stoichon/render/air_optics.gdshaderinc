@@ -24,8 +24,12 @@
 // so the horizon term is zero — and on the night side `mu` clamps to zero as well, so the mass is `1/sqrt(0)` =
 // infinity and the caller's own zero column turns it into `0 * inf` = NaN, which rides through `exp` into `ALBEDO`
 // and comes out of the tonemap as a bloomed white halo around a black disc.
+// **`AIR_PI`, not `PI`.** `PI` is Godot's shader built-in and does not exist in a raw `RenderingDevice` kernel —
+// defining a constant called `PI` here would collide with it on the Godot side instead. One name that exists in both.
+const float AIR_PI = 3.141592653589793;
+
 float cloud_air_mass(float mu, float scale_height, float solid_radius) {
-	return inversesqrt(mu * mu + max(2.0 * scale_height / (PI * max(solid_radius, 1.0)), 1.0e-12));
+	return inversesqrt(mu * mu + max(2.0 * scale_height / (AIR_PI * max(solid_radius, 1.0)), 1.0e-12));
 }
 
 

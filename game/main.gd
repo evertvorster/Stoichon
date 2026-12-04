@@ -730,8 +730,11 @@ func _update_view(delta: float) -> void:
 	# **Inside a cloud, the frame is veiled.** The numbers are the deck's own: its bright palette colour and how far
 	# the eye is into its slab, measured in the same `near_range` its near fade uses. Mixed after the exposure gain,
 	# so the metre cannot see the fog.
-	var fog: Vector4 = _system.fog()
-	_exposure_pass.set_fog(Vector3(fog.x, fog.y, fog.z), fog.w)
+	var fog: Dictionary = _system.fog()
+	if fog.is_empty():
+		_exposure_pass.set_fog(Vector3.ZERO, 0.0, {})
+	else:
+		_exposure_pass.set_fog(fog.palette, fog.alpha, fog.air)
 	_update_markers(_camera)
 	_update_camera(_camera)
 	_hud_since += delta

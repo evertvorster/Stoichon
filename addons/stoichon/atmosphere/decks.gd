@@ -258,7 +258,8 @@ func _cloud_palette(
 ##
 ## **The eye is handed over in the deck's model space**, divided by the top radius here, in double precision:
 ## a deck node's model space is a unit sphere, so nothing astronomical ever reaches a `float`.
-## **The fog's two numbers for this frame**: `(r, g, b, alpha)`, or zero when the eye is in clear air.
+## **The fog's numbers for this frame** — the paint, how much of the frame it covers, and the air it is seen
+## through — or an empty dictionary when the eye is in clear air.
 ##
 ## Evert, 2026-12-04: *"at the bottom of the decks the translucency begins before you are at the cloud. I would like
 ## the fog to be beginning earlier than crossing the bottom of the cloud deck, and was thinking that we could somehow
@@ -279,12 +280,12 @@ func _cloud_palette(
 ##
 ## `density_at_eye` is the deck's authored coverage for now; sampling the map's own texel at the eye is the next
 ## refinement, not this one.
-func fog_for(body: StoichonSceneBody) -> Vector4:
+func fog_for(body: StoichonSceneBody) -> Dictionary:
 	if body.decks.is_empty() or body.decks[0].material == null:
-		return Vector4.ZERO
+		return {}
 	var eye: Variant = body.decks[0].material.get_shader_parameter("eye_local")
 	if not (eye is Vector3):
-		return Vector4.ZERO
+		return {}
 	# The eye is published divided by `body.radius + height`, so it comes back by the same factor (see `deck_at`).
 	var altitude: float = (eye as Vector3).length() * (body.radius + body.decks[0].height) - body.radius
 	for deck in body.decks:
@@ -311,31 +312,28 @@ func fog_for(body: StoichonSceneBody) -> Vector4:
 			continue
 		var colour: Variant = deck.material.get_shader_parameter("cloud_color")
 		var gain: float = float(deck.material.get_shader_parameter("ramp_gain"))
-		var radiance: Vector3 = (colour as Vector3) * gain if colour is Vector3 else Vector3.ONE
-		# **AND THE LIGHT THAT REACHES IT, which is what makes the fog the cloud's own colour.** Evert, 2026-12-04:
-		# *"We are not taking the actual color of the cloud at the camera for the fog color... I checked by flying close
-		# to the terminator line where the clouds are tinted orange and red, and the fog was still white."* The palette
-		# is the cloud's own hue but not its light: at the terminator the air has taken the blue, and the cloud is
-		# orange. `sun_transmittance()` is the same per-channel expression the air's own shell and the surface use, so
-		# the fog cannot disagree with what it is made of.
+		var palette: Vector3 = (colour as Vector3) * gain if colour is Vector3 else Vector3.ONE
+		# **The light is NOT applied here.** The palette is the cloud's hue; the air's transmittance at the eye turns
+		# that hue into the lit colour, and it is computed by the composition pass's kernel from
+		# `air_optics.gdshaderinc` — the same law the deck, the shell and the surface compile. Evert, 2026-12-04:
+		# *"Seems silly that we can't just read what the shader already compiles."*
 		var sun: Variant = deck.material.get_shader_parameter("body_sun")
-		if sun is Vector3:
-			var up := (eye as Vector3).normalized()
-			var air: Dictionary = {
-				"rayleigh": deck.material.get_shader_parameter("air_rayleigh"),
-				"rayleigh_scale_height": deck.material.get_shader_parameter("air_rayleigh_height"),
-				"absorption": deck.material.get_shader_parameter("air_absorption"),
-				"mie": deck.material.get_shader_parameter("air_mie"),
-				"mie_scale_height": deck.material.get_shader_parameter("air_mie_height"),
-			}
-			var radius: float = float(deck.material.get_shader_parameter("planet_radius"))
-			radiance *= StoichonAtmosphereModel.sun_transmittance(
-				air.rayleigh, air.rayleigh_scale_height, air.absorption,
-				air.mie, air.mie_scale_height,
-				clampf(up.dot(sun as Vector3), 0.0, 1.0), altitude, radius
-			)
-		return Vector4(radiance.x, radiance.y, radiance.z, share * clampf(deck.coverage, 0.0, 1.0))
-	return Vector4.ZERO
+		var up := (eye as Vector3).normalized()
+		return {
+			"palette": palette,
+			"alpha": share * clampf(deck.coverage, 0.0, 1.0),
+			"air": {
+				"rayleigh": deck.material.get_shader_parameter("air_rayleigh") if deck.material.get_shader_parameter("air_rayleigh") != null else Vector3.ZERO,
+				"rayleigh_height": float(deck.material.get_shader_parameter("air_rayleigh_height")),
+				"absorption": deck.material.get_shader_parameter("air_absorption") if deck.material.get_shader_parameter("air_absorption") != null else Vector3.ZERO,
+				"mie": float(deck.material.get_shader_parameter("air_mie")),
+				"mie_height": float(deck.material.get_shader_parameter("air_mie_height")),
+				"cos_elevation": clampf(up.dot(sun as Vector3), 0.0, 1.0) if sun is Vector3 else 0.0,
+				"altitude": altitude,
+				"radius": float(deck.material.get_shader_parameter("planet_radius")),
+			},
+		}
+	return {}
 
 
 func update(

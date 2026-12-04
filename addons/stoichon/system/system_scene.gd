@@ -208,18 +208,21 @@ func build(parent: Node) -> StoichonSystemScene:
 
 ## **The rings, once a drawn frame** — the eye's angle, the band's own radiance, and the few uniforms the shader
 ## needs. The machine is `StoichonSceneRings`; this supplies the three things it may not go and find.
-## **The fog of the frame**, as `(r, g, b, alpha)`: whichever body's slab the eye is deepest into. Zero in clear air.
+## **The fog of the frame**: whichever body's slab the eye is deepest into. Empty in clear air.
 ##
 ## One answer for the frame, because the eye is in one place — and it is asked here rather than inside the per-body
 ## loop for the reason that loop taught once already: the last body walked would otherwise decide it, and the last
 ## body is usually the star.
-func fog() -> Vector4:
-	var answer := Vector4.ZERO
+func fog() -> Dictionary:
+	var answer := {}
+	var deepest := 0.0
 	for body in bodies:
 		if body.decks.is_empty():
 			continue
 		var candidate := deck_stack.fog_for(body)
-		if candidate.w > answer.w:
+		var alpha: float = candidate.get("alpha", 0.0) if not candidate.is_empty() else 0.0
+		if alpha > deepest:
+			deepest = alpha
 			answer = candidate
 	return answer
 

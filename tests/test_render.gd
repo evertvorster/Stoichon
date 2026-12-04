@@ -1092,9 +1092,9 @@ func _test_the_air_takes_its_share_of_the_starlight(h, scene: StoichonSystemScen
 	var code := FileAccess.get_file_as_string(
 		"res://addons/stoichon/render/air_optics.gdshaderinc"
 	)
-	h.check(code.contains("float cloud_air_mass(") and code.contains("2.0 * scale_height / (PI *"),
+	h.check(code.contains("float cloud_air_mass(") and code.contains("2.0 * scale_height / (AIR_PI *"),
 		"the shader's air mass is the round/spherical form, not the secant")
-	h.check(code.contains("max(2.0 * scale_height / (PI * max(solid_radius, 1.0)), 1.0e-12)"),
+	h.check(code.contains("max(2.0 * scale_height / (AIR_PI * max(solid_radius, 1.0)), 1.0e-12)"),
 		"with its denominator floored, or an airless body's night side is 0 * inf = NaN")
 	h.check(code.contains("vec3 cloud_air_sun_transmittance(") and code.contains("vec3(mie) * mie_path"),
 		"and its transmittance is per channel, with Mie through its own column")

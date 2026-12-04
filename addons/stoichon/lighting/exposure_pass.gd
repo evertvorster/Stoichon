@@ -67,11 +67,22 @@ var adaptation_rate := StoichonExposure.ADAPTATION_RATE
 ## dispatch before it, so fog can never drive the exposure.
 var _fog := Vector4(0.0, 0.0, 0.0, 0.0)
 
+## The air the fog is tinted through, and where the eye is in it. Read off the deck's material by the game, because
+## those are the numbers the deck itself draws with.
+var _air := {
+	"rayleigh": Vector3.ZERO, "rayleigh_height": 0.0, "absorption": Vector3.ZERO,
+	"mie": 0.0, "mie_height": 0.0, "cos_elevation": 0.0, "altitude": 0.0, "radius": 0.0,
+}
 
-## Hand the veil its numbers for this frame. Alpha is clamped, and an alpha of zero short-circuits the mix in the
-## kernel by way of being a no-op there.
-func set_fog(colour: Vector3, alpha: float) -> void:
-	_fog = Vector4(colour.x, colour.y, colour.z, clampf(alpha, 0.0, 1.0))
+
+## Hand the veil its numbers for this frame: the cloud's palette (its bright hue without any light), how much of the
+## frame it covers, and the air between the eye and the star — which the kernel turns into the colour.
+func set_fog(palette: Vector3, alpha: float, air: Dictionary) -> void:
+	_fog = Vector4(palette.x, palette.y, palette.z, clampf(alpha, 0.0, 1.0))
+	# **An empty dictionary means "keep the last air"**: with no fog the kernel never evaluates the tint, so the air
+	# it would have used does not matter — and replacing it with `{}` would make the packing read a missing key.
+	if not air.is_empty():
+		_air = air
 
 ## Built in the first callback rather than in `_init`: a headless run has no `RenderingDevice`, and a
 ## construction that assumed one would fail there for no reason.
@@ -212,8 +223,12 @@ void main() {
 """
 
 ## The frame times that one number.
-const APPLY_SOURCE := """#version 450
-layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+## **The air's own law, concatenated in front of the kernel**, so the fog's colour is computed by the same GLSL the
+## deck, the shell and the surface compile — not by a second transcription on the CPU. Evert, 2026-12-04: *"Seems silly
+## that we can't just read what the shader already compiles, why do we have to re-invent the wheel?"*
+const AIR_OPTICS := "res://addons/stoichon/render/air_optics.gdshaderinc"
+
+const APPLY_BODY := """layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 layout(rgba16f, set = 0, binding = 0) uniform image2D color_image;
 layout(std430, set = 0, binding = 1) buffer State {
 	vec4 value;
@@ -221,8 +236,17 @@ layout(std430, set = 0, binding = 1) buffer State {
 layout(push_constant, std430) uniform Params {
 	vec2 size;
 	float inv_gain;
-	float pad1;
-	vec4 fog;
+	float fog_alpha;
+	vec3 fog_palette;
+	float cos_elevation;
+	vec3 air_rayleigh;
+	float air_rayleigh_height;
+	vec3 air_absorption;
+	float air_mie;
+	float air_mie_height;
+	float air_altitude;
+	float solid_radius;
+	float pad;
 } params;
 void main() {
 	ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
@@ -235,6 +259,17 @@ void main() {
 	// **`inv_gain` is the last step of the lift**: the frame was written `GAIN` times its radiance, so the
 	// multiplier is applied against a frame that is that much larger. See `StoichonRadiance`.
 	vec3 exposed = c.rgb * state.value.x * params.inv_gain;
+	// **The fog's colour is the cloud's colour AS THE LIGHT LEAVES IT** — its palette times the air's own per-channel
+	// transmittance at the eye, from the shared law above. At the terminator that is the blue cut by ~140x against the
+	// red's ~7x, so the veil turns orange with the cloud instead of staying white.
+	vec3 tint = vec3(1.0);
+	if (params.fog_alpha > 0.0) {
+		tint = cloud_air_sun_transmittance(
+			params.air_rayleigh, params.air_rayleigh_height, params.air_absorption,
+			params.air_mie, params.air_mie_height, params.cos_elevation,
+			params.air_altitude, params.solid_radius
+		);
+	}
 	// **THE CLOUD'S VEIL, mixed in AFTER the gain** — one term, one place, and the picture underneath is exactly the
 	// one that would have been drawn. Evert, 2026-12-04: *"Everything must still be drawn as before, just with the
 	// fog on top."*
@@ -243,7 +278,7 @@ void main() {
 	// this pass, so a fog applied here cannot drive the exposure up as the eye enters a cloud. It is also why the
 	// colour is the cloud's own bright radiance rather than a dimmed one — a cloud is bright, and a veil that is
 	// darker than what it covers is not fog, it is a shadow.
-	vec3 veiled = mix(exposed, params.fog.rgb, params.fog.a);
+	vec3 veiled = mix(exposed, params.fog_palette * tint, params.fog_alpha);
 	imageStore(color_image, pos, vec4(veiled, c.a));
 }
 """
@@ -252,7 +287,10 @@ void main() {
 func _build(rd: RenderingDevice) -> void:
 	_shader_sample = _compile(rd, SAMPLE_SOURCE)
 	_shader_finalize = _compile(rd, FINALIZE_SOURCE)
-	_shader_apply = _compile(rd, APPLY_SOURCE)
+	# **The shared law goes in front of the body, after the version pragma** — the one place in this pass where a
+	# `.gdshaderinc` is read as text rather than `#include`d, which is what a raw `RenderingDevice` kernel requires.
+	var optics := FileAccess.get_file_as_string(AIR_OPTICS)
+	_shader_apply = _compile(rd, "#version 450\n" + optics + "\n" + APPLY_BODY)
 	if not _shader_sample.is_valid() or not _shader_finalize.is_valid() or not _shader_apply.is_valid():
 		_status = "a shader failed to compile — see the errors above"
 		return
@@ -351,10 +389,15 @@ func _render_callback(_callback_type: int, render_data: RenderData) -> void:
 	rd.compute_list_add_barrier(list)
 	rd.compute_list_bind_compute_pipeline(list, _pipeline_apply)
 	rd.compute_list_bind_uniform_set(list, apply_set, 0)
+	var rayleigh: Vector3 = _air.rayleigh
+	var absorption: Vector3 = _air.absorption
 	rd.compute_list_set_push_constant(list, PackedFloat32Array([
-		size.x, size.y, 1.0 / StoichonRadiance.GAIN, 0.0,
-		_fog.x, _fog.y, _fog.z, _fog.w,
-	]).to_byte_array(), 32)
+		size.x, size.y, 1.0 / StoichonRadiance.GAIN, _fog.w,
+		_fog.x, _fog.y, _fog.z, _air.cos_elevation,
+		rayleigh.x, rayleigh.y, rayleigh.z, _air.rayleigh_height,
+		absorption.x, absorption.y, absorption.z, _air.mie,
+		_air.mie_height, _air.altitude, _air.radius, 0.0,
+	]).to_byte_array(), 80)
 	rd.compute_list_dispatch(
 		list, ceili(size.x / float(BLOCK)), ceili(size.y / float(BLOCK)), 1
 	)

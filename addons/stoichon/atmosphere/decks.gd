@@ -312,6 +312,28 @@ func fog_for(body: StoichonSceneBody) -> Vector4:
 		var colour: Variant = deck.material.get_shader_parameter("cloud_color")
 		var gain: float = float(deck.material.get_shader_parameter("ramp_gain"))
 		var radiance: Vector3 = (colour as Vector3) * gain if colour is Vector3 else Vector3.ONE
+		# **AND THE LIGHT THAT REACHES IT, which is what makes the fog the cloud's own colour.** Evert, 2026-12-04:
+		# *"We are not taking the actual color of the cloud at the camera for the fog color... I checked by flying close
+		# to the terminator line where the clouds are tinted orange and red, and the fog was still white."* The palette
+		# is the cloud's own hue but not its light: at the terminator the air has taken the blue, and the cloud is
+		# orange. `sun_transmittance()` is the same per-channel expression the air's own shell and the surface use, so
+		# the fog cannot disagree with what it is made of.
+		var sun: Variant = deck.material.get_shader_parameter("body_sun")
+		if sun is Vector3:
+			var up := (eye as Vector3).normalized()
+			var air: Dictionary = {
+				"rayleigh": deck.material.get_shader_parameter("air_rayleigh"),
+				"rayleigh_scale_height": deck.material.get_shader_parameter("air_rayleigh_height"),
+				"absorption": deck.material.get_shader_parameter("air_absorption"),
+				"mie": deck.material.get_shader_parameter("air_mie"),
+				"mie_scale_height": deck.material.get_shader_parameter("air_mie_height"),
+			}
+			var radius: float = float(deck.material.get_shader_parameter("planet_radius"))
+			radiance *= StoichonAtmosphereModel.sun_transmittance(
+				air.rayleigh, air.rayleigh_scale_height, air.absorption,
+				air.mie, air.mie_scale_height,
+				clampf(up.dot(sun as Vector3), 0.0, 1.0), altitude, radius
+			)
 		return Vector4(radiance.x, radiance.y, radiance.z, share * clampf(deck.coverage, 0.0, 1.0))
 	return Vector4.ZERO
 

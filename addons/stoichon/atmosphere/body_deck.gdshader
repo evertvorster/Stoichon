@@ -309,7 +309,12 @@ void fragment() {
 	float edge_band = (
 		1.0 - smoothstep(0.0, EDGE_WIDTH * softness, abs(field - threshold))
 	) * float(threshold > 0.01);
-	if (edge_band > 0.01) {
+	// **And the whole block is skipped when the map's own texel is bigger than its coarsest wavelength** — the same
+	// 1.8x rule the octaves' own fade uses, so this changes nothing that was visible: it is the frame where every
+	// amplitude in the loop below has already gone to zero. Without it a deck a thousand kilometres away paid three
+	// simplex evaluations per edge pixel to add nothing.
+	float edge_coarsest = TAU / (float(max(cover_width, 1)) * exp2(float(EDGE_START)));
+	if (edge_band > 0.01 && deck_footprint < 1.8 * edge_coarsest) {
 		float ragged = 0.0;
 		for (int octave = 0; octave < EDGE_OCTAVES; octave++) {
 			float frequency = float(max(cover_width, 1)) / TAU * exp2(float(octave + EDGE_START));
@@ -330,10 +335,14 @@ void fragment() {
 		// generator at a fraction of the coarsest octave gives a slow "streak" along the edge, and the ripple is
 		// faded in and out with it — so one stretch of a cloud's edge is frayed and the next is clean. One extra
 		// evaluation, inside the `edge_band` branch, so it costs nothing away from an edge.
-		float streak = fnl_os2s3(
-			edge_seed + 41, p * (float(max(cover_width, 1)) / TAU * 0.5)
-		);
-		field += ragged * EDGE_GAIN * softness * edge_band * smoothstep(-0.35, 0.35, streak);
+		// **Only when an octave actually survived.** The streak sat outside the loop and outside the amplitude test, so
+		// a deck whose octaves had all faded still paid for it to multiply zero.
+		if (abs(ragged) > 1.0e-4) {
+			float streak = fnl_os2s3(
+				edge_seed + 41, p * (float(max(cover_width, 1)) / TAU * 0.5)
+			);
+			field += ragged * EDGE_GAIN * softness * edge_band * smoothstep(-0.35, 0.35, streak);
+		}
 	}
 
 	// **The percentile as a step, softened**, then the thickness above it. `threshold = 0` makes the whole

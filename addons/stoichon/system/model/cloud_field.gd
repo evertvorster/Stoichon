@@ -103,6 +103,10 @@ const WARP_FEATURE := 4.0
 ## **How hard the fine half erodes the base** — Quilez's `f −= e·f₂`, scaled by `(1 − eddy)` so it works on the edges
 ## and leaves the interior. The same constant as `CLOUD_EROSION` in the shader.
 const EROSION := 0.60
+## **How big the patches of character are, and how quiet a quiet one gets** — `CLOUD_PATCH_FEATURE` and
+## `CLOUD_PATCH_FLOOR` in the shader, the same two numbers.
+const PATCH_FEATURE := 6.0
+const PATCH_FLOOR := 0.15
 const WARP_AMOUNT := 0.25
 
 
@@ -470,6 +474,11 @@ static func intensity_at(
 	# case there is no high half to add — which is what a caller that only has one generator gets.
 	# **The eddies read the WARPED sample**, and the fine half reads the still direction as it always has.
 	var coarse := eddy_at(warp(sample, feature, noise), feature, noise)
+	# **The patch mask** — `cloud_field.gdshaderinc`'s, the same arithmetic: a much slower read of the same generator,
+	# decorrelated by a large offset, scaling the eddy's excursion about its mean. Some regions are big clean cloud
+	# and others shredded, which is what "patchy in large ways" means.
+	var blotch := eddy_at(sample + Vector3(51.7, 0.0, 68.3), feature * PATCH_FEATURE, noise)
+	coarse = 0.5 + (coarse - 0.5) * lerpf(PATCH_FLOOR, 1.0, blotch)
 	var eddy := coarse
 	if fine != null:
 		var detail := eddy_at(unit, feature, fine) - 0.5

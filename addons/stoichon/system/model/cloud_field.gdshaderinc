@@ -39,6 +39,11 @@ const float CLOUD_SOFT_KNEE = 0.85;
 // range above its own percentile is narrow (0.11 on Earth's water deck), so anything that moves a texel near the
 // threshold breaks the cloud, and the version that did not scale by `(1 − eddy)` did exactly that.
 const float CLOUD_EROSION = 0.60;
+// **How big the patches of character are, and how quiet a quiet one gets.** Look constants, the pair that decides
+// between "one texture everywhere" and "some regions calm, others shredded"; the operation (a slow mask on the
+// excursion) is Quilez's, these are what it is scaled to.
+const float CLOUD_PATCH_FEATURE = 6.0;
+const float CLOUD_PATCH_FLOOR = 0.15;
 // `StoichonCloudField.VORTEX_BUDGET` — a cross-language invariant, like `cell_of` in the star
 // catalogue: the runner refuses a stack larger than this rather than quietly dropping vortices.
 const int CLOUD_VORTEX_MAX = 96;
@@ -235,6 +240,25 @@ float cloud_intensity_from(
 	float eddy = cloud_eddy_at(
 		cloud_warp(carried, field.feature, coarse, footprint), field.feature, coarse, footprint
 	);
+	// **THE PATCH MASK: some regions are big clean cloud, others are shredded.** Evert, 2026-12-03: *"something
+	// that bothers me is the noise's uniformity. It needs to be both patchy in large ways and superfine in other
+	// ways."* One fBm everywhere gives every region the same character — the field is uniform in *scale*, not in
+	// value, and that is the uniformity that reads.
+	//
+	// So a much slower fBm scales the eddy's EXCURSION about its own mean: where the mask is 0 the eddy sits at
+	// 0.5 and the envelope is all there is (a smooth, solid cloud), and where it is 1 the eddies are at full
+	// strength. `PATCH_FLOOR` keeps a little structure everywhere, so a "quiet" region is a smooth cloud rather
+	// than a painted flat.
+	//
+	// **Decorrelated from the eddies themselves** by a large offset in the same generator, as the warp's three
+	// reads are: reading the same field at a bigger feature would give patches shaped like the clouds.
+	// **`blotch`, not `patch`**: `patch` is a RESERVED WORD in Vulkan GLSL (the tessellation stage), so the kernel
+	// refused to compile with `unexpected PATCH` — and only `tests/gpu_check.sh` catches that, because the field is
+	// compiled through a `RenderingDevice` and `shader_check.sh` never sees it.
+	float blotch = cloud_eddy_at(
+		carried + vec3(51.7, 0.0, 68.3), field.feature * CLOUD_PATCH_FEATURE, coarse, footprint
+	);
+	eddy = 0.5 + (eddy - 0.5) * mix(CLOUD_PATCH_FLOOR, 1.0, blotch);
 	float detail = 0.0;
 	if (has_fine) {
 		detail = cloud_eddy_at(unit, field.feature, fine, footprint) - 0.5;

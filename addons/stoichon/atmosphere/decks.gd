@@ -269,10 +269,9 @@ func _cloud_palette(
 ## distance**. The fog starts a whole `near_range` outside the slab in either direction and reaches full at the
 ## middle of it:
 ##
-##     depth = altitude - base            below the slab (negative)
-##           = top - altitude             above the slab (negative)
-##           = min(altitude - base, top - altitude)      inside (0 .. thickness/2)
-##     alpha = clamp((near_range + depth) / (near_range + thickness/2), 0, 1)
+##     below the base   alpha = (altitude - (base - near_range)) / near_range,  clamped 0..1
+##     base .. middle   alpha = 1
+##     middle .. top    alpha = (top - altitude) / (top - middle)
 ##
 ## **The colour is the cloud's own bright radiance** — its palette and the gain the map was fitted to. Not its
 ## albedo, and not multiplied by the air's transmittance either: a cloud is bright by definition, and a veil darker
@@ -291,18 +290,23 @@ func fog_for(body: StoichonSceneBody) -> Vector4:
 	for deck in body.decks:
 		if deck.haze or deck.thickness <= 0.0:
 			continue
-		var top := deck.height + deck.thickness
-		var depth: float
-		if altitude < deck.height:
-			depth = altitude - deck.height
-		elif altitude > top:
-			depth = top - altitude
-		else:
-			depth = minf(altitude - deck.height, top - altitude)
+		var base := deck.height
+		var top := base + deck.thickness
+		var middle := base + deck.thickness * 0.5
 		var near: float = fade_range(deck.thickness, deck.tau)
 		if near <= 0.0:
 			continue
-		var share := clampf((near + depth) / (near + deck.thickness * 0.5), 0.0, 1.0)
+		# **Ramp in over the radius, hold through the lower half, fade out to the top.** Evert, 2026-12-04: *"from
+		# the bottom, the fog should increase in strength as before with the radius, but reach full strength at the
+		# bottom of the cloud shell. It should then keep that until the middle of the shell, and fade to nothing as
+		# you exit."*
+		var share := 0.0
+		if altitude <= base:
+			share = clampf((altitude - (base - near)) / near, 0.0, 1.0)
+		elif altitude <= middle:
+			share = 1.0
+		else:
+			share = clampf((top - altitude) / maxf(top - middle, 1.0), 0.0, 1.0)
 		if share <= 0.0:
 			continue
 		var colour: Variant = deck.material.get_shader_parameter("cloud_color")

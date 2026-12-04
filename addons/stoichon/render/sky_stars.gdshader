@@ -65,8 +65,16 @@ uniform vec3  u_sun_local = vec3(0.0, 1.0, 0.0);
 uniform mat3  u_to_local = mat3(1.0);
 
 vec3 air_sky(vec3 dir, out vec3 transmittance) {
-	const int I_STEPS = 16;
-	const int J_STEPS = 8;
+	// **Half the steps of the shell's march, and the sky is the one place that can afford it.** `air_shell`'s 16x8
+	// was measured against a converged reference for a shell that carries a limb, a horizon and a depth-clipped edge
+	// in the same pixel; the sky slot has none of those — it is the smoothest thing in the frame — and it runs per
+	// SKY TEXEL, for every face of the cubemap, every frame the camera turns. 8x4 is a quarter of the work, and the
+	// quantity it loses is gradient smoothness, not structure.
+	//
+	// **If the sky banding appears near the horizon, raise `I_STEPS` first**: that is the view march, and the bands
+	// would step along the view ray. `J_STEPS` only shapes the sun's own path, which varies on a coarser scale.
+	const int I_STEPS = 8;
+	const int J_STEPS = 4;
 	const float PI_F = 3.14159265358979;
 	transmittance = vec3(1.0);
 

@@ -97,6 +97,15 @@ const FINE_FREQUENCY := 16.0
 ## How much of the fine half survives on top of the coarse, as a fraction of its own deviation. The two
 ## halves carry comparable amplitude in the 8-octave spectrum, so this is close to one half of it.
 const FINE_SHARE := 0.55
+## **The fine half's own grain varies**, and that is the answer to uniform: it was one fixed band at
+## `FINE_FREQUENCY`, the same size and the same strength everywhere on every body — a texture laid over the top of
+## the field rather than a continuation of it. Evert, 2026-12-04: *"I have been complaining about the noise being
+## uniform. make it less uniform."* Read at a modulated feature size — coarse here, finer there — its grain varies
+## across the surface the way the eddies' does, and the band stops being a stencil.
+## A GUESS: the two ends of that grain, as multiples of the coarse feature, so the fine read lands between
+## `FINE_FREQUENCY / FINE_COARSE` and `FINE_FREQUENCY / FINE_FINE` times the coarse grain.
+const FINE_COARSE := 3.0
+const FINE_FINE := 0.7
 ## **The patch mask: how big the patches of character are**, as a multiple of the layer's own eddy feature, and **how
 ## coarse and how fine a patch may be** as a multiple of it. The mask moves the SCALE, never the strength — every
 ## patch has structure, which is what separates this from "smooth here, noisy there".
@@ -456,7 +465,8 @@ static func intensity_at(
 	var coarse := eddy_at(sample, feature * patch_scale, noise)
 	var eddy := coarse
 	if fine != null:
-		var detail := eddy_at(unit, feature, fine) - 0.5
+		var grain := lerpf(FINE_COARSE, FINE_FINE, blotch)
+		var detail := eddy_at(unit, feature * grain, fine) - 0.5
 		eddy = clampf(coarse + detail * FINE_SHARE, 0.0, 1.0)
 	if mix <= 0.0 or noise == null:
 		return envelope

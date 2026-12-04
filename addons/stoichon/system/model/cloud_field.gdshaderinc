@@ -33,6 +33,10 @@ const float CLOUD_MEANDER_SECOND = 0.618;
 const float CLOUD_MEANDER_SECOND_SHARE = 0.6;
 // `StoichonCloudField.FINE_SHARE`
 const float CLOUD_FINE_SHARE = 0.55;
+// **The two ends of the fine half's grain**, as multiples of the coarse feature — `StoichonCloudField.FINE_COARSE`
+// and `FINE_FINE`. Read at a modulated size, the fine band stops being one texture everywhere.
+const float CLOUD_FINE_COARSE = 3.0;
+const float CLOUD_FINE_FINE = 0.7;
 // `StoichonCloudField.SOFT_KNEE`
 const float CLOUD_SOFT_KNEE = 0.85;
 // **How big the patches of character are** — a multiple of the layer's own eddy feature, so a patch spans four times
@@ -224,7 +228,11 @@ float cloud_intensity_from(
 	float eddy = cloud_eddy_at(carried, field.feature * patch_scale, coarse, footprint);
 	float detail = 0.0;
 	if (has_fine) {
-		detail = cloud_eddy_at(unit, field.feature, fine, footprint) - 0.5;
+		// **The fine half's grain varies with the same mask the eddies' does** — it was one fixed band at
+		// `FINE_FREQUENCY`, the same size everywhere, which is the uniformity. Evert, 2026-12-04: *"I have been
+		// complaining about the noise being uniform. make it less uniform."*
+		float grain = mix(CLOUD_FINE_COARSE, CLOUD_FINE_FINE, blotch);
+		detail = cloud_eddy_at(unit, field.feature * grain, fine, footprint) - 0.5;
 		eddy = clamp(eddy + detail * CLOUD_FINE_SHARE, 0.0, 1.0);
 	}
 	return cloud_soft_ceiling(envelope * (1.0 - field.mix_value + field.mix_value * eddy * 2.0));

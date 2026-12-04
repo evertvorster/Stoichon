@@ -297,7 +297,12 @@ void main() {
 	float density = 1.0;
 	vec3 tint = vec3(1.0);
 	if (params.screen.w > 0.0) {
-		float field = texture(cover_map, cloud_map_uv(normalize(params.eye.xyz))).r;
+		// **`textureLod`, level 0, and never `texture()`.** A compute shader has no derivatives, so an implicit LOD is
+		// undefined there — the map has a full mip chain, and a coarse mip is a *global average* of the field, which
+		// reads as cloud almost everywhere and stays that way while the eye moves. That is a fog that will not go
+		// away when you fly out of the side of a cloud. The deck uses `textureLod` for its own reason (an implicit
+		// derivative across the antimeridian picks the coarsest mip); here it is the only correct call.
+		float field = textureLod(cover_map, cloud_map_uv(normalize(params.eye.xyz)), 0.0).r;
 		density = cloud_covered(field, params.eye.w, params.layer.x);
 		tint = cloud_air_sun_transmittance(
 			params.rayleigh.xyz, params.rayleigh.w, params.absorption.xyz,

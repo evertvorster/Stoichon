@@ -103,6 +103,11 @@ const FINE_SHARE := 0.55
 const PATCH_FEATURE := 24.0
 const PATCH_COARSE := 3.0
 const PATCH_FINE := 0.7
+## **The broad mask** — `CLOUD_BROAD_FEATURE`/`CLOUD_BROAD_COARSE`/`CLOUD_BROAD_FINE`: how big the weather is at a
+## planet scale, multiplied into the eddy feature beside the patch scale.
+const BROAD_FEATURE := 4.0
+const BROAD_COARSE := 3.0
+const BROAD_FINE := 1.0
 
 
 ## **How far a band's edge wanders, as a fraction of a band's own width.**
@@ -453,7 +458,13 @@ static func intensity_at(
 	# gives every patch structure — coarse in one place, finer in the next — instead of "smooth here, noisy there".
 	var blotch := eddy_at(sample + Vector3(51.7, 0.0, 68.3), feature * PATCH_FEATURE, noise)
 	var patch_scale := lerpf(PATCH_COARSE, PATCH_FINE, blotch)
-	var coarse := eddy_at(sample, feature * patch_scale, noise)
+	# **And the same at a larger feature size**: the eddies are one size across the whole globe, so a much slower mask
+	# varies THAT — broad sweeping eddies in one region, smaller ones in the next. Multiplied with the patch scale,
+	# because "how big the weather is here" and "how raggedly it is broken up" are independent.
+	var broad := eddy_at(sample + Vector3(97.3, 0.0, 13.7), feature * BROAD_FEATURE, noise)
+	var coarse := eddy_at(
+		sample, feature * patch_scale * lerpf(BROAD_COARSE, BROAD_FINE, broad), noise
+	)
 	var eddy := coarse
 	if fine != null:
 		var detail := eddy_at(unit, feature, fine) - 0.5

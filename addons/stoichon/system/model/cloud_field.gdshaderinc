@@ -43,6 +43,12 @@ const float CLOUD_PATCH_FEATURE = 24.0;
 // ends still hold structure, which is the point — see the patch block in `cloud_intensity_from()`.
 const float CLOUD_PATCH_COARSE = 3.0;
 const float CLOUD_PATCH_FINE = 0.7;
+// **The broad mask: how big the weather is, planet-scale.** Its own feature is a few times the eddies', so it varies
+// over a few cells across a globe rather than a few patches across a cloud, and the eddy feature is multiplied by
+// somewhere between these two.
+const float CLOUD_BROAD_FEATURE = 4.0;
+const float CLOUD_BROAD_COARSE = 3.0;
+const float CLOUD_BROAD_FINE = 1.0;
 // `StoichonCloudField.VORTEX_BUDGET` — a cross-language invariant, like `cell_of` in the star
 // catalogue: the runner refuses a stack larger than this rather than quietly dropping vortices.
 const int CLOUD_VORTEX_MAX = 96;
@@ -221,7 +227,22 @@ float cloud_intensity_from(
 		carried + vec3(51.7, 0.0, 68.3), field.feature * CLOUD_PATCH_FEATURE, coarse, footprint
 	);
 	float patch_scale = mix(CLOUD_PATCH_COARSE, CLOUD_PATCH_FINE, blotch);
-	float eddy = cloud_eddy_at(carried, field.feature * patch_scale, coarse, footprint);
+	// **AND THE SAME TRICK AT A LARGER FEATURE SIZE.** Evert, 2026-12-03: *"There might be something similar at a
+	// larger feature size as well. When I look at the planet as a whole, I see a constant noise size, and this has
+	// been the same for a very long time."* The patch mask varies the character within a cloud; the eddies themselves
+	// are still one size across the whole globe. A second, much slower mask varies **that** size — a few cells across
+	// a planet rather than a few patches across a cloud — so one region has broad sweeping eddies and another has
+	// smaller ones.
+	//
+	// **Multiplied with the patch scale, not mixed with it**: the broad mask says how big the weather is here and the
+	// patch mask says how raggedly it is broken up, and the two are independent questions about the same point.
+	float broad = cloud_eddy_at(
+		carried + vec3(97.3, 0.0, 13.7), field.feature * CLOUD_BROAD_FEATURE, coarse, footprint
+	);
+	float eddy = cloud_eddy_at(
+		carried, field.feature * patch_scale * mix(CLOUD_BROAD_COARSE, CLOUD_BROAD_FINE, broad),
+		coarse, footprint
+	);
 	float detail = 0.0;
 	if (has_fine) {
 		detail = cloud_eddy_at(unit, field.feature, fine, footprint) - 0.5;

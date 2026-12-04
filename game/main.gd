@@ -727,6 +727,11 @@ func _update_view(delta: float) -> void:
 	# the frame cannot disagree. Off disables the pass, so the frame is drawn at Godot's own reference: no multiplier,
 	# and a difference in the picture is a difference in the geometry rather than in the exposure.
 	_exposure_pass.enabled = bool(StoichonSettings.get_value("render.ev_compensation"))
+	# **Inside a cloud, the frame is veiled.** The numbers are the deck's own: its bright palette colour and how far
+	# the eye is into its slab, measured in the same `near_range` its near fade uses. Mixed after the exposure gain,
+	# so the metre cannot see the fog.
+	var fog: Vector4 = _system.fog()
+	_exposure_pass.set_fog(Vector3(fog.x, fog.y, fog.z), fog.w)
 	_update_markers(_camera)
 	_update_camera(_camera)
 	_hud_since += delta

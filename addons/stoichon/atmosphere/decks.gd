@@ -258,6 +258,60 @@ func _cloud_palette(
 ##
 ## **The eye is handed over in the deck's model space**, divided by the top radius here, in double precision:
 ## a deck node's model space is a unit sphere, so nothing astronomical ever reaches a `float`.
+## **The fog's two numbers for this frame**: `(r, g, b, alpha)`, or zero when the eye is in clear air.
+##
+## Evert, 2026-12-04: *"at the bottom of the decks the translucency begins before you are at the cloud. I would like
+## the fog to be beginning earlier than crossing the bottom of the cloud deck, and was thinking that we could somehow
+## use this radius to make that happen."*
+##
+## So `near_range` — the length over which a ray through this slab accumulates one optical depth, `thickness / tau`
+## bounded to 0.25–4 thicknesses — is used twice: by the deck's own near fade, and here as the **anticipation
+## distance**. The fog starts a whole `near_range` outside the slab in either direction and reaches full at the
+## middle of it:
+##
+##     depth = altitude - base            below the slab (negative)
+##           = top - altitude             above the slab (negative)
+##           = min(altitude - base, top - altitude)      inside (0 .. thickness/2)
+##     alpha = clamp((near_range + depth) / (near_range + thickness/2), 0, 1)
+##
+## **The colour is the cloud's own bright radiance** — its palette and the gain the map was fitted to. Not its
+## albedo, and not multiplied by the air's transmittance either: a cloud is bright by definition, and a veil darker
+## than the thing it covers is a shadow.
+##
+## `density_at_eye` is the deck's authored coverage for now; sampling the map's own texel at the eye is the next
+## refinement, not this one.
+func fog_for(body: StoichonSceneBody) -> Vector4:
+	if body.decks.is_empty() or body.decks[0].material == null:
+		return Vector4.ZERO
+	var eye: Variant = body.decks[0].material.get_shader_parameter("eye_local")
+	if not (eye is Vector3):
+		return Vector4.ZERO
+	# The eye is published divided by `body.radius + height`, so it comes back by the same factor (see `deck_at`).
+	var altitude: float = (eye as Vector3).length() * (body.radius + body.decks[0].height) - body.radius
+	for deck in body.decks:
+		if deck.haze or deck.thickness <= 0.0:
+			continue
+		var top := deck.height + deck.thickness
+		var depth: float
+		if altitude < deck.height:
+			depth = altitude - deck.height
+		elif altitude > top:
+			depth = top - altitude
+		else:
+			depth = minf(altitude - deck.height, top - altitude)
+		var near: float = fade_range(deck.thickness, deck.tau)
+		if near <= 0.0:
+			continue
+		var share := clampf((near + depth) / (near + deck.thickness * 0.5), 0.0, 1.0)
+		if share <= 0.0:
+			continue
+		var colour: Variant = deck.material.get_shader_parameter("cloud_color")
+		var gain: float = float(deck.material.get_shader_parameter("ramp_gain"))
+		var radiance: Vector3 = (colour as Vector3) * gain if colour is Vector3 else Vector3.ONE
+		return Vector4(radiance.x, radiance.y, radiance.z, share * clampf(deck.coverage, 0.0, 1.0))
+	return Vector4.ZERO
+
+
 func update(
 	body: StoichonSceneBody, distance: float, show_decks: bool
 ) -> void:

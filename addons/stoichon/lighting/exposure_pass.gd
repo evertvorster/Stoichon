@@ -59,6 +59,20 @@ var max_multiplier := StoichonExposure.MAX_MULTIPLIER
 ## dispatch, so the setting is hot — `main._apply_settings` is its one writer.
 var adaptation_rate := StoichonExposure.ADAPTATION_RATE
 
+## **The cloud's veil**, as `(r, g, b, alpha)` in the same radiance units as the frame: rgb is the cloud's own
+## bright colour, alpha how much of the frame it covers. Zero — the default — is no fog at all.
+##
+## Set once a frame by the game from the deck the eye is in (see `StoichonDeckStack.fog_for`), and applied in the
+## **apply** dispatch, after the exposure gain. That ordering is the whole point: the metre samples the frame in the
+## dispatch before it, so fog can never drive the exposure.
+var _fog := Vector4(0.0, 0.0, 0.0, 0.0)
+
+
+## Hand the veil its numbers for this frame. Alpha is clamped, and an alpha of zero short-circuits the mix in the
+## kernel by way of being a no-op there.
+func set_fog(colour: Vector3, alpha: float) -> void:
+	_fog = Vector4(colour.x, colour.y, colour.z, clampf(alpha, 0.0, 1.0))
+
 ## Built in the first callback rather than in `_init`: a headless run has no `RenderingDevice`, and a
 ## construction that assumed one would fail there for no reason.
 var _built := false
@@ -208,6 +222,7 @@ layout(push_constant, std430) uniform Params {
 	vec2 size;
 	float inv_gain;
 	float pad1;
+	vec4 fog;
 } params;
 void main() {
 	ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
@@ -219,7 +234,17 @@ void main() {
 	// how things composite rather than how they look.
 	// **`inv_gain` is the last step of the lift**: the frame was written `GAIN` times its radiance, so the
 	// multiplier is applied against a frame that is that much larger. See `StoichonRadiance`.
-	imageStore(color_image, pos, vec4(c.rgb * state.value.x * params.inv_gain, c.a));
+	vec3 exposed = c.rgb * state.value.x * params.inv_gain;
+	// **THE CLOUD'S VEIL, mixed in AFTER the gain** — one term, one place, and the picture underneath is exactly the
+	// one that would have been drawn. Evert, 2026-12-04: *"Everything must still be drawn as before, just with the
+	// fog on top."*
+	//
+	// **After the exposure, not before, and that is deliberate**: the metre samples the frame in the first dispatch of
+	// this pass, so a fog applied here cannot drive the exposure up as the eye enters a cloud. It is also why the
+	// colour is the cloud's own bright radiance rather than a dimmed one — a cloud is bright, and a veil that is
+	// darker than what it covers is not fog, it is a shadow.
+	vec3 veiled = mix(exposed, params.fog.rgb, params.fog.a);
+	imageStore(color_image, pos, vec4(veiled, c.a));
 }
 """
 
@@ -328,7 +353,8 @@ func _render_callback(_callback_type: int, render_data: RenderData) -> void:
 	rd.compute_list_bind_uniform_set(list, apply_set, 0)
 	rd.compute_list_set_push_constant(list, PackedFloat32Array([
 		size.x, size.y, 1.0 / StoichonRadiance.GAIN, 0.0,
-	]).to_byte_array(), 16)
+		_fog.x, _fog.y, _fog.z, _fog.w,
+	]).to_byte_array(), 32)
 	rd.compute_list_dispatch(
 		list, ceili(size.x / float(BLOCK)), ceili(size.y / float(BLOCK)), 1
 	)

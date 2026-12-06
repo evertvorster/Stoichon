@@ -257,7 +257,22 @@ func _assign_transparent_bands(bodies: Array, observer: Vector3) -> void:
 	for body in bodies:
 		if body.node == null:
 			continue
-		if body.decks.is_empty() and body.air_shell == null and rings.views.is_empty():
+		# **Only what is actually DRAWN takes a band.** A body whose shell and decks are switched off — too far to
+		# resolve, or culled — must not consume one: Sol has forty significant bodies and eight bands, so counting them
+		# all clamped the nearest and the farthest onto the same band and left Saturn and Titan sharing one, which is
+		# the very tie the bands exist to break.
+		var air_drawn: bool = body.air_shell != null and body.air_shell.visible
+		var deck_drawn := false
+		for deck in body.decks:
+			if deck.node != null and deck.node.visible:
+				deck_drawn = true
+				break
+		var ring_drawn := false
+		for view: Node3D in rings.views:
+			if view.get_parent() == body.node and view.visible:
+				ring_drawn = true
+				break
+		if not (air_drawn or deck_drawn or ring_drawn):
 			continue
 		carried.append([observer.distance_to(body.node.global_position), body])
 	# **Farthest first**, so band 0 is the most distant body and its whole stack is drawn before anything nearer.
@@ -294,6 +309,11 @@ func _assign_transparent_bands(bodies: Array, observer: Vector3) -> void:
 		for view in rings.views:
 			if view.get_parent() == body.node:
 				view.set_priority(base + (0 if inside else 5))
+
+
+## The ring views the system built, for tests and for anything that needs to see what a ring is drawn as.
+func ring_views() -> Array[StoichonRingView]:
+	return rings.views
 
 
 func update_rings(pixel: float, observer: Vector3, camera: Camera3D = null) -> void:

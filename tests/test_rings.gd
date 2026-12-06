@@ -29,6 +29,7 @@ func run(h, root: Node) -> void:
 	_test_the_shadow_is_the_planets(h, root)
 	_test_the_band_is_one_draw(h, root)
 	_test_the_layers_cannot_tie(h, root)
+	_test_a_ring_is_drawn_before_a_nearer_decks(h, root)
 	_test_a_spot_becomes_a_rock_by_one_rule(h, root)
 	_test_a_rock_is_a_body_that_sets_the_unit(h, root)
 	_test_a_rock_body_leaves_nothing_behind(h, root)
@@ -484,6 +485,50 @@ func _test_the_band_is_one_draw(h, root: Node) -> void:
 	h.check(StoichonRingView.RING_PRIORITY > highest,
 		"the band draws after all of them (%d > %d)" % [StoichonRingView.RING_PRIORITY, highest])
 
+	root.remove_child(scene.container)
+	scene.container.free()
+
+
+## **A ring behind another body's cloud deck must be drawn BEFORE that deck.**
+##
+## Evert, 2026-12-07, at Titan: above the cloud layer the rings are visible, and the moment he dips
+## below it they vanish — not fading, in one step — while Saturn's own cloud cover still draws. The
+## deck is the only transparent thing in this system that WRITES depth (`depth_draw_always`), and the
+## rings are the only one that reads depth without writing it, so a deck drawn before a ring deletes
+## it. Saturn's deck survives because it is in a farther band and is already painted; a ring that lands
+## after Titan's deck does not.
+##
+## This asserts the queue position rather than the picture: with the eye under Titan's clouds, every
+## ring sheet must sit BELOW Titan's decks in priority.
+func _test_a_ring_is_drawn_before_a_nearer_decks(h, root: Node) -> void:
+	var scene := StoichonSystemScene.from_content(_sol())
+	if scene == null or scene.build(root) == null:
+		return
+	var titan: StoichonSceneBody = scene.body_by_id("moon:titan")
+	var saturn: StoichonSceneBody = scene.body_by_id("planet:saturn")
+	if titan == null or saturn == null or titan.decks.is_empty():
+		h.check(false, "Titan has a deck and Saturn a ring")
+		return
+	if scene.ring_views().is_empty():
+		h.check(false, "the system has a ring")
+		return
+	var camera := Camera3D.new()
+	root.add_child(camera)
+	# Under Titan's cloud, looking at Saturn: below the deck's base is the case Evert flew.
+	var observer := titan.position + Vector3.UP * (titan.radius + titan.decks[0].height * 0.5)
+	camera.global_position = observer
+	camera.look_at(saturn.position, Vector3.UP)
+	scene.update_lod(camera, observer)
+	var titan_deck := 999
+	for deck in titan.decks:
+		titan_deck = mini(titan_deck, int(deck.material.render_priority))
+	var ring := -999
+	for view: Node3D in scene.ring_views():
+		for node in view.get_children():
+			if node is GeometryInstance3D and node.material_override is ShaderMaterial:
+				ring = maxi(ring, int((node.material_override as ShaderMaterial).render_priority))
+	h.check(ring < titan_deck,
+		"every ring material draws before the nearer body's deck (%d < %d)" % [ring, titan_deck])
 	root.remove_child(scene.container)
 	scene.container.free()
 

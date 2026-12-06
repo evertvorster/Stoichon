@@ -227,6 +227,64 @@ func fog() -> Dictionary:
 	return answer
 
 
+## **The transparent stack, ordered per body.** Evert, 2026-12-07: *"I think that is the proper way, we draw per body."*
+##
+## One static list served "order the layers of one planet" and was asked to also serve "order the layers of several
+## bodies at different distances", and it cannot. Standing on Titan, Titan's air (a shell at priority 0, centred a few
+## thousand kilometres away) tied with Saturn's air (also 0, centred 1.2 million kilometres away) — and Saturn's decks
+## and rings, at 1 and 100, drew **after** every body's air, so the cloud cover of a distant planet ignored the haze
+## in front of it while that planet's own atmosphere did not.
+##
+## So each body that wears anything transparent gets its own **band**, assigned from its distance to the eye: the
+## farthest band first, the nearest last, which is the back-to-front order a single stack would have had.
+##
+## Inside a band, the order is the one the layers already had, with one flip:
+##
+## | slot | layer | |
+## |---|---|---|
+## | +0 … +3 | decks, deepest index lowest | unchanged |
+## | +5 / +11 | rings — **+5 if the eye is inside this body's air, +11 if it is outside** | a shell between the eye and the ring must draw over it; a ring between the eye and the shell must draw over that |
+## | +8 | the air shell | |
+##
+## Sixteen slots a band, eight bands; bodies wearing transparent layers are a handful at once, and the clamp is named
+## rather than silent.
+const BAND_SLOTS := 16
+const BAND_MAX := 7
+
+
+func _assign_transparent_bands(bodies: Array, observer: Vector3) -> void:
+	var carried: Array = []
+	for body in bodies:
+		if body.node == null:
+			continue
+		if body.decks.is_empty() and body.air_shell == null and rings.views.is_empty():
+			continue
+		carried.append([observer.distance_to(body.node.global_position), body])
+	# **Farthest first**, so band 0 is the most distant body and its whole stack is drawn before anything nearer.
+	carried.sort_custom(func(a, b): return a[0] > b[0])
+	for index in carried.size():
+		var body: StoichonSceneBody = carried[index][1]
+		var base: int = mini(index, BAND_MAX) * BAND_SLOTS
+		# **The decks keep the order the eye gave them, and are only REBASED into the band.** Their stack is flipped
+		# per frame by `_publish_body_frame` — from below the top deck draws first, from above the bottom one does — so
+		# re-deriving the order here from `index` would undo that and put the far deck in front.
+		var ordered: Array = body.decks.duplicate()
+		ordered.sort_custom(func(a, b): return a.material.render_priority < b.material.render_priority)
+		for rank in ordered.size():
+			ordered[rank].material.render_priority = base + mini(rank, 3)
+		if body.air_shell != null and body.air_shell.material_override != null:
+			(body.air_shell.material_override as ShaderMaterial).render_priority = base + 8
+		# **Is the eye inside this body's air?** The same comparison `air.gd`'s band uses, and the only input the ring's
+		# slot needs: a shell between the eye and the ring draws over it.
+		var inside := (
+			body.sky_top > 0.0
+			and observer.distance_to(body.node.global_position) < body.radius + body.sky_top
+		)
+		for view in rings.views:
+			if view.get_parent() == body.node:
+				view.set_priority(base + (5 if inside else 11))
+
+
 func update_rings(pixel: float, observer: Vector3, camera: Camera3D = null) -> void:
 	rings.update(pixel, observer, camera, star(), star_light, _materials())
 
@@ -1286,6 +1344,10 @@ func update_lod(camera: Camera3D, eye: Variant = null) -> void:
 	# mid-frame.
 	patches.count_drawn_triangles(bodies)
 	patches.publish_surface_flags(bodies, flat_shaded)
+	# **The frame's transparent order, once, after every body has had its say** — the same rule the veil's own update
+	# follows: ordering is a property of the frame, not of one body, and a per-body loop that decides it would leave the
+	# last body walked in charge of the whole picture.
+	_assign_transparent_bands(bodies, observer)
 
 
 

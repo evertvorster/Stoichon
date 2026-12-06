@@ -50,6 +50,8 @@ var _population: StoichonPopulation
 var _cloud: StoichonParticleCloud
 var _multimesh: MultiMesh
 var _materials: Array[ShaderMaterial] = []
+## The sheet's materials, kept apart from the rocks' so `set_priority()` can place the two layers one apart.
+var _sheet_materials: Array[ShaderMaterial] = []
 var _nodes: Array[MultiMeshInstance3D] = []
 ## Which particles a body stands for, so their splats are not drawn. Keyed by particle index; the difference
 ## is written to the instance's custom data only when it changes.
@@ -63,6 +65,21 @@ var _view_star := Vector3(0.0, 0.0, -1.0)
 var _transmissions := {}
 ## What fraction of the particles ended up in the planet's shadow — reported, so a test can assert it.
 var shaded_fraction := 0.0
+
+
+## **Where this ring sits in the frame's transparent order**, given the band its body was assigned.
+##
+## Evert, 2026-12-06: *"we draw per body… but how does the rings figure into that?"* — a ring is one object with two
+## layers, so it takes one slot and its sheet keeps its place under its rocks (`base - 1`, as at build).
+##
+## **The slot inside the band flips with the eye**, and that is the rule Evert gave for the rings: if a shell is
+## between the observer and the ring, the shell draws last, and if the ring is between the observer and the shell, the
+## ring draws last. The caller computes which, because it is the one that knows where the eye is.
+func set_priority(base: int) -> void:
+	for material in _materials:
+		material.render_priority = base
+	for material in _sheet_materials:
+		material.render_priority = base - 1
 
 
 ## Build the draw for one population, parented to the node of the body it orbits.
@@ -162,6 +179,7 @@ func _build_sheet() -> void:
 	var material := ShaderMaterial.new()
 	material.shader = SHEET_SHADER
 	material.render_priority = RING_PRIORITY - 1
+	_sheet_materials.append(material)
 	material.set_shader_parameter("u_tau", _population.optical_depth)
 	material.set_shader_parameter("u_inner", inner)
 	material.set_shader_parameter("u_outer", outer)

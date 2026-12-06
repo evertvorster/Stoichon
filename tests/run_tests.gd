@@ -68,6 +68,20 @@ var suite_paths: Array = [
 
 func _ready() -> void:
 	print("Stoichon tests  (", Engine.get_version_info()["string"], ")")
+	# **The suite never opens the player's settings.** They are a user artifact, they are not guaranteed to
+	# exist, and the autoload writes the whole file when it leaves the tree — so a suite that changes one value
+	# edits the player's own configuration. `test_cloud_decks` reads and writes `render.cloud_decks` through the
+	# autoload on purpose, and that is enough to make the file the suite's business, which it should not be.
+	#
+	# The autoload is pointed at a throwaway path **before any suite runs**, and the file is removed first so
+	# every run starts from the registry's defaults: a test that depends on a value the player happened to set is
+	# a test that passes on one machine and fails on another.
+	var settings: Node = get_node_or_null("/root/StoichonSettings")
+	if settings != null:
+		var scratch := "user://test-settings.cfg"
+		if FileAccess.file_exists(scratch):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(scratch))
+		settings.open(scratch)
 	var harness := Harness.new()
 	var wanted := _wanted_suites()
 	for path in suite_paths:

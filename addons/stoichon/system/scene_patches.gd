@@ -145,6 +145,19 @@ func cover_angle(body: StoichonSceneBody, distance: float) -> float:
 		cover = maxf(cover, StoichonPatches.cover_angle(
 			distance, body.radius, body.radius + deck.height
 		))
+	# **AND THE TOP OF THE AIR**, which reaches further than any deck and is what you actually see the far side of.
+	# Evert, 2026-12-06, under Saturn's decks: *"Its the same haze with no cloud in it. I can see the far triangles
+	# disappearing, and underneath them would be ground I can no longer see. So, the patches are not going around far
+	# enough"* — the cap was the union of the ground's, the sea's and the decks' horizons, and from inside a deep
+	# atmosphere the shell being looked along extends past all three. Gauged by the atmosphere's own top
+	# (`body.sky_top`), a deck can never be cut off short of the furthest thing that can be seen around the curve.
+	#
+	# **Cheap where it matters**: the extra cap is the far ring, and the LOD law makes a far ring whatever size the
+	# distance allows — the same reason the ground and the sea are already built out past their own horizon.
+	if body.air_shell != null and body.sky_top > 0.0:
+		cover = maxf(cover, StoichonPatches.cover_angle(
+			distance, body.radius, body.radius + body.sky_top
+		))
 	return cover
 
 

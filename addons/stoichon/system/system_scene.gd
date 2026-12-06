@@ -268,21 +268,32 @@ func _assign_transparent_bands(bodies: Array, observer: Vector3) -> void:
 		# **The decks keep the order the eye gave them, and are only REBASED into the band.** Their stack is flipped
 		# per frame by `_publish_body_frame` — from below the top deck draws first, from above the bottom one does — so
 		# re-deriving the order here from `index` would undo that and put the far deck in front.
-		var ordered: Array = body.decks.duplicate()
-		ordered.sort_custom(func(a, b): return a.material.render_priority < b.material.render_priority)
-		for rank in ordered.size():
-			ordered[rank].material.render_priority = base + mini(rank, 3)
-		if body.air_shell != null and body.air_shell.material_override != null:
-			(body.air_shell.material_override as ShaderMaterial).render_priority = base + 8
-		# **Is the eye inside this body's air?** The same comparison `air.gd`'s band uses, and the only input the ring's
-		# slot needs: a shell between the eye and the ring draws over it.
+		# **Is the eye inside this body's air?** The same comparison `air.gd`'s band uses, and it decides where the
+		# shell and the rings sit relative to each other.
 		var inside := (
 			body.sky_top > 0.0
 			and observer.distance_to(body.node.global_position) < body.radius + body.sky_top
 		)
+		# **THE DECKS DRAW AFTER THE AIR, ALWAYS.** That is a settled order — see `body_renderer.gd`'s note: with the
+		# deck below the air, Saturn's thick atmosphere composites over it and buries it, which is a blue ball. My first
+		# band put the decks *under* the shell and did exactly that again, which is why the cloud structure washed out
+		# as the air in front of it thickened with distance, leaving the atmosphere and no dimming.
+		#
+		# So the two cases are permutations, and each satisfies Evert's rule for the rings — a shell between the eye and
+		# a ring draws over it, a ring between the eye and a shell draws over that:
+		#
+		#     eye outside the air:  air +0 … decks +1..+4 … rings +5
+		#     eye inside the air:   rings +0 … air +1 … decks +2..+5
+		var ordered: Array = body.decks.duplicate()
+		ordered.sort_custom(func(a, b): return a.material.render_priority < b.material.render_priority)
+		var deck_slot := 2 if inside else 1
+		for rank in ordered.size():
+			ordered[rank].material.render_priority = base + deck_slot + mini(rank, 3)
+		if body.air_shell != null and body.air_shell.material_override != null:
+			(body.air_shell.material_override as ShaderMaterial).render_priority = base + (1 if inside else 0)
 		for view in rings.views:
 			if view.get_parent() == body.node:
-				view.set_priority(base + (5 if inside else 11))
+				view.set_priority(base + (0 if inside else 5))
 
 
 func update_rings(pixel: float, observer: Vector3, camera: Camera3D = null) -> void:

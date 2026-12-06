@@ -439,7 +439,7 @@ ending with a classification that hid the whole front half at some camera positi
 | `bake_shadow(star_position, caster_position, caster_radius, star_radius) -> float` | **once**: the planet's shadow per particle, with `StoichonLuminance.shadow_fraction`. Returns the shaded fraction, so a caller can say what happened |
 | `spot_id(index)`, `static index_of(id)` | **one identity per spot**: `population:ring_b#12345` is the particle index, the body key and the shape seed at once |
 | `light()`, `shader_parameter(name)`, `shaded_fraction` | what the shader is told, for the tests |
-| `const RING_PRIORITY` | **100** — one draw, after every layer the planet wears. The dust sheet sits at `RING_PRIORITY - 1` (99). There is no far/near pair any more |
+| `const RING_PRIORITY` | **100** — the build-time default, replaced every frame by `set_priority()` with the body's band. The dust sheet sits one below the rocks (`- 1`); there is no far/near pair any more. But see **Render layers** for what the bands actually assign |
 
 **The shader blends, it does not add.** `blend_mix` is `R33`: an additive draw cannot show a dark thing, so a
 particle in the planet's shadow would add nothing and stop existing. Each particle carries a share of
@@ -887,17 +887,41 @@ under Solar system above.
 ## Render layers
 
 **The transparent stack is a declared contract, and an order that is a tie is not an order.** Godot sorts
-transparent draws by `render_priority` and then by distance — and every layer of a planet is a child of that
-planet's node, so their distances are equal to the metre. Equal priority therefore means *no* order at all.
+transparent draws by `render_priority` and then by distance from the camera to the instance's **AABB centre** — and
+every layer of a planet is centred on that planet, so their distances are equal to the metre and equal priority
+means *no* order at all. That is also why two bodies' shells, both centred on their own planets, cannot be ordered
+against each other by distance: hence bands.
 
-| Draw | Priority |
+**And the stack is per BODY, not one list for the system.** `StoichonSystemScene._assign_transparent_bands()`
+sorts every body that is actually *drawn* by its distance to the eye and gives it a **band** of sixteen slots:
+the farthest band first, the nearest last. Inside a band:
+
+| Draw | Slot |
 |---|---|
-| the sea | **−8** (`OCEAN_RENDER_PRIORITY`) |
-| a body's interior surface | **−16** (`INTERIOR_RENDER_PRIORITY`) |
-| a body's air shell | **0** (`AIR_RENDER_PRIORITY`) |
-| cloud decks, one per condensed species | **`DECK_PRIORITY_BASE + layer`**, so +1 and up — **above the air, and that is an interim order**: see the note below |
-| a ring's dust sheet | **99** (`RING_PRIORITY - 1`) |
-| a ring's rocks, and a belt's | **100** (`StoichonRingView.RING_PRIORITY`) |
+| a ring's dust sheet | **+0** |
+| a ring's rocks, and a belt's | **+1** (`StoichonRingView.set_priority(base)`) |
+| a body's air shell | **+2** with the eye inside that body's air, **+8** with it outside |
+| cloud decks, one per condensed species | **+3 … +6**, in the order the eye gave them |
+
+**The rings flip on the eye, and only the rings.** A shell between the eye and a ring must composite over it
+(`air +2`, rings after), and a ring between the eye and a shell must composite over that (`rings +0/+1`, air +8).
+That is exact: the test is `distance to the centre < radius + sky_top`.
+
+**The decks never flip: they are drawn after the air in both cases.** With the deck below the air, Saturn is a
+blue ball — one shell carries the whole column at an alpha near 1 and covers the deck entirely. Evert flew that
+twice; `body_renderer.gd` carries the reasoning.
+
+**Only drawn bodies take a band.** Sol has forty significant bodies and there are eight bands, so counting a body
+whose shell and decks are switched off clamps the nearest and farthest onto one band — measured 2026-12-07: Saturn
+and Titan shared band 7, the ring sat at 117 against Titan's deck at 114, and because the deck is the only
+transparent thing here that WRITES depth and the ring the only one that READS depth without writing, the deck erased
+the ring outright as Evert flew below Titan's clouds. `tests/test_rings.gd` now asserts that queue position rather
+than the picture.
+
+The depths themselves are what decides occlusion, and the three modes are not the same:
+`body_deck` writes depth (`depth_draw_always`) so the air's march can stop at it; `ring_sheet` writes none; `air_shell`
+writes none and tests none — it clips its own march against the depth *texture* instead, because its fragment is the
+far hemisphere of the sphere and a depth test would delete it.
 
 **The air and the first deck used to tie at 0, and the tie was a fault, not a decision.** Equal priorities with
 equal depths are ordered by nothing — the alpha sort is an introsort — so Saturn's deck flickered in and out as
@@ -906,14 +930,17 @@ carries the whole column and composites at an alpha near 1, so it covers whateve
 **above** the air instead, which is the order the unstable tie was picking on the frames where the deck showed at
 all; Evert flew it on Saturn and Earth on 2026-11-25 and it reads right.
 
-**That is an interim order and no static one can be final.** `Atmospheric Shell Stack Plan` **S3/S4** — split the
-air at each deck's base, and order the pieces per frame from the eye's radius — is written and was never built.
-Until it is, the honest statement is that the deck is right from outside and the air above it is behind it.
+**One order inside a band is still a painter's order, and it cannot express everything.** A shell that is *partly*
+in front of a ring and partly behind it — the ring crossing the atmosphere's limb — is drawn wholly before or wholly
+after it. Rings after the air makes them too bright near the limb; rings before it lets the air haze the near part of
+the band. Evert lived with the latter on 2026-12-07 (*"I can live with the atmospheric trade-offs on this commit"*),
+and the structural answer if it ever has to be exact is the vault's `Atmospheric Shell Stack Plan` **S3/S4**: split
+the air at each deck's base and order the pieces from the eye's radius, or let the shell's march end at the ring
+plane.
 
-What the tests assert is the part the ring depends on: every priority is inside **−128 … +128** (a value outside
-it is *refused* and the material keeps 0, measured 2026-11-03), and `RING_PRIORITY` is above every layer a planet
-wears. `tests/test_rings.gd` is that check; it deliberately does not assert the order among the planet's own
-layers.
+What the tests assert: every priority is inside **−128 … +128** (a value outside it is *refused* and the material
+keeps 0, measured 2026-11-03), a band's slots keep the deck's eye-order, and every ring material draws *below* the
+decks of a nearer body — the queue position whose loss erased Saturn's rings behind Titan's cloud.
 
 **The air at 0 and the first cloud deck at 0 is what that cost.** Evert, 2026-11-15: *"I still see ordering
 effects, but not always... there is more than just the atmosphere, there are cloud decks and the internal
@@ -929,7 +956,7 @@ disagree with the model.
 | | |
 |---|---|
 | `body_surface.gdshader` | **the ground: the field itself, with NO RASTER.** The height is `surface_height(up, plan, footprint_angle)` — the same function the bake compiles — evaluated **per pixel** at the resolution that pixel can resolve, because a coastline is a *level set* of the height and is therefore exactly as smooth as whatever holds it: a raster is a grid, so a coast on one was a staircase one texel wide with corners at every texel boundary (2.4 km at 212 km altitude, photographed 2026-10-28). **The octave count is the footprint's**, since `surface_height` fades each octave a pixel cannot resolve, which is what makes it affordable — a 20-pixel moon pays for one octave and the ground at walking height for eighteen. **Gone with the raster, each a workaround rather than a mechanism**: the whole-body map and its rung ladder, the near field's quadtree of tiles, a 4×4 Catmull-Rom reconstruction for a bilinear raster's corners, a sub-texel grain for what a texel hides, and the field's own crests continued below the map. `ALBEDO` is a **colour table** (a `1 x 256` ramp from the derived bands and the *measured* quantiles) indexed by the field's value — the only sampler in the shader. **The picture is FLAT, and that is a requirement** (2026-11-01): `NORMAL` is the **geometric** normal, set in `vertex()` from the direction because the mesh carries no normal array — no tilt, no gradient-derived slope. The two stand-ins that used to fake height here are gone: the normal leaned by `relief_exaggeration` × the field's gradient, and the vertex displaced by `VERTEX += unit * (height − sea_level) * field_amplitude` in the vertex stage. **The relief is the geometry's**, translated into the vertex POSITIONS on the CPU, so the light falls on the slope that was drawn. `sea_level` stays as the DATUM a translated vertex measures from, so the ship's altitude, the framings' bands and a deck's condensation level all keep measuring from the same sphere. Then the air through the light path, the star's own transmission, the deck's shadow, and a specular that owes a beam's transmittance. Opaque, `cull_back`, lit, `specular_schlick_ggx` |
-| **the stack's order** | **`render_priority` is the EYE's, restated every frame** (`_publish_body_frame`): farthest deck from the eye first, so the near one draws last and nothing behind it is depth-rejected. A deck is `blend_mix` and writes depth, so the deck drawn later hides the one behind it — and every deck is centred on the same body, so Godot's distance sort cannot separate them. Stated once, the order was right from above and wrong from below: a half-transparent cumulus drew first and hid the ice sheet above it (Evert, 2026-12-02). The band is `DECK_PRIORITY_BASE - n … DECK_PRIORITY_BASE`, inside the air's `0`, so the air/deck relation is untouched |
+| **the stack's order** | **`render_priority` is the EYE's, restated every frame** (`_publish_body_frame`): farthest deck from the eye first, so the near one draws last and nothing behind it is depth-rejected. A deck is `blend_mix` and writes depth, so the deck drawn later hides the one behind it — and every deck is centred on the same body, so Godot's distance sort cannot separate them. Stated once, the order was right from above and wrong from below: a half-transparent cumulus drew first and hid the ice sheet above it (Evert, 2026-12-02). The band's slots are assigned inside the body's own priority band each frame, keeping that eye-order (`+3 … +6`), so the air/deck relation is untouched |
 | **the step-deep sample** | **a second tap `near_range` metres along the ray**, `textureLod` (never `texture`: the uv wraps at the antimeridian), composited behind the near sample as `1 − (1−α)(1−α_far)` with α_far halved — where the step lands in cloud the pixel thickens, where it lands in clear air it stays thin. **Faded in, not gated** — `march_weight = 1 − smoothstep(0.25·near_range, near_range, deck_footprint · planet_radius)`, because a step shorter than a pixel cannot change the picture and a gate's `if` drew a visible circle around the eye |
 | **the ragged edge** | **detail finer than the map can hold, acting only on the transition band.** The map is 8 192 texels at most — 4.9 km on Earth — so an edge a few hundred metres from the eye is an arc between two texels. `body_deck.gdshader` adds `EDGE_OCTAVES` 3 octaves of the field's own generator starting `EDGE_START` 3 above the map's texel frequency (~600/300/150 m on Earth), band-limited by `deck_footprint`, and **weighted by `1 − smoothstep(0, EDGE_WIDTH·softness, \|field − threshold\|)`** — so a cloud's interior is untouched and only where the level set crosses moves. **The amplitude is a quarter of `softness`** — a ripple on the crossing, not a new field: at `EDGE_GAIN` 2.0 (twice softness, a fifth of Earth's whole band) it cut channels through cloud bodies and left small clouds. The big structure is the map's and is not to be moved. A deck with `threshold = 0` has no edge and gets none |
 | **the near fade** | **the cloud around the eye goes transparent, per pixel, so crossing a deck is not a step** — the rings' rule in `ring_sheet.gdshader`, copied deliberately: a CAP on `ALPHA` (`min(alpha, near_cap)`) rather than a scale on tau, because looking along a deck `mu` is at its floor and `exp(−τ/mu)` saturates however small τ is; and the radiance falls by the same fraction the opacity lost, or the cloud stays bright while letting what is behind it through. The range is **derived per deck**: `StoichonDeckStack.fade_range(thickness, tau)` = one e-folding of optical depth along the ray, `T/τ`, bounded to `0.25·T … 4·T`. In Sol that is Earth's water 697 m, its ice sheet 3 114 m, Jupiter 2 073–2 646 m, Saturn 2 895–3 865 m, Uranus 1 835 m, Neptune 1 379 m, and **0 for a haze** (no thickness, no interior). The shader measures in METRES (`u_eye_metres`, `v_metres`), not in the radii form `eye_local` carries, because near the eye the radii form is a difference of two numbers agreeing to six digits |

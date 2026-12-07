@@ -399,10 +399,44 @@ func _test_the_scene_applies_it(h, root: Node) -> void:
 	# **The publish describes the build that produced it** — the last thing this suite asserts about the tree,
 	# because it is about the handoff rather than the law.
 	_test_a_publish_describes_its_own_build(h, scene, camera, earth, pixel)
+	# **And the lifecycle's one contract**: a discarded body is not a node any more.
+	_test_a_discarded_body_has_no_node(h, scene)
 
 	scene.container.free()
 	camera.queue_free()
 
+
+
+## **A discarded body is not a node any more.** `discard_body` frees the node, and a freed instance is not null — so
+## every `body.node != null` guard in the scene answered *yes* to a corpse: `_nearest_body_to` and `conditions_at`
+## dereferenced it, `orbit_parents` keyed a dictionary by freed memory, and the engine logged an ERROR naming a node
+## that is gone. The fragment manager erases a rock before it discards one, which is why no flight ever showed this;
+## it is still the contract, and this is the one check that says so.
+func _test_a_discarded_body_has_no_node(h, scene: StoichonSystemScene) -> void:
+	var doomed: StoichonSceneBody = null
+	for body in scene.bodies:
+		if is_instance_valid(body.node) and body.significant and body.kind == "moon":
+			doomed = body
+			break
+	if doomed == null:
+		h.check(false, "a significant moon to discard")
+		return
+	var drawn_before := scene.significant_nodes().size()
+	var where := doomed.position
+	scene.discard_body(doomed)
+	# **`typeof`, not `== null`** — measured 2026-12-07: a freed instance already compares equal to null, so every
+	# `!= null` guard in the scene was safe and this check could not fail. What `discard_body` fixes is the *field*
+	# still holding the freed object, and that is what a type test sees: `TYPE_NIL` after the fix, `TYPE_OBJECT` (a
+	# freed instance) before it — and a Dictionary will store that freed instance as a key without complaint.
+	h.check(typeof(doomed.node) == TYPE_NIL,
+		"the discarded body's node field is nil, not a reference to something that used to be there")
+	h.check(scene.significant_nodes().size() == drawn_before - 1,
+		"and the bodies that are drawn no longer include it (%d -> %d)"
+			% [drawn_before, scene.significant_nodes().size()])
+	# **And the queries that walk every body answer** rather than dereferencing it. In headless Godot a use-after-free
+	# here is an ERROR line and `run.sh` fails the run, so these two lines are the check as much as the asserts are.
+	h.check(scene.conditions_at(where) is Dictionary, "conditions still answer after a discard")
+	h.check(scene.nearest_body_name(where) is String, "and so does the nearest body's name")
 
 ## Put the camera at the distance where a body's silhouette is `screen_radius` pixels across.
 ## **A publish must describe the build that produced it, not the latest request.**

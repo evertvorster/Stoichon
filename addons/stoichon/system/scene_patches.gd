@@ -407,8 +407,8 @@ func poll_patch_builds(bodies: Array[StoichonSceneBody]) -> void:
 		_begin_publish(body, arrays, lines, published)
 
 
-## **The publish proper**: the arrays become a mesh and go on the nodes. Everything up to here was arithmetic.
-## tested without a rendering device. **One scale**, `amplitude` metres per field unit: the field itself now carries the
+## **The publish proper**: the arrays become a mesh and go on the nodes. Everything up to here was arithmetic, and all
+## of it is tested without a rendering device. **One scale**, `amplitude` metres per field unit: the field itself now carries the
 ## asymmetry between land and ocean (`surface_plate_level` gives continental and oceanic crust as two populations), so
 ## nothing here has to know which side of the datum it is on.
 ##
@@ -532,8 +532,13 @@ func _publish_patch(body: StoichonSceneBody, record: Dictionary) -> void:
 		else (arrays[1] as PackedInt32Array).size() / 3
 	)
 	# The selection moved while this was building, so the answer is already out of date.
+	#
+	# **`lines`, not `body.patch_walk_wireframe`** — the mode of the build that was just published, not whatever a walk
+	# asked for meanwhile. The request members are exactly what this function must not read (see its opening rule), and
+	# a re-request that read the wireframe member built a LINES mesh out of solid arrays as soon as the wireframe was
+	# switched on, which is a wireframe drawn from the wrong arrays rather than a mode change.
 	if published != body.patch_chunks:
-		request_patch_build(body, body.patch_walk_wireframe)
+		request_patch_build(body, lines)
 
 
 ## **Stage one of a publish**: ask the device for this mesh's heights and remember what is waiting.
@@ -579,7 +584,11 @@ func _begin_publish(body: StoichonSceneBody, arrays: Array, lines: bool, publish
 		# **The worker did not prepare these** — a plan that arrived after its arrays, or arrays that were
 		# replaced. Computing them here is the fallback, and it is allowed to be slow; they go into the
 		# record, because the body's fields have just been emptied and a newer build may fill them.
-		_prepare_heights(body, vertices, body.patch_arrays_origin)
+		#
+		# **`record["origin"]`, not `body.patch_arrays_origin`** — a build that landed while this publish spans
+		# frames has already overwritten the body's copy, and these directions would then be prepared for a
+		# different vertex set than the one being published.
+		_prepare_heights(body, vertices, record["origin"] as Vector3)
 		record["directions"] = body.patch_directions
 		record["input"] = body.patch_input
 		body.patch_directions = PackedVector3Array()

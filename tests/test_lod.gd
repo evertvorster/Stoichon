@@ -434,15 +434,47 @@ func _test_a_publish_describes_its_own_build(
 
 	# The first build: SOLID, for the selection current now.
 	scene.patches.request_patch_build(earth, false)
+	# **The origin this build's vertices are measured from**, captured before anything can overwrite the request.
+	var build_origin := earth.patch_task_origin
+	# **Meantime the request members move, the way a walk moves them** — a newer direction, and a wireframe request.
+	# Without this the assertions below cannot fail, which is what the first version of this check got wrong:
+	# measured 2026-12-07, a publish reading `body.patch_walk_wireframe` and one reading `body.patch_task_origin`
+	# were both green, because neither member had changed since the build was submitted.
+	earth.patch_walk_direction = (
+		earth.patch_walk_direction + Vector3.UP * 0.2
+	).normalized()
+	earth.patch_walk_wireframe = true
 	# **A newer selection arrives while it is in flight**, and then a second request asking for LINES. The request
 	# returns early and — on the old code — overwrote the members the publish would read.
 	var coarse: Array = earth.patch_chunks.duplicate()
 	coarse.resize(maxi(coarse.size() - 1, 1))
 	earth.patch_chunks = coarse
 	scene.patches.request_patch_build(earth, true)
-	# Settle on the BUILD handshake alone, **without `await_patch_builds`**: that also runs the walk, whose fresh
-	# selection would replace `coarse` and make this test not test anything (measured — it passed on the mutant
-	# because a walk had re-selected the ground underneath it).
+
+	# **The first build's own publish, taken before the re-request it starts can land.** Settle on the BUILD
+	# handshake alone, **without `await_patch_builds`**: that also runs the walk, whose fresh selection would replace
+	# `coarse` and make this test not test anything (measured — it passed on the mutant because a walk had
+	# re-selected the ground underneath it).
+	while earth.patch_task != -1 and not WorkerThreadPool.is_task_completed(earth.patch_task):
+		OS.delay_usec(200)
+	scene.patches.poll_patch_builds(scene.bodies)
+
+	h.check(not earth.patch_arrays_wireframe,
+		"the publish kept the first build's wireframe, not the deferred request's")
+	# The picture, not only the fields: a LINES mesh built from solid arrays is the visible half of the fault.
+	var surface := (earth.mesh.mesh as ArrayMesh).surface_get_primitive_type(0)
+	h.check(surface == Mesh.PRIMITIVE_TRIANGLES,
+		"and a solid build published a triangle mesh, not lines")
+	# **And the transform.** The vertices are metres from the build's own origin, so the node carries it — and a
+	# publish that read `patch_task_origin` instead would place the ground where the *newest request* was measured
+	# from, which is a body that slides each time the eye moves.
+	h.check(not build_origin.is_equal_approx(earth.patch_task_origin),
+		"with the build's origin and the newest request's actually different, so the next check can fail")
+	h.check(earth.mesh.position.is_equal_approx(build_origin),
+		"and the mesh is drawn at the origin its own vertices were measured from")
+
+	# **Then the build this publish re-requested**, which is the stale-selection half. One round is usually enough,
+	# and it is bounded like everything else here.
 	for _round in 8:
 		while earth.patch_task != -1 \
 				and not WorkerThreadPool.is_task_completed(earth.patch_task):
@@ -451,8 +483,6 @@ func _test_a_publish_describes_its_own_build(
 		if earth.patch_task == -1 and earth.patch_arrays_chunks == earth.patch_chunks:
 			break
 
-	h.check(not earth.patch_arrays_wireframe,
-		"the publish kept the first build's wireframe, not the deferred request's")
 	# **The mesh, not the record**: a record is what the fix moved, so asserting on it alone is circular — the
 	# mutant writes the current selection into it and satisfies the comparison. The drawn count is the honest
 	# witness, and it is pinned EXACTLY: one chunk fewer is `CHUNK_TRIANGLES` fewer, and a `< ` would be satisfied by
@@ -461,10 +491,10 @@ func _test_a_publish_describes_its_own_build(
 	h.check(earth.patch_triangles == finer - StoichonPatches.CHUNK_TRIANGLES,
 		"and the stale build was seen as stale: the coarser selection replaced the finer mesh (%d -> %d, wanted %d)"
 			% [finer, earth.patch_triangles, finer - StoichonPatches.CHUNK_TRIANGLES])
-	# The picture, not only the fields: a LINES mesh built from solid arrays is the visible half of the fault.
-	var surface := (earth.mesh.mesh as ArrayMesh).surface_get_primitive_type(0)
-	h.check(surface == Mesh.PRIMITIVE_TRIANGLES,
-		"and a solid build published a triangle mesh, not lines")
+	# **And that re-request asked for the mode it published**, not for whatever a walk asked for meanwhile: a
+	# re-request reading `patch_walk_wireframe` builds a LINES mesh from solid arrays the moment the wireframe is on.
+	h.check((earth.mesh.mesh as ArrayMesh).surface_get_primitive_type(0) == Mesh.PRIMITIVE_TRIANGLES,
+		"and the build it re-requested is drawn solid too, not in the mode the walk asked for")
 
 
 func _place_at_screen_radius(

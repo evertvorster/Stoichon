@@ -183,7 +183,9 @@ func _build_sheet() -> void:
 	material.set_shader_parameter("u_tau", _population.optical_depth)
 	material.set_shader_parameter("u_inner", inner)
 	material.set_shader_parameter("u_outer", outer)
-	material.set_shader_parameter("u_planet_radius", planet_radius)
+	# **No `u_planet_radius` here.** It is published per frame in `_update`, because the scene sets `planet_radius`
+	# in the same call that updates the rings — a build-time publish can only ever write the zero the field starts at,
+	# which is the reading `_update`'s own comment names as the bug that hid the planet's shadow.
 	var node := MeshInstance3D.new()
 	node.name = "Sheet"
 	node.mesh = mesh
@@ -257,7 +259,6 @@ func pieces(eye: Vector3, pixel_angle: float, count: int) -> Array[Dictionary]:
 		if screen >= StoichonIrregularBody.RESOLVE_PIXELS:
 			chosen.append(index)
 	for index in chosen:
-		var distance := plane_eye.distance_to(_cloud.positions[index])
 		list.append({
 			"id": spot_id(index),
 			"position": global_transform * _cloud.positions[index],

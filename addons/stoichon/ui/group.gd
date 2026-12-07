@@ -52,6 +52,15 @@ var _column := 0.0
 ## The gap between the colon and the value, in pixels — one space in the body font.
 var _gap := VALUE_GAP_FALLBACK
 
+## How many times the text has been laid out. **One per size change** is the design: `fit` used to lay the text out
+## and then the size change raised the same call again, so every resize did it twice. The counter is the instrument,
+## because the second call puts the text where the first one did and nothing else can see it.
+var _placements := 0
+
+## The border, built once. `_draw` runs on every resize and used to allocate a `StyleBoxFlat` per repaint for four
+## numbers that never change.
+var _border: StyleBoxFlat
+
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -82,15 +91,24 @@ func _make_body(node_name: String) -> Label:
 
 
 ## **Place the group and lay its text out inside it.** Called whenever the strip's geometry changes.
+##
+## **It does not place the text itself** — setting `size` raises `NOTIFICATION_RESIZED`, which does, and doing both
+## doubled the layout on every resize. A `fit` that does not change the size lays nothing out, which is right: the
+## text depends on the size and on the measured columns, and both call this when they move.
 func fit(rect: Rect2) -> void:
 	position = rect.position
 	size = rect.size
-	_place_text()
+
+
+## How many times the text has been laid out, for the suite. One per real size change.
+func placements() -> int:
+	return _placements
 
 
 func _place_text() -> void:
 	if _heading == null:
 		return
+	_placements += 1
 	var inner := Vector2(maxf(size.x - PADDING.x * 2.0, 0.0), maxf(size.y - PADDING.y * 2.0, 0.0))
 	_heading.position = PADDING
 	_heading.size = Vector2(inner.x, HEADING_HEIGHT)
@@ -183,12 +201,19 @@ func value_gap() -> float:
 
 
 func _draw() -> void:
-	var box := StyleBoxFlat.new()
-	box.bg_color = Color(0.0, 0.0, 0.0, 0.0)
-	box.border_color = BORDER
-	box.set_border_width_all(BORDER_WIDTH)
-	box.set_corner_radius_all(CORNER)
-	draw_style_box(box, Rect2(Vector2.ZERO, size))
+	draw_style_box(_border_box(), Rect2(Vector2.ZERO, size))
+
+
+## The border box, built once and reused. A repaint is a resize, and a resize used to allocate a whole
+## `StyleBoxFlat` — a resource — to draw the same four numbers again.
+func _border_box() -> StyleBoxFlat:
+	if _border == null:
+		_border = StyleBoxFlat.new()
+		_border.bg_color = Color(0.0, 0.0, 0.0, 0.0)
+		_border.border_color = BORDER
+		_border.set_border_width_all(BORDER_WIDTH)
+		_border.set_corner_radius_all(CORNER)
+	return _border
 
 
 func _notification(what: int) -> void:

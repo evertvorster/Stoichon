@@ -36,17 +36,30 @@ func _init() -> void:
 
 ## The reading and the profile, then one repaint — called every frame by the screen that owns it.
 func set_state(raw_value: float, p_profile: StoichonAxisProfile) -> void:
-	var reshaped := (
+	var reshaped := _profile_changed(p_profile)
+	var moved := not is_equal_approx(raw_value, value)
+	value = raw_value
+	if moved or reshaped:
+		queue_redraw()
+
+
+## **Whether the profile moved since the last repaint**, and the snapshot that answers it.
+##
+## `profile` is this control's own copy, deliberately: a caller mutates its profile **in place** (the settings screen
+## edits one resource per axis), so handing this control the caller's object made the comparison below a comparison
+## with itself — never true — and a reshaped axis never repainted, which is the one thing this bar exists to show.
+func _profile_changed(p_profile: StoichonAxisProfile) -> bool:
+	var changed := (
 		not is_equal_approx(p_profile.low, profile.low)
 		or not is_equal_approx(p_profile.high, profile.high)
 		or not is_equal_approx(p_profile.centre, profile.centre)
 		or not is_equal_approx(p_profile.deadband, profile.deadband)
 	)
-	var moved := not is_equal_approx(raw_value, value)
-	value = raw_value
-	profile = p_profile
-	if moved or reshaped:
-		queue_redraw()
+	profile.low = p_profile.low
+	profile.high = p_profile.high
+	profile.centre = p_profile.centre
+	profile.deadband = p_profile.deadband
+	return changed
 
 
 func _draw() -> void:

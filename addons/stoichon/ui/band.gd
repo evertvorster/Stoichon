@@ -83,6 +83,11 @@ func _ready() -> void:
 func take(camera: Camera3D) -> void:
 	if camera == null or camera == _camera:
 		return
+	# **The band holds ONE camera.** The early return above only catches the same camera twice; a *replacement* used
+	# to leave the outgoing camera parented here as well, still rendering into the band's viewport. Detached rather
+	# than freed — its owner still holds the node, and a `Camera3D` outside the tree draws nothing.
+	if _camera != null and is_instance_valid(_camera) and _camera.get_parent() == _viewport:
+		_viewport.remove_child(_camera)
 	camera.reparent(_viewport, true)
 	# **The camera keeps its own physics interpolation**, and that is load-bearing: the engine smooths it
 	# between ticks exactly as it smoothed it while it was the ship's child. What drives it is

@@ -17,6 +17,7 @@ const PIXEL_ANGLE := 1.2967e-3
 
 func run(h, root: Node) -> void:
 	print("  patches")
+	_test_the_flat_triangles_are_the_mesh(h)
 	_test_the_roots(h)
 	_test_the_eye_side_is_finer(h)
 	_test_it_is_monotone_in_distance(h)
@@ -31,6 +32,31 @@ func run(h, root: Node) -> void:
 	_test_the_limb_is_not_subdivided_as_though_it_faced_the_eye(h)
 	_test_the_walk_is_gated(h)
 	_test_no_t_junctions_survive(h)
+
+
+## **`triangles_of` is the mesh, not a sample of it.** Every other geometric check in this file and in `test_lod` reads
+## only this helper, so what it returns has to be exactly the triangles a chunk draws. The soup version walked the
+## vertex array instead — 5 triangles out of 16, none of them a triangle of the mesh — and every check downstream of
+## it passed on that, which is the reason this one is first.
+func _test_the_flat_triangles_are_the_mesh(h) -> void:
+	var chunk: Array = StoichonPatches.select(1.0e9, Vector3.UP, EARTH_RADIUS, PIXEL_ANGLE, 4.0)[0]
+	var triangles := StoichonPatches.triangles_of([chunk])
+	h.check(triangles.size() == StoichonPatches.CHUNK_TRIANGLES,
+		"one chunk expands to the %d triangles it draws (%d)"
+			% [StoichonPatches.CHUNK_TRIANGLES, triangles.size()])
+	# **The same triangles the mesh is built from**, as a set because `arrays_of` merges the shared points and lays them
+	# out in its own order. Both sides are unit-sphere points: the chunk cache is the one thing they share.
+	var drawn := _triangle_set(StoichonPatches.arrays_of([chunk]), true)
+	var flat := {}
+	for leaf in triangles:
+		flat[_triangle_key(leaf)] = true
+	var missing := 0
+	for key in drawn:
+		if not flat.has(key):
+			missing += 1
+	h.check(missing == 0 and flat.size() == drawn.size(),
+		"and they are the chunk's own triangles, none invented and none missing (%d from triangles_of, %d drawn, %d missing)"
+			% [flat.size(), drawn.size(), missing])
 
 
 ## Far enough out that every face is one chunk: the tree's roots, and the same triangles the level
@@ -413,30 +439,37 @@ func _test_the_lattice_merge_matches_a_rebuild(h) -> void:
 
 ## Every triangle of a merge as (position, position, position), in a set — order-free, and rotated to a canonical start
 ## so a different winding start does not read as a different triangle.
-static func _triangle_set(arrays: Array) -> Dictionary:
+## `reversed_winding` flips each triangle, because `triangles_of` reports the tree's own `(a, b, c)` where the mesh draws
+## `(a, c, b)`.
+static func _triangle_set(arrays: Array, reversed_winding := false) -> Dictionary:
 	var vertices: PackedVector3Array = arrays[0]
 	var indices: PackedInt32Array = arrays[1]
 	var seen := {}
 	for at in range(0, indices.size(), 3):
-		var points: Array = [
-			vertices[indices[at]], vertices[indices[at + 1]], vertices[indices[at + 2]]
-		]
-		# Start at the smallest, so the same triangle written from a different corner is one key.
-		var start := 0
-		for candidate in 3:
-			if str(points[candidate]) < str(points[start]):
-				start = candidate
-		var key := ""
-		for step in 3:
-			key += str(points[(start + step) % 3])
-		seen[key] = true
+		var leaf: Array = [vertices[indices[at]], vertices[indices[at + 1]], vertices[indices[at + 2]]]
+		if reversed_winding:
+			leaf = [leaf[0], leaf[2], leaf[1]]
+		seen[_triangle_key(leaf)] = true
 	return seen
+
+
+## One triangle as a key that does not depend on which corner it starts from — the winding order is kept, so a reversed
+## triangle is a different key.
+static func _triangle_key(leaf: Array) -> String:
+	var start := 0
+	for candidate in 3:
+		if str(leaf[candidate]) < str(leaf[start]):
+			start = candidate
+	var key := ""
+	for step in 3:
+		key += str(leaf[(start + step) % 3])
+	return key
 
 
 ## **A rebuild is cache lookups, not geometry** — the claim chunking exists to make, stated as counts
 ## rather than as a stopwatch, because a headless rig can say that without flaking.
 func _test_the_cache_makes_a_rebuild_cheap(h) -> void:
-	StoichonPatches.clear_cache()
+	StoichonPatches.clear_caches()
 	var chunks := StoichonPatches.select(
 		EARTH_RADIUS + 5.0e4, Vector3.UP, EARTH_RADIUS, PIXEL_ANGLE, 2.0
 	)

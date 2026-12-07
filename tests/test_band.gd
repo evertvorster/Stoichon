@@ -156,6 +156,20 @@ func _test_a_group(h, root: Node) -> void:
 	var group: Control = Group.new()
 	root.add_child(group)
 
+	# **One layout per size change.** `fit` used to place the text itself and then setting `size` raised the same
+	# call again — invisible in the result, which is why the class counts its placements. A `fit` to the size the
+	# group already has moves nothing and lays nothing out.
+	var placed_at_start: int = group.placements()
+	group.fit(Rect2(Vector2.ZERO, Vector2(300.0, 120.0)))
+	h.check(group.placements() == placed_at_start + 1,
+		"a resize lays the text out once (%d)" % (group.placements() - placed_at_start))
+	group.fit(Rect2(Vector2.ZERO, Vector2(300.0, 120.0)))
+	h.check(group.placements() == placed_at_start + 1,
+		"and fitting to the size it already has lays it out not again")
+
+	# **One border box, reused.** A repaint is a resize, and a repaint used to allocate a whole `StyleBoxFlat`.
+	h.check(group._border_box() == group._border_box(), "the border is one box, built once")
+
 	group.set_heading("Sensors")
 	h.check(group.heading_text() == "Sensors", "the heading is the caller's word (%s)" % group.heading_text())
 

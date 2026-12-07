@@ -412,7 +412,8 @@ static func finest_edge_angle(
 	return maxf(law, floor_angle)
 
 
-## **The cached geometry for one chunk**: `[vertices, normals]` on the **unit sphere**, so one cached
+## **The cached geometry for one chunk**: `[vertices, indices]` on the **unit sphere** — the deduplicated points and
+## the index array that draws them, three entries a triangle. So one cached
 ## chunk serves every body. Thread safe: the lock is taken for the lookup and the store, **not** while the
 ## geometry is generated — two threads that miss the same chunk twice do the same work and store the same
 ## answer, whereas holding the lock through the build would serialise every body behind one.
@@ -438,12 +439,6 @@ static func cached_chunks() -> int:
 	var count := _chunk_cache.size()
 	_chunk_cache_lock.unlock()
 	return count
-
-
-static func clear_cache() -> void:
-	_chunk_cache_lock.lock()
-	_chunk_cache.clear()
-	_chunk_cache_lock.unlock()
 
 
 ## One chunk's triangles, in the mesh's own winding, on the unit sphere.
@@ -496,7 +491,7 @@ static func _chunk_arrays_for(chunk: Array) -> Array:
 	return [vertices, indices]
 
 
-## **A selection as one set of arrays** — the merged vertices and normals for the whole body, and the one
+## **A selection as one set of arrays** — the merged vertices and indices for the whole body, and the one
 ## expensive step in a rebuild. Pure and safe on a worker thread: it reads the chunk cache (which locks)
 ## and touches no node.
 ## `tinted` builds the per-vertex colour the depth tint rides on. It is **off** unless `render.depth_tint` is on,
@@ -514,7 +509,6 @@ class Lattice:
 	var points := PackedVector3Array()
 	var slot := {}
 	var blocks := {}
-	var merges := 0
 
 
 ## **A chunk's indices in lattice slots**, built once per body and then reused. The points it needs are inserted into
@@ -553,7 +547,6 @@ static func _arrays_lattice(
 		lattice.points = PackedVector3Array()
 		lattice.slot = {}
 		lattice.blocks = {}
-	lattice.merges += 1
 	var indices := PackedInt32Array()
 	for chunk in chunks:
 		var key := "%d/%s" % [int(chunk[0]), String(chunk[1])]
@@ -584,7 +577,6 @@ static func arrays_of(
 	lattice: Lattice = null
 ) -> Array:
 	var vertices := PackedVector3Array()
-	var normals := PackedVector3Array()
 	# **A colour per chunk, by its depth.** The surface shader multiplies it by `tint_amount`, which is zero unless
 	# `render.depth_tint` is on — so the debug view costs the same arrays and no second material, and the tree is legible
 	# where a shader could not be read: a boundary between levels is a colour step, a crack is a colour step that is
@@ -857,11 +849,18 @@ static func lines_mesh_from(arrays: Array) -> ArrayMesh:
 static func triangles_of(chunks: Array) -> Array:
 	var triangles: Array = []
 	for chunk in chunks:
-		var vertices: PackedVector3Array = chunk_arrays(chunk)[0]
+		# **The mesh is indexed**, so the triangles are in the index array and the points are shared. Walking
+		# `vertices` instead reads it as a triangle soup — 15 points for 16 triangles gave five wrong ones, and
+		# every geometric check in the suite reads this helper.
+		var arrays := chunk_arrays(chunk)
+		var vertices: PackedVector3Array = arrays[0]
+		var indices: PackedInt32Array = arrays[1]
 		var index := 0
-		while index + 2 < vertices.size():
+		while index + 2 < indices.size():
 			# The mesh winding is reversed; the tree's own is (a, b, c).
-			triangles.append([vertices[index], vertices[index + 2], vertices[index + 1]])
+			triangles.append([
+				vertices[indices[index]], vertices[indices[index + 2]], vertices[indices[index + 1]]
+			])
 			index += 3
 	return triangles
 
@@ -908,11 +907,3 @@ static func _children(patch: Array, stack: Array) -> void:
 	for digit in kids.size():
 		var kid: Array = kids[digit]
 		stack.append([kid[0], kid[1], kid[2], depth, face, path + str(digit)])
-
-
-static func _push(vertices: PackedVector3Array, normals: PackedVector3Array, at: int, point: Vector3) -> int:
-	vertices[at] = point
-	# On a unit sphere the position IS the normal — the same reason the level meshes carry no extra data,
-	# and why a coarse patch still shades smoothly.
-	normals[at] = point
-	return at + 1

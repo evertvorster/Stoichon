@@ -29,7 +29,7 @@ func _init() -> void:
 		best = minf(best, Time.get_ticks_usec() - started)
 	print("200 m tangential   %7.1f ms  (%d chunks vs %d, %+d)" % [
 		best / 1000.0, next.size(), chunks.size(), changed])
-	StoichonPatches.clear_cache()
+	StoichonPatches.clear_caches()
 	best = INF
 	for _run in 3:
 		started = Time.get_ticks_usec()

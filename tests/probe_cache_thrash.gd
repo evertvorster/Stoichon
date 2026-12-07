@@ -14,7 +14,7 @@ const STEPS := 24
 
 
 func _init() -> void:
-	StoichonPatches.clear_cache()
+	StoichonPatches.clear_caches()
 	var eye := Vector3.UP * (RADIUS + 10.0)
 	var clears := 0
 	var previous := 0

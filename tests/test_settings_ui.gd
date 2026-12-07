@@ -30,6 +30,7 @@ func run(h, root: Node) -> void:
 	_test_the_bindings_tab(h, root)
 	_test_the_devices_tab(h, root)
 	_test_the_flight_tab(h, root)
+	_test_the_axis_bar_sees_a_reshaped_profile(h)
 	Fixture.clean()
 	_fixture.release()
 
@@ -673,3 +674,23 @@ func _test_bad_values_are_not_staged(h) -> void:
 	var edit = Edit.new(settings)
 	h.check(not edit.stage("camera.fov", 10000.0), "an out-of-range edit is not staged")
 	h.check(not edit.has_changes(), "so there is nothing to apply")
+
+
+## **A profile mutated in place still repaints the bar.** The settings screen keeps one `AxisProfile` per axis and
+## edits it in place, so the bar is handed the *same object* every frame with different numbers in it — comparing the
+## incoming profile against the object it was handed last frame compares it with itself, never sees a change, and the
+## bar goes on drawing the deadband it was built with.
+func _test_the_axis_bar_sees_a_reshaped_profile(h) -> void:
+	var bar: AxisBar = AxisBar.new()
+	var profile := AxisProfile.default_for("TRIGGER")
+	h.check(bar._profile_changed(profile), "the first profile a bar sees is a change")
+	h.check(not bar._profile_changed(profile), "the same numbers again are not")
+	profile.centre = 0.25
+	h.check(bar._profile_changed(profile),
+		"a centre edited in place is a change, though it is the same object")
+	h.check(not bar._profile_changed(profile), "and it is seen once rather than every frame")
+	h.check(is_equal_approx(bar.profile.centre, 0.25), "with the bar drawing the number it was given")
+	profile.deadband = 0.4
+	h.check(bar._profile_changed(profile), "and a deadband edited in place too")
+	h.check(not bar._profile_changed(profile), "once")
+	bar.free()

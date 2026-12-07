@@ -16,6 +16,7 @@ func run(h, _root: Node) -> void:
 	_test_the_quantile_table(h)
 	_test_the_histogram(h)
 	_test_the_ramp(h)
+	_test_one_body_failing_does_not_fail_them_all(h)
 
 
 ## **The table is the interface, and it is 65 numbers.** A band edge between two of them is a lerp rather than an
@@ -134,3 +135,53 @@ func _test_the_ramp(h) -> void:
 			and absf(top.r - 0.5) < tolerance and absf(top.b - 0.3) < tolerance,
 		"a body with no bands is filled with the colour it was drawn in before (%.3f, %.3f)"
 			% [bottom.r, bottom.b])
+
+
+## **A device that opens and then refuses every bake**, so the failure a suite cannot arrange on real hardware can be
+## asserted: the device is fine and one plan is rejected.
+class RefusingGpu:
+	extends StoichonSurfaceGpu
+
+	var opens := true
+	var bakes := 0
+
+	func open() -> bool:
+		return opens
+
+	func bake(
+		_plan: StoichonSurfaceField.Plan, _width: int, _height: int,
+		_uv_origin: Vector2 = Vector2.ZERO, _uv_size: Vector2 = Vector2.ONE
+	) -> Image:
+		bakes += 1
+		return null
+
+	func error() -> String:
+		return "the plan was refused" if opens else "no rendering device to measure a surface on"
+
+
+## **One body that cannot be measured is not every body.** A failed bake used to set `_failed`, which the next body
+## read as "there is no device" — so a single unmeasurable plan silently turned the whole session's surface
+## statistics into the linear placeholder, and the reason given was a device that was there all along.
+func _test_one_body_failing_does_not_fail_them_all(h) -> void:
+	var distribution := StoichonSurfaceDistribution.new()
+	var gpu := RefusingGpu.new()
+	distribution._gpu = gpu
+	var first := distribution.prepare("planet:earth", 6371000.0)
+	h.check(first.error == "the plan was refused", "a refused bake reports the device's own reason")
+	var second := distribution.prepare("planet:mars", 3389500.0)
+	h.check(gpu.bakes == 2,
+		"so the next body is still asked (%d bake(s) attempted)" % gpu.bakes)
+	h.check(second.error == "the plan was refused", "and it reports its own failure rather than inheriting one")
+	h.check(distribution.error().is_empty(),
+		"with the class not claiming the device is missing")
+
+	# **And a device that will not open is the global case it was meant for** — that one is asked once, not per body.
+	var blind := StoichonSurfaceDistribution.new()
+	var closed := RefusingGpu.new()
+	closed.opens = false
+	blind._gpu = closed
+	blind.prepare("planet:earth", 6371000.0)
+	var after := blind.prepare("planet:mars", 3389500.0)
+	h.check(closed.bakes == 0, "a device that will not open is not asked to bake")
+	h.check(after.error == blind.error() and not blind.error().is_empty(),
+		"and every body after it is told why, without another attempt")

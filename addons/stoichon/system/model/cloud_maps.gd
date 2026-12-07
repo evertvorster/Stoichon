@@ -500,9 +500,13 @@ func close() -> void:
 
 
 ## The synchronous floor: a body gets *a* map on the frame it is first seen.
+##
+## **`radius` has no default on purpose.** It is only ever used to publish a texel size, so a forgotten argument
+## became `texel = 0.0` — a map with no footprint, which the shader then divides by. There is one caller and it
+## passes one; requiring it turns a future omission into a compile error rather than a silent zero.
 func _bake_floor(
 	entry: Entry, body_id: String, layer: int, coverage: float,
-	morphology: StoichonCloudModel.Morphology, depth: float = 0.0, radius: float = 0.0
+	morphology: StoichonCloudModel.Morphology, depth: float, radius: float
 ) -> void:
 	var height := maxi(FLOOR_WIDTH / 2, 1)
 	var image := _bake(StoichonCloudField.seed_for(body_id, layer), morphology, FLOOR_WIDTH, height)
@@ -608,9 +612,15 @@ func _bake_refinement(
 ) -> void:
 	var height := maxi(width / 2, 1)
 	var image := _bake(StoichonCloudField.seed_for(body_id, layer), morphology, width, height)
+	# **Only a map replaces a map.** `close()` bails a bake in flight and the field returns `null` for it, so this
+	# used to wipe a good floor image with nothing — which the `close()` comment above promises it does not ("the
+	# deck keeps the one it had"), and which left the entry retrying the same refinement on every frame for as long
+	# as the width it holds no longer satisfies the request. The statistics are left alone for the same reason:
+	# they describe the image that is actually published.
+	if image == null:
+		return
 	entry.image = image
-	if image != null:
-		_measure(entry, coverage, depth)
+	_measure(entry, coverage, depth)
 
 
 ## **Least-recently-used, and never a map with a task in flight** — its id has to be released on the

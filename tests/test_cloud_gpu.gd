@@ -35,6 +35,7 @@ const MAX_DIFFERING_PERCENT := 5.0
 
 func run(h, _root: Node) -> void:
 	print("  cloud field on the GPU")
+	_test_the_rid_count_only_counts_real_rids(h)
 	var gpu := StoichonCloudGpu.new()
 	if not gpu.open():
 		# Headless, or an OpenGL run. The absence must be *reported*, not silent: a bake that quietly
@@ -51,6 +52,22 @@ func run(h, _root: Node) -> void:
 	_test_the_fbm_normaliser(h)
 	gpu.close()
 	_test_the_cache_bakes_on_the_gpu(h)
+
+
+## **The RID count is an instrument, so it must not be able to describe something that is not there.** Every site
+## in the bake created a texture, a buffer and a uniform set and incremented the count *first*: one failed
+## `uniform_set_create` then freed two of the three and left the count at 1 with nothing live, so `close()` reported
+## a leak that was an arithmetic error, and the zero-between-bakes assertion stopped meaning anything. Both halves
+## are one call each now, and this is the rule they keep — no device needed, which is why it runs before the open()
+## attempt.
+func _test_the_rid_count_only_counts_real_rids(h) -> void:
+	var gpu := StoichonCloudGpu.new()
+	h.check(not gpu._take(RID()), "an invalid RID is not taken")
+	h.check(gpu.live_rids() == 0, "so the count does not move for something the device never made")
+	gpu._release(RID())
+	h.check(gpu.live_rids() == 0, "and giving back nothing changes nothing")
+	gpu.close()
+	h.check(gpu.live_rids() == 0, "with nothing to report at teardown")
 
 
 ## **A uniform field has no arithmetic in it**, so there is nothing to round: both paths must agree to the

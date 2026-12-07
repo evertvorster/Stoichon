@@ -46,6 +46,7 @@ func run(h, root: Node) -> void:
 	_test_a_featureless_body_bakes_nothing(h, venus_morphology)
 	_test_the_cache_is_bounded(h, earth, earth_morphology)
 	_test_a_bake_can_be_abandoned(h)
+	_test_a_failed_refinement_keeps_the_floor(h)
 
 	scene.container.free()
 
@@ -260,6 +261,29 @@ func _test_a_bake_can_be_abandoned(h) -> void:
 	var morphology := StoichonCloudModel.Morphology.new()
 	h.check(StoichonCloudField.bake(1, morphology, 32, 16) != null,
 		"with the bail put back down, so a later bake is not silently skipped")
+
+
+## **A refinement that produces nothing must not replace the map with nothing.** `close()` bails a bake in flight
+## and the field answers `null` for it — the case this class's own `close()` comment promises the deck keeps its map
+## through. It did not: the entry's image was assigned before the test, so a bailed refinement wiped the floor map
+## with `null` while `entry.width` kept the floor's width, which left every later frame asking for the same
+## refinement again (the width law decides from the width held, and nothing was ever published to change it).
+func _test_a_failed_refinement_keeps_the_floor(h) -> void:
+	var maps := StoichonCloudMaps.new()
+	# The CPU path, so the bake under test is the one the bail flag reaches.
+	maps.gpu_allowed = false
+	var morphology := StoichonCloudModel.Morphology.new()
+	morphology.banding = StoichonCloudModel.Banding.SHREDDED
+	var entry := StoichonCloudMaps.Entry.new()
+	entry.image = StoichonCloudField.bake(1, morphology, 32, 16)
+	entry.width = 32
+	var floor_image := entry.image
+	h.check(floor_image != null, "the floor bake this test starts from produced a map")
+	maps._bail.asked = true
+	maps._bake_refinement(entry, "planet:earth", 0, 0.5, morphology, 64, 0.0)
+	maps._bail.asked = false
+	h.check(entry.image == floor_image,
+		"a refinement that produced nothing left the floor image in place")
 
 
 ## **A window is the same field, sampled over a rectangle** — checked by making the texels line up exactly.

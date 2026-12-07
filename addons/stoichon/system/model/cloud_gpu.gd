@@ -374,6 +374,26 @@ func live_rids() -> int:
 	return _rids_live
 
 
+## **Take ownership of a RID the device just created, and count it only if it is real.** The count is the
+## instrument that says a bake leaks, so it must not be able to describe something that is not there — and it
+## could: every site incremented first and asked questions second, so one failed `uniform_set_create` left it at 1
+## with nothing live, and `close()` then reported a leak that did not exist.
+func _take(rid: RID) -> bool:
+	if not rid.is_valid():
+		return false
+	_rids_live += 1
+	return true
+
+
+## Give one back: free it and uncount it, or do nothing. Both halves in one place, so the count cannot move
+## without the device moving with it.
+func _release(rid: RID) -> void:
+	if not rid.is_valid():
+		return
+	_device.free_rid(rid)
+	_rids_live -= 1
+
+
 ## Why `open()` did not work, or an empty string. Reported rather than thrown: a bake that cannot run on
 ## the GPU is a bake that runs on the CPU.
 func error() -> String:
@@ -412,14 +432,16 @@ func bake_flow(
 		| RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
 	)
 	var texture := _device.texture_create(format, RDTextureView.new())
-	if not texture.is_valid():
+	if not _take(texture):
 		_error = "texture_create() gave an invalid RID"
 		return null
-	_rids_live += 1
 
 	var vortex_bytes := _vortex_bytes(planned.stack)
 	var buffer := _device.storage_buffer_create(vortex_bytes.size(), vortex_bytes)
-	_rids_live += 1
+	if not _take(buffer):
+		_error = "storage_buffer_create() gave an invalid RID"
+		_release(texture)
+		return null
 
 	var image_uniform := RDUniform.new()
 	image_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
@@ -430,12 +452,10 @@ func bake_flow(
 	buffer_uniform.binding = 1
 	buffer_uniform.add_id(buffer)
 	var uniform_set := _device.uniform_set_create([image_uniform, buffer_uniform], _flow_shader, 0)
-	_rids_live += 1
-	if not uniform_set.is_valid():
+	if not _take(uniform_set):
 		_error = "uniform_set_create() gave an invalid flow RID"
-		_device.free_rid(texture)
-		_device.free_rid(buffer)
-		_rids_live -= 2
+		_release(buffer)
+		_release(texture)
 		return null
 
 	# The flow kernel reads only `size`, the window and the vortex count; the rest of the push block is the field's and
@@ -450,10 +470,9 @@ func bake_flow(
 	_device.submit()
 	_device.sync()
 	var data := _device.texture_get_data(texture, 0)
-	_device.free_rid(uniform_set)
-	_device.free_rid(buffer)
-	_device.free_rid(texture)
-	_rids_live -= 3
+	_release(uniform_set)
+	_release(buffer)
+	_release(texture)
 	if data.is_empty():
 		_error = "texture_get_data() returned nothing for the flow"
 		return null
@@ -499,14 +518,16 @@ func bake(
 	var marker := Time.get_ticks_usec()
 	var texture := _device.texture_create(format, RDTextureView.new())
 	last_microseconds["create"] = Time.get_ticks_usec() - marker
-	if not texture.is_valid():
+	if not _take(texture):
 		_error = "texture_create() gave an invalid RID"
 		return null
-	_rids_live += 1
 
 	var vortex_bytes := _vortex_bytes(planned.stack)
 	var buffer := _device.storage_buffer_create(vortex_bytes.size(), vortex_bytes)
-	_rids_live += 1
+	if not _take(buffer):
+		_error = "storage_buffer_create() gave an invalid RID"
+		_release(texture)
+		return null
 
 	var image_uniform := RDUniform.new()
 	image_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
@@ -517,12 +538,10 @@ func bake(
 	buffer_uniform.binding = 1
 	buffer_uniform.add_id(buffer)
 	var uniform_set := _device.uniform_set_create([image_uniform, buffer_uniform], _shader, 0)
-	_rids_live += 1
-	if not uniform_set.is_valid():
+	if not _take(uniform_set):
 		_error = "uniform_set_create() gave an invalid RID"
-		_device.free_rid(texture)
-		_device.free_rid(buffer)
-		_rids_live -= 2
+		_release(buffer)
+		_release(texture)
 		return null
 
 	var params := _params(w, h, planned, uv_origin, uv_size)
@@ -543,10 +562,9 @@ func bake(
 	var data := _device.texture_get_data(texture, 0)
 	last_microseconds["readback"] = Time.get_ticks_usec() - marker
 
-	_device.free_rid(uniform_set)
-	_device.free_rid(texture)
-	_device.free_rid(buffer)
-	_rids_live -= 3
+	_release(uniform_set)
+	_release(texture)
+	_release(buffer)
 
 	if data.size() != w * h:
 		_error = "read back %d bytes for a %dx%d map" % [data.size(), w, h]

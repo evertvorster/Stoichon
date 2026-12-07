@@ -95,13 +95,18 @@ func prepare(body_id: String, radius: float) -> Entry:
 		entry.error = error()
 		return entry
 	if not _open():
+		# **The device, not this body.** Recorded as a failure so the next body does not pay for another attempt at
+		# something that will not open, and so `error()` can say why.
+		_failed = true
 		entry.error = error()
 		return entry
 	var plan := StoichonSurfaceField.plan(body_id, radius)
 	var image := _gpu.bake(plan, BUILD_WIDTH, BUILD_WIDTH / 2)
 	if image == null:
+		# **One body's bake failing is not the device failing.** This used to set `_failed`, which turned a single
+		# unmeasurable body into "no body is measured" for the rest of the session, and reported it as a missing
+		# rendering device even when the device was there and had simply rejected this plan.
 		entry.error = _gpu.error()
-		_failed = true
 		return entry
 	_bakes += 1
 	entry.quantiles = quantiles_of(image)

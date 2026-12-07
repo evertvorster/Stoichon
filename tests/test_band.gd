@@ -130,6 +130,20 @@ func _test_the_camera_moves(h, root: Node) -> void:
 	band.take(camera)
 	h.check(camera.get_parent() == band.viewport(), "taking it again leaves it exactly where it is")
 
+	# **A second camera REPLACES the first.** The early return only catches the same camera twice, so a swap used to
+	# leave the outgoing one parented in the band's viewport — two cameras rendering into the band, and which one
+	# won was the engine's business.
+	var second := Camera3D.new()
+	second.name = "SecondCamera"
+	ship.add_child(second)
+	band.take(second)
+	h.check(second.get_parent() == band.viewport(), "a replacement camera goes into the band's viewport")
+	h.check(camera.get_parent() != band.viewport(),
+		"and the camera it replaced is out of it, not rendering beside it (%s)" % str(camera.get_parent()))
+	# **The replaced camera is now nobody's child**, so this test — its owner, for the length of the run — frees it.
+	# In the game there is one camera and `take` is called once per build, which is why detaching is enough there.
+	camera.free()
+
 	band.free()
 
 
@@ -141,6 +155,7 @@ func _test_the_camera_moves(h, root: Node) -> void:
 func _test_a_group(h, root: Node) -> void:
 	var group: Control = Group.new()
 	root.add_child(group)
+
 	group.set_heading("Sensors")
 	h.check(group.heading_text() == "Sensors", "the heading is the caller's word (%s)" % group.heading_text())
 

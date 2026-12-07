@@ -29,6 +29,7 @@ func run(h, root: Node) -> void:
 	_test_the_shadow_is_the_planets(h, root)
 	_test_the_band_is_one_draw(h, root)
 	_test_the_layers_cannot_tie(h, root)
+	_test_the_band_grows_a_slot_for_every_deck(h)
 	_test_a_ring_is_drawn_before_a_nearer_decks(h, root)
 	_test_a_spot_becomes_a_rock_by_one_rule(h, root)
 	_test_a_rock_is_a_body_that_sets_the_unit(h, root)
@@ -500,6 +501,42 @@ func _test_the_band_is_one_draw(h, root: Node) -> void:
 ##
 ## This asserts the queue position rather than the picture: with the eye under Titan's clouds, every
 ## ring sheet must sit BELOW Titan's decks in priority.
+## **A body's share of a band grows a slot for every deck.** `mini(rank, 3)` tied the fifth deck onward — and Sol
+## has no five-layer body yet, so nothing noticed; the tie would have shown up as a deck compositing in whatever order
+## the sort produced, on the first body content gave five layers to. The ring's slot was a fixed `+5` beside it, which
+## a taller stack would have overtaken, so the ring is what this also pins: after the stack from outside, before it
+## (and before the air) from inside.
+func _test_the_band_grows_a_slot_for_every_deck(h) -> void:
+	var cases := 0
+	var ties := 0
+	var out_of_band := 0
+	var ring_wrong := 0
+	for inside in [false, true]:
+		for decks in 13:
+			cases += 1
+			var layout: Dictionary = StoichonSystemScene.band_layout(inside, decks)
+			var slots: Array[int] = layout["decks"]
+			var seen := {}
+			for slot in slots:
+				seen[slot] = true
+			if seen.size() != slots.size():
+				ties += 1
+			for slot in slots:
+				if slot < 0 or slot >= StoichonSystemScene.BAND_SLOTS or slot == int(layout["air"]):
+					out_of_band += 1
+			if inside:
+				if int(layout["ring"]) != 0 or int(layout["air"]) != 1:
+					ring_wrong += 1
+			else:
+				var highest: int = slots.max() if not slots.is_empty() else -1
+				if int(layout["ring"]) <= highest or int(layout["ring"]) >= StoichonSystemScene.BAND_SLOTS:
+					ring_wrong += 1
+	h.check(ties == 0, "no two decks of a body share a priority (%d cases)" % cases)
+	h.check(out_of_band == 0, "and every slot is its own, inside the band and not the air's")
+	h.check(ring_wrong == 0,
+		"with the ring after the stack from outside and before the air from inside, never in between")
+
+
 func _test_a_ring_is_drawn_before_a_nearer_decks(h, root: Node) -> void:
 	var scene := StoichonSystemScene.from_content(_sol())
 	if scene == null or scene.build(root) == null:

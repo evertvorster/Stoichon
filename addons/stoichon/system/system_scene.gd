@@ -153,12 +153,16 @@ func discard_body(body: StoichonSceneBody) -> void:
 	if body.orbital != null:
 		frame_tree.discard(body.orbital)
 		body.orbital = null
-	if body.node != null:
+	if is_instance_valid(body.node):
 		# **`free`, not `queue_free`.** A discarded body is one whose spot stopped being offered, and `queue_free`
 		# leaves the node in the tree until the end of the frame — so a body that no longer exists still draws for
 		# the rest of the frame it died in, and a leak test cannot tell a pending free from a leak. Nothing here
 		# runs inside the node's own callback, so freeing it now is safe.
 		body.node.free()
+		# **And the field goes with it.** A freed instance is not null, so every `body.node != null` guard in this
+		# file answered *yes* to a corpse — which is a use-after-free the moment anything iterates `bodies` after a
+		# discard, and a `parents[body.node] = parent` that keys a dictionary by freed memory.
+		body.node = null
 
 
 ## Build the solar system's scene under `parent`. The observer is the caller's business: set
@@ -252,10 +256,35 @@ const BAND_SLOTS := 16
 const BAND_MAX := 7
 
 
+## **One body's share of a band, in slots** — the deck stack, the air, and the ring, in the only orders this
+## project allows. Two cases, and each satisfies Evert's rule for the rings (a shell between the eye and a ring
+## draws over it, a ring between the eye and a shell draws over that):
+##
+##     eye outside the air:  air 0 … decks 1 … n … ring n+1
+##     eye inside the air:   ring 0 … air 1 … decks 2 … n+1
+##
+## **The stack's height is derived, not clamped to a literal.** `mini(rank, 3)` tied the fifth deck onward on one
+## priority, and their draw order was whatever the sort happened to be; the ring was then placed at a fixed +5 that
+## the stack could overtake. Here the ring is placed *after* the stack it belongs to, so both the tie and the
+## overtake need the band to run out — which is `BAND_SLOTS` 16 against a body with fourteen layers, and content
+## decides that, so it is bounded rather than impossible.
+static func band_layout(inside: bool, decks: int) -> Dictionary:
+	var first := 2 if inside else 1
+	var stack := clampi(decks, 0, BAND_SLOTS - first - 1)
+	var slots: Array[int] = []
+	for rank in decks:
+		slots.append(first + mini(rank, stack - 1))
+	return {
+		"decks": slots,
+		"air": 1 if inside else 0,
+		"ring": 0 if inside else first + stack,
+	}
+
+
 func _assign_transparent_bands(bodies: Array, observer: Vector3) -> void:
 	var carried: Array = []
 	for body in bodies:
-		if body.node == null:
+		if not is_instance_valid(body.node):
 			continue
 		# **Only what is actually DRAWN takes a band.** A body whose shell and decks are switched off — too far to
 		# resolve, or culled — must not consume one: Sol has forty significant bodies and eight bands, so counting them
@@ -264,7 +293,7 @@ func _assign_transparent_bands(bodies: Array, observer: Vector3) -> void:
 		var air_drawn: bool = body.air_shell != null and body.air_shell.visible
 		var deck_drawn := false
 		for deck in body.decks:
-			if deck.node != null and deck.node.visible:
+			if is_instance_valid(deck.node) and deck.node.visible:
 				deck_drawn = true
 				break
 		var ring_drawn := false
@@ -293,22 +322,17 @@ func _assign_transparent_bands(bodies: Array, observer: Vector3) -> void:
 		# deck below the air, Saturn's thick atmosphere composites over it and buries it, which is a blue ball. My first
 		# band put the decks *under* the shell and did exactly that again, which is why the cloud structure washed out
 		# as the air in front of it thickened with distance, leaving the atmosphere and no dimming.
-		#
-		# So the two cases are permutations, and each satisfies Evert's rule for the rings — a shell between the eye and
-		# a ring draws over it, a ring between the eye and a shell draws over that:
-		#
-		#     eye outside the air:  air +0 … decks +1..+4 … rings +5
-		#     eye inside the air:   rings +0 … air +1 … decks +2..+5
 		var ordered: Array = body.decks.duplicate()
 		ordered.sort_custom(func(a, b): return a.material.render_priority < b.material.render_priority)
-		var deck_slot := 2 if inside else 1
+		var layout := band_layout(inside, ordered.size())
+		var deck_slots: Array[int] = layout["decks"]
 		for rank in ordered.size():
-			ordered[rank].material.render_priority = base + deck_slot + mini(rank, 3)
+			ordered[rank].material.render_priority = base + deck_slots[rank]
 		if body.air_shell != null and body.air_shell.material_override != null:
-			(body.air_shell.material_override as ShaderMaterial).render_priority = base + (1 if inside else 0)
+			(body.air_shell.material_override as ShaderMaterial).render_priority = base + int(layout["air"])
 		for view in rings.views:
 			if view.get_parent() == body.node:
-				view.set_priority(base + (0 if inside else 5))
+				view.set_priority(base + int(layout["ring"]))
 
 
 ## The ring views the system built, for tests and for anything that needs to see what a ring is drawn as.
@@ -369,7 +393,7 @@ func conditions_at(position: Vector3) -> Dictionary:
 	if body == null or body.content == null:
 		return {"body": null, "altitude": INF, "gravity": 0.0, "pressure": 0.0, "temperature": 0.0}
 	var centre: Vector3 = body.position
-	if body.node != null:
+	if is_instance_valid(body.node):
 		centre = body.node.global_position
 	var from_centre := maxf(centre.distance_to(position), 1.0)
 	var altitude := maxf(from_centre - body.radius, 0.0)
@@ -412,7 +436,7 @@ func _nearest_body_to(position: Vector3) -> StoichonSceneBody:
 		if body == null:
 			continue
 		var centre: Vector3 = body.position
-		if body.node != null:
+		if is_instance_valid(body.node):
 			centre = body.node.global_position
 		var distance := maxf(centre.distance_to(position) - body.radius, 0.0)
 		if distance < best:
@@ -443,10 +467,10 @@ func meshes() -> Array[MeshInstance3D]:
 func orbit_parents() -> Dictionary:
 	var parents := {}
 	for body in bodies:
-		if body.kind != "moon" or body.node == null:
+		if body.kind != "moon" or not is_instance_valid(body.node):
 			continue
 		var parent := body_by_id(body.parent_id)
-		if parent != null and parent.node != null:
+		if parent != null and is_instance_valid(parent.node):
 			parents[body.node] = parent
 	return parents
 
@@ -454,7 +478,7 @@ func orbit_parents() -> Dictionary:
 func significant_nodes() -> Array[Node3D]:
 	var list: Array[Node3D] = []
 	for body in bodies:
-		if body.significant and body.node != null:
+		if body.significant and is_instance_valid(body.node):
 			list.append(body.node)
 	return list
 
@@ -498,7 +522,7 @@ func aim_sun_at(position: Vector3) -> void:
 		return
 	var star_body := star()
 	var origin := Vector3.ZERO
-	if star_body != null and star_body.node != null:
+	if star_body != null and is_instance_valid(star_body.node):
 		origin = star_body.node.global_position
 	star_light.aim_at(position, origin)
 
@@ -604,7 +628,7 @@ func sky_reach(frame: StoichonFrame) -> float:
 ## Nix" a frame and gives the last metre of travel its own band. The name says `surface_frame` because the old
 ## one said `landing_zone` and misled a reader into hunting for the quad that no longer exists.
 func place_surface_frame(body: StoichonSceneBody, point: Vector3) -> void:
-	if body.surface == null or body.node == null:
+	if body.surface == null or not is_instance_valid(body.node):
 		return
 	var outward := (point - body.node.global_position).normalized()
 	if outward.length() < 0.5:
@@ -1271,7 +1295,7 @@ func update_lod(camera: Camera3D, eye: Variant = null) -> void:
 	patches.poll_publishes(bodies)
 	patches.poll_patch_builds(bodies)
 	for body in bodies:
-		if body.node == null:
+		if not is_instance_valid(body.node):
 			continue
 		var distance := observer.distance_to(body.node.global_position)
 		var energy := StoichonLod.angular_radius(body.radius, distance)
@@ -1457,7 +1481,7 @@ func _liquid_material(body: StoichonSceneBody, luminosity: float, distance: floa
 ## the engine's +Y. Any quantity handed to model-space code (a patch direction, a vertex bin, a shader uniform)
 ## goes through here first, and so does anything coming back out.
 func _body_basis(body: StoichonSceneBody) -> Basis:
-	if body == null or body.node == null:
+	if body == null or not is_instance_valid(body.node):
 		return Basis.IDENTITY
 	return (body.node.global_transform.basis as Basis).orthonormalized()
 
@@ -1484,7 +1508,7 @@ func _body_basis(body: StoichonSceneBody) -> Basis:
 func _publish_body_frame(
 	body: StoichonSceneBody, camera: Camera3D, observer: Vector3, pixel_angle: float, air_strength: float
 ) -> void:
-	if body.node == null:
+	if not is_instance_valid(body.node):
 		return
 	# **Interpolated**, or the shell turns one tick behind the frame it is drawn in: `u_to_local` is what turns a
 	# fragment into the ray that decides both the chord and the sun angle, and a rotating camera read a tick stale
@@ -1624,7 +1648,7 @@ func _place_point(
 	if material == null:
 		return
 	var star_body := star()
-	if star_body == null or star_body.node == null:
+	if star_body == null or not is_instance_valid(star_body.node):
 		return
 	# **Its WHOLE FLUX into one pixel, once the disc is smaller than one.** Below the floor the body's
 	# flux falls as `1/d^2` while its pixel does not grow, so what is drawn is the radiance times the
@@ -1654,7 +1678,7 @@ func _place_point(
 ## disc. It was the exposure's sum too, until the pass began metering the frame; with that gone it is the
 ## statement of what a body is worth at a distance, and the splat is what draws it.
 func body_luminance(body: StoichonSceneBody, observer: Vector3, star_position: Vector3) -> float:
-	if body.content == null or body.node == null or star_light == null:
+	if body.content == null or not is_instance_valid(body.node) or star_light == null:
 		return 0.0
 	var to_body := body.node.global_position - observer
 	if to_body.length_squared() <= 0.0:
@@ -1717,7 +1741,7 @@ func frame_phrase(frame_id: String) -> String:
 
 func nearest_body_name(position: Vector3) -> String:
 	var body := Proximity.nearest_body(position, scale_bodies())
-	return body.node.name if body != null and body.node != null else ""
+	return body.node.name if body != null and is_instance_valid(body.node) else ""
 
 
 ## How a location reads to a player: "in space, near Terra", "landed on Nix", "in Base Foo, landed

@@ -90,6 +90,9 @@ func _test_the_screen(h, root: Node, system: StoichonSystemScene) -> void:
 		"and its panel is centred on it (%s in %s)" % [str(box.get_global_rect()), str(dialog.get_global_rect())]
 	)
 
+	# **Two opens, counted between them.** A message heading is shown once and cleared (see the save test), so
+	# counting across the first re-open could see one child fewer for a reason that is not stacking.
+	panel.opened()
 	var sections := panel.content.get_child_count()
 	panel.opened()
 	h.check(panel.content.get_child_count() == sections, "opening again rebuilds rather than stacking")
@@ -193,6 +196,13 @@ func _test_saving_from_this_screen(h, root: Node, system: StoichonSystemScene) -
 			% [panel._saves.item_count, rows_before]
 	)
 	h.check(Ui.shows(panel, "saved"), "with the message saying it was written")
+	# **Shown once, then cleared.** The message is the only report of an answer whose list is already gone, but it
+	# used to outlive the answer: "saved" sat at the top of the screen for the rest of the session, on every open.
+	h.check(session.message.is_empty(),
+		"and the message is cleared once it has been shown, rather than re-displayed forever")
+	panel.opened()
+	h.check(not Ui.shows(panel, "saved"),
+		"so re-opening the screen does not show a save from three actions ago")
 	layer.free()
 
 

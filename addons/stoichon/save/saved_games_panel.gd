@@ -87,6 +87,9 @@ func opened() -> void:
 	# so the message is the only report of what happened.
 	if not _session.message.is_empty():
 		_add_heading(_session.message)
+		# **Shown once, then cleared.** The message is the only report of an answer whose list is already gone, but
+		# it outlived the answer: "deleted a save" re-appeared at the top of the screen for the rest of the session.
+		_session.message = ""
 	_add_browser()
 
 
@@ -228,8 +231,13 @@ func _play_browsed() -> void:
 		_session.message = switched["reason"]
 		_rebuild()
 		return
-	_session.message = "switched to %s" % _browsing
-	_session.load_last()
+	# **`load_last()` answers whether the world could be read**, and it is false both for an unreadable state and for
+	# one `_apply` refuses. Reporting "switched" regardless told the player it worked while leaving them in the
+	# previous world, with `_loaded_hash` still pointing at the old save — so the next Save would target the wrong one.
+	if _session.load_last():
+		_session.message = "switched to %s" % _browsing
+	else:
+		_session.message = "switched to %s, but its last save could not be read" % _browsing
 	session_reloaded.emit()
 	_rebuild()
 
@@ -383,7 +391,11 @@ func _on_dialog_answered(action: String) -> void:
 					_session.message = "deleted a save"
 		"confirm_save":
 			_session.save_confirmed(_system)
+	# **The three `_pending*` fields are one group** and `dismissed()` clears them together; this path cleared only
+	# `_pending`, leaving a hash that is about a dialog nobody is looking at any more.
 	_pending = ""
+	_pending_history = ""
+	_pending_hash = ""
 	opened()
 
 

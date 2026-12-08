@@ -53,8 +53,8 @@ func _test_the_histogram(h) -> void:
 		if index > 0 and table[index] < table[index - 1]:
 			monotone = false
 	h.check(monotone, "and it ascends, so a percentile is a value and not a guess")
-	# The tolerance is the histogram's own resolution: a 0.1 % bin over the ±1 range, plus the read back
-	# through a half float.
+	# The tolerance is the histogram's own resolution: 256 bins across ±1 is 1/256 = 0.0078 of the range a bin,
+	# plus the read back through a half float — so the 0.01 below is that resolution and a little.
 	h.check(worst < 0.01, "a linear field's quantiles are the ramp itself (worst %.4f off)" % worst)
 
 	# **The sea level for an ocean fraction**, which is what a coastline is made of: 70.8 % under water on a
@@ -94,10 +94,9 @@ func _test_the_histogram(h) -> void:
 		h.check_near(float(below) / 256.0, share,
 			"%.1f %% of the field lies below value_at(%.3f)" % [share * 100.0, share], 0.02)
 
-	# The placeholder a material is built with, before any map exists.
+	# The placeholder a material is built with, before any map exists — its ends are asserted once, in
+	# `_test_the_quantile_table`; this function is about what a table does to a distribution.
 	var linear := StoichonSurfaceDistribution.linear_quantiles()
-	h.check_near(linear[0], -1.0, "the linear placeholder starts at the field's floor", 1.0e-6)
-	h.check_near(linear[linear.size() - 1], 1.0, "and ends at its ceiling", 1.0e-6)
 
 
 ## **The colour ramp**: bands in area fractions, texels in field values.
@@ -115,9 +114,14 @@ func _test_the_ramp(h) -> void:
 	# **The sea band ends where its area fraction says**, through the measured distribution: 0.708 of a linear
 	# field is the value 0.416, which is (0.416 + 1) / 2 of the way along the ramp.
 	var sea_edge := int(round((0.416 + 1.0) * 0.5 * float(width - 1)))
-	h.check(image.get_pixel(sea_edge - 20, 0).is_equal_approx(Color(0.02, 0.06, 0.15, 1.0))
-			or image.get_pixel(sea_edge - 20, 0).b > image.get_pixel(sea_edge - 20, 0).r,
-		"below the sea edge the ramp is the ocean band's colour")
+	# **`RGBA8` is 8 bits**, so a colour round-trips to within a level rather than exactly.
+	var level := 2.0 / 255.0
+	var ocean := Color(0.02, 0.06, 0.15, 1.0)
+	var below := image.get_pixel(sea_edge - 20, 0)
+	h.check(absf(below.r - ocean.r) < level and absf(below.g - ocean.g) < level
+			and absf(below.b - ocean.b) < level,
+		"below the sea edge the ramp is the ocean band's colour (%.3f, %.3f, %.3f)"
+			% [below.r, below.g, below.b])
 	h.check(image.get_pixel(sea_edge + 20, 0).r > image.get_pixel(sea_edge + 20, 0).b,
 		"and above it the land band's — brown rather than blue")
 	# The ends, which a clamped sampler relies on being flat.
@@ -126,13 +130,11 @@ func _test_the_ramp(h) -> void:
 		"and the very top is land")
 
 	# **A body with no bands keeps its own colour**, which is a gas giant whose visible surface is its deck.
-	# **`RGBA8` is 8 bits**, so a colour round-trips to within a level rather than exactly.
 	var flat := StoichonBodyRenderer.ramp_image([], quantiles, Color(0.5, 0.4, 0.3, 1.0))
-	var tolerance := 2.0 / 255.0
 	var bottom := flat.get_pixel(0, 0)
 	var top := flat.get_pixel(width - 1, 0)
-	h.check(absf(bottom.r - 0.5) < tolerance and absf(bottom.b - 0.3) < tolerance
-			and absf(top.r - 0.5) < tolerance and absf(top.b - 0.3) < tolerance,
+	h.check(absf(bottom.r - 0.5) < level and absf(bottom.b - 0.3) < level
+			and absf(top.r - 0.5) < level and absf(top.b - 0.3) < level,
 		"a body with no bands is filled with the colour it was drawn in before (%.3f, %.3f)"
 			% [bottom.r, bottom.b])
 

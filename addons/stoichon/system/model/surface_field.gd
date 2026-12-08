@@ -71,14 +71,15 @@ const NOISE_LACUNARITY := 2.0
 ## and reads as smoke.
 const WARP_STRENGTH := 0.35
 
-## **The three shares of the height range**, and the number that makes the hypsometry bimodal.
+## **Three weights on the height range**, and the number that makes the hypsometry bimodal.
 ##
-## `PLATE_BIAS_SHARE` is the one to notice: it is the *plate levels*, standing or sagging, and it has to
-## dominate for the elevation histogram to have the two modes that Earth's has — continents and ocean
-## basins. The interior variation and the ridges are smaller on purpose, because they are detail *on* a plate
-## rather than the shape of one.
+## They are weights, not shares: the applied terms are normalised separately, so `0.85`, `0.07` and `0.5` sum
+## to nothing and `RIDGE_STRENGTH` is a strength. `PLATE_BIAS_SHARE` is the one to notice: it is the *plate
+## levels*, standing or sagging, and it has to dominate for the elevation histogram to have the two modes that
+## Earth's has — continents and ocean basins. The interior variation and the ridges are smaller on purpose,
+## because they are detail *on* a plate rather than the shape of one.
 ##
-## **0.85 and 0.12 rather than 0.6 and 0.25, and the first flight is why.** At 0.6 the within-plate variation
+## **0.85 and 0.07 rather than 0.6 and 0.25, and the first flight is why.** At 0.6 the within-plate variation
 ## was large enough that a standing plate wandered back and forth across the sea level: its interior was half
 ## drowned and only the higher parts — the belts — broke the surface, so every "continent" was a thin
 ## meandering *strip* of coast rather than a landmass. A plate now stands clear of the water as a body, with
@@ -88,7 +89,8 @@ const CONTINENT_SHARE := 0.07
 const RIDGE_STRENGTH := 0.5
 
 ## **How far the region may scale a plate's level**, and it is a multiplier rather than a share: `0.5` lets a
-## standing plate reach 1.5x its own height in a high region and a third of it in a low one. Multiplied because
+## standing plate reach 1.5x its own height in a high region and half of it in a low one — the multiplier is
+## `1 + REGION_SHARE * region` on `region` in `[-1, 1]`. Multiplied because
 ## a plate's *interior* is a constant level — the property wanted is "this ground is higher here and lower
 ## there", which is a scaling of that constant and keeps it flat. An added term would tilt a plain.
 const REGION_SHARE := 0.5
@@ -105,8 +107,10 @@ const MOTTLE_PLAIN_GAIN := 0.15
 const BELT_WIDTH := 0.08
 
 ## **The vertical scale, as a fraction of the body's radius** — the one free scale in the field, and derived
-## rather than authored so no content has to carry it. Earth's real spread is ±9 km on 6,371 km, which is
-## **0.14 %**, and that is where this number comes from.
+## rather than authored so no content has to carry it. Earth's own spread is ±9 km on 6,371 km, **0.14 %**;
+## this is **0.10 %**, so Earth's relief comes out at ±6.4 km. One fraction has to serve every body, and 0.1 %
+## is the figure that holds once gravity has rounded one — the trade is the small bodies' (see
+## *Small Bodies — Phobos and Deimos*).
 ##
 ## It is deliberately *not* per body: Mars' relief is larger on a smaller body, so a single fraction is wrong
 ## by a factor somewhere. The alternative — an authored amplitude per body — is content that has to be got
@@ -187,8 +191,8 @@ static func _assemble(kernel_path: String) -> String:
 ## **The push-constant block**, written field by field so the layout is readable beside the kernel's.
 ##
 ## **Every number comes off the plan**, including the FBM normalisers — a constant typed into the GLSL would be
-## a second copy of a number the plan already knows, and it would drift. The block is `ivec2` plus four
-## 4-byte fields, then eighteen more: **112 bytes, and it must be supplied at exactly that size** — the driver
+## a second copy of a number the plan already knows, and it would drift. The block is `ivec2`, two `vec2`,
+## then twenty-two 4-byte fields: **112 bytes, and it must be supplied at exactly that size** — the driver
 ## rejects both more and less (*"requires (76) bytes of push constant data, supplied: (80)"*), unlike a uniform
 ## block where padding is the caller's to choose.
 static func push_constants(

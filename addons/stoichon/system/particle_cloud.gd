@@ -10,7 +10,8 @@ extends RefCounted
 ## **That is also what makes the draw cheap**: nothing moves, so the instance transforms are written once,
 ## and the only per-frame work is a handful of uniforms.
 ##
-## Positions are in the **parent body's frame with the ring's plane as x-y**: `z` is zero. A real ring is
+## Positions are in the **ring view's own frame**, whose x-y IS the ring plane — the view's basis is what
+## orients it to the planet's equator — so `z` is zero and nothing here knows about a tilt. A real ring is
 ## 10 to 100 m thick, which is 10^-8 of a pixel at every distance a ring is visible from, so the thickness
 ## is not modelled. It is named here rather than silently dropped.
 ##

@@ -462,8 +462,6 @@ func _on_exit_requested() -> void:
 	get_tree().quit()
 
 
-## Whether a binding's key is held. Read per frame rather than cached, so rebinding one takes
-## effect without anything having to notice.
 ## Whether this event is an action's edge. **One line, so the call sites read as actions** rather than as
 ## a chain of settings lookups.
 func _triggered(event: InputEvent, action: String) -> bool:

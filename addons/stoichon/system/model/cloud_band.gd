@@ -3,12 +3,19 @@ extends RefCounted
 ## **A deck as a slab on a ray: how deep a column is, how far through it the eye looks, and how many
 ## samples that chord deserves.** Arithmetic only — no node, no shader, no GPU.
 ##
-## This is the near regime's specification, and it exists because of how the three previous attempts on
-## the cloud *failed*: not from a wrong picture, but from an unobservable one. The deck was opaque within
-## its first sample at the limb — a 654 km chord through a band whose extinction is 0.238 per kilometre is
-## 156 optical depths, and `1 - exp(-39)` is 1 to seventeen digits — so every step after the first
-## contributed `transmittance = 0`, and three rewrites rearranged samples behind an opaque lid. **Nothing
-## in the shader could report that.** Here it is four functions and a test.
+## This is the slab's **specification and its post-mortem**, not the near regime as drawn — that is
+## `body_deck.gdshader`'s thickness ramp, which uses none of this. The file exists because of how the three
+## previous attempts on the cloud *failed*: not from a wrong picture, but from an unobservable one. The deck
+## was opaque within its first sample at the limb — a 654 km chord through a band whose extinction is 0.238
+## per kilometre is 156 optical depths, and `1 - exp(-39)` is 1 to seventeen digits — so every step after the
+## first contributed `transmittance = 0`, and three rewrites rearranged samples behind an opaque lid.
+## **Nothing in the shader could report that.** Here it is arithmetic and a test.
+##
+## **One function of the nine is live**: `two_flux` (`cloud_maps.gd` uses it for the mean opacity and the ramp
+## gain). `chord`, `spans`, `samples`, `stop_steps`, `marched_transmittance`, `column_top`, `extinction`,
+## `henyey_greenstein` and `sky_radiance` are exercised by `tests/test_cloud_band.gd` and by nothing else —
+## `spans` because a second shell at a deck's base would want it, the rest as the law the deck was designed
+## against and the record of what the march had to respect.
 ##
 ## ## The two laws, and why the step is not a choice
 ##
@@ -27,7 +34,9 @@ extends RefCounted
 ## `T < OPACITY_BOUND`, so at a sixth of an e-fold **`stop_steps()` samples is the ceiling whatever the
 ## chord**. A 286 km chord deserves ~409 samples and takes 28, and the march reports the transmittance of
 ## 28 steps rather than the `1e-30` the uncapped exponential would give. That difference is the whole of
-## "the deck is a lid", and it is asserted.
+## "the deck is a lid", and it is asserted against **this model** — not against the shader, which no longer
+## marches: what a deck's opacity is bounded by is the shader's own law, and the two are not checked
+## against each other because nothing converts between them.
 ##
 ## ## Units
 ##
@@ -35,6 +44,10 @@ extends RefCounted
 ## the nominal column that turns it into a per-metre coefficient is **half a scale height of the air it
 ## sits in** — `extinction = tau / (scale_height * 0.5)`, which is why a full-depth column comes to `2·tau`.
 ## The factor of two is stated here rather than discovered in a shader.
+##
+## **Nothing draws with `extinction` any more**, so the only thing that checks this paragraph is the same
+## arithmetic written in `tests/test_cloud_band.gd` (`extinction(4.0, air) * air == 8.0`). If it gains a
+## caller, that caller is the check.
 ##
 ## ## What is deliberately not here
 ##

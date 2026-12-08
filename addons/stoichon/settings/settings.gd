@@ -305,11 +305,27 @@ func open(path := "") -> void:
 		# **And keep the file, rather than replacing it.** [method save] writes the whole file, so the next
 		# change would erase every value that was still readable in it — and the file is the player's to
 		# edit, so a typo is the likeliest reason it will not parse.
-		var moved := DirAccess.rename_absolute(_path, _path + ".broken")
+		var moved := DirAccess.rename_absolute(_path, aside_path(_path))
 		if moved != OK:
 			push_warning(
 				"settings: cannot set the unreadable file aside (%s)" % error_string(moved)
 			)
+
+
+## **Where an unreadable file is put, without destroying an earlier one.** `rename_absolute` is a POSIX rename
+## underneath, so a plain `.broken` REPLACES whatever is already there: a player who fixes one bad file, breaks
+## another and looks at neither has lost the first — which is the one value this mechanism exists to keep. A
+## numbered suffix when the name is taken, and a hundred is far past any real count of bad files.
+##
+## Static and free of side effects apart from the existence test, so it can be checked without a parse error —
+## which matters, because the engine prints an `ERROR:` for one and `tests/run.sh` refuses any `ERROR:`.
+static func aside_path(path: String) -> String:
+	var kept := path + ".broken"
+	var serial := 1
+	while FileAccess.file_exists(kept) and serial < 100:
+		kept = "%s.broken.%d" % [path, serial]
+		serial += 1
+	return kept
 
 
 func path() -> String:

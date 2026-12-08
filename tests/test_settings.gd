@@ -16,6 +16,7 @@ func run(h, root: Node) -> void:
 	_test_sparse_and_self_cleaning(h)
 	_test_validation(h)
 	_test_unreadable_values_fall_back(h)
+	_test_a_second_bad_file_keeps_the_first(h)
 	_test_coercion(h)
 	_test_unknown_keys_survive(h)
 	_test_legacy_directory_is_adopted(h)
@@ -201,6 +202,29 @@ func _test_xdg_fallbacks(h) -> void:
 	)
 
 	OS.set_environment("XDG_CONFIG_HOME", saved)
+
+
+## **A bad file is set aside, not replaced.** `rename_absolute` is a POSIX rename, so a plain `.broken` target is
+## overwritten and two bad files in a row used to leave one. The naming is checked directly rather than through a
+## corrupt file: the engine prints an `ERROR:` for a parse failure and `tests/run.sh` refuses any `ERROR:` in the
+## log, so a file-level version of this check would fail the run for doing exactly what it asserts.
+func _test_a_second_bad_file_keeps_the_first(h) -> void:
+	Fixture.clean()
+	var path := Fixture.TEST_PATH
+	h.check(Settings.aside_path(path) == path + ".broken",
+		"an unreadable file with no earlier copy is set aside beside it")
+	for serial in [0, 1, 2]:
+		var taken := path + ".broken" if serial == 0 else "%s.broken.%d" % [path, serial]
+		var file := FileAccess.open(taken, FileAccess.WRITE)
+		file.store_string("[camera]\nfov=%d\n" % serial)
+		file.close()
+		var got := Settings.aside_path(path)
+		h.check(got == "%s.broken.%d" % [path, serial + 1],
+			"and '%s' taken moves the next one to %d (got '%s')"
+				% [taken.get_file(), serial + 1, got.get_file()])
+	h.check(FileAccess.get_file_as_string(path + ".broken").contains("fov=0"),
+		"so the first bad file still holds what it held")
+	Fixture.clean()
 
 
 ## The file is the player's to edit, so reading must be as careful as writing.

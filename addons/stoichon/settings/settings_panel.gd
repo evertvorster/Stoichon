@@ -281,8 +281,12 @@ func _flight_axis(dof: String) -> HBoxContainer:
 	return row
 
 
-## The pointer: a **mode** and an invert. Glide versus warp is a property of movement, which is why it is
-## not on the button line beside it.
+## The pointer: a **mode** and an invert, which is why it is not on the button line beside it.
+##
+## **Two modes, because the engine has two.** The list offered `warp` beside `glide` and the pointer only ever answers
+## "off or not" — so the third choice was a control that promised absolute steering and did nothing. An absolute mode
+## would read the pointer's *position* rather than its movement, and that is a mechanism to build when it is wanted;
+## until then the dropdown says what the code does.
 func _flight_movement(dof: String) -> HBoxContainer:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
@@ -295,7 +299,7 @@ func _flight_movement(dof: String) -> HBoxContainer:
 
 	var mode := OptionButton.new()
 	mode.name = "mouse_movement"
-	for name in ["off", "glide", "warp"]:
+	for name in ["off", "glide"]:
 		mode.add_item(name, mode.item_count)
 		mode.set_item_metadata(mode.item_count - 1, name)
 	mode.item_selected.connect(func(_index: int) -> void: _stage_flight(dof))

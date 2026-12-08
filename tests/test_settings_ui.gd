@@ -416,6 +416,13 @@ func _test_the_flight_tab(h, root: Node) -> void:
 			== "glide",
 		"and yaw's pointer is gliding"
 	)
+	# **The dropdown offers the modes the engine has, and no more.** `warp` sat in this list reading none of the
+	# pointer's position: a control that promises an absolute mode and behaves exactly like `glide`.
+	var modes: Array = []
+	if yaw is OptionButton:
+		for item in (yaw as OptionButton).item_count:
+			modes.append((yaw as OptionButton).get_item_metadata(item))
+	h.check(modes == ["off", "glide"], "and the pointer modes are the ones that exist (%s)" % str(modes))
 
 	# **Typing a line stages it, and a typo colours it and stages nothing.**
 	var field: LineEdit = _flight_control(panel, "roll", "keyboard_decrease")

@@ -97,7 +97,10 @@ var rocks: Dictionary = {}
 ## **The drawing path knows nothing about either source.** Bodies are gathered from nodes because that is where
 ## their positions are; these arrive already gathered, and everything downstream — the projection, the ring, the
 ## line, the label packing — works on a position and a string.
-var targets: Array[Dictionary] = []
+##
+## There used to be a third list here, `targets`: nodeless entries a caller handed over each frame. Only one caller
+## ever did — a ring's retired `R23` pool, which became an empty array on the day the rule went — so the path is gone
+## with the rule rather than left as an empty array copied every frame.
 
 ## Rebuilt every frame by the caller. Later entries outrank earlier ones.
 var context_targets: Array[Node3D] = []
@@ -371,12 +374,6 @@ func _candidates(eye: Vector3) -> Array[Dictionary]:
 	_gather(list, mission_targets, Priority.MISSION, eye)
 	if selected != null:
 		list.append(_target_of(selected, Priority.SELECTED, eye))
-	# **The caller's own targets**, which have no node behind them. Copied rather than mutated: the array belongs
-	# to the caller and is handed over again next frame.
-	for target in targets:
-		var entry: Dictionary = target.duplicate()
-		entry["distance"] = eye.distance_to(entry["position"] as Vector3)
-		list.append(entry)
 	return list
 
 

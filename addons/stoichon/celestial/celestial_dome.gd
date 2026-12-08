@@ -46,13 +46,6 @@ const SKY_SHADER := preload("res://addons/stoichon/celestial/shaders/celestial_s
 ## the catalogue's own asset already holds.
 const TEXELS_PER_ROW := 512
 
-## How wide a reference star is drawn, as a fraction of a pixel, and how much faster a brighter one widens.
-##
-## **Sub-pixel on purpose.** At this game's field of view every catalogue star comes out under one pixel, which
-## is the regime the snap is built for and the one a star belongs in: it is a point, and a point is a pixel.
-const PSF_PX := 0.55
-const SIZE_EXPONENT := 0.18
-
 ## The uncatalogued field: how many, and the magnitudes it spans. **It starts where `hyg_v44` ends** — that
 ## catalogue is complete to 8.0 and holds stars to 10.5 — so this is light the catalogue does not already hold,
 ## and every star in it is dimmer than anything the catalogue carries.
@@ -184,8 +177,6 @@ func _build_faint() -> void:
 	_faint_material = ShaderMaterial.new()
 	_faint_material.shader = STAR_SHADER
 	_faint_material.set_shader_parameter("u_gain", 1.0)
-	_faint_material.set_shader_parameter("u_psf_px", PSF_PX)
-	_faint_material.set_shader_parameter("u_size_exponent", SIZE_EXPONENT)
 	_faint_material.set_shader_parameter("u_lux_reference", _reference_lux)
 	# The field is its own layer, so its depth is its own: it is drawn only when the sky's depth asks for it, and
 	# the layer above it never has to know.
@@ -224,8 +215,6 @@ func _build_stars() -> void:
 	# `sky.star_gain` is in decades; the exposure pass divides the frame's gain back out, so this is a plain
 	# multiplier on top of a physical radiance.
 	_star_material.set_shader_parameter("u_gain", 1.0)
-	_star_material.set_shader_parameter("u_psf_px", PSF_PX)
-	_star_material.set_shader_parameter("u_size_exponent", SIZE_EXPONENT)
 	_star_material.set_shader_parameter("u_lux_reference", _reference_lux)
 	_stars = _multimesh_layer("CatalogStars", _star_material, -1, _catalogue.count)
 	_star_material.set_shader_parameter("u_stars", _float_texture(data))

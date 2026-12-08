@@ -286,9 +286,9 @@ static func morphology(
 		return result
 
 	var gravity := StoichonAtmosphereModel.surface_gravity(body)
-	var equilibrium := StoichonAtmosphereModel.equilibrium_temperature(
-		body, materials, luminosity, distance
-	)
+	# **`reference_temperature`, not the radiative equilibrium one**: the equilibrium temperature is what the deck
+	# stack's condensation levels are derived from, and this is the cloud morphology, whose numbers follow the
+	# troposphere the cloud actually sits in. It used to be computed here as well and dropped.
 	var temperature := StoichonAtmosphereModel.reference_temperature(
 		body, materials, luminosity, distance
 	)

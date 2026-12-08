@@ -209,8 +209,8 @@ var _sheet: ShaderMaterial = null
 ##
 ## **Only what resolves.** Evert, 2026-11-18: *"only create a body when it becomes resolveable."* A body is a node,
 ## a material, a point of light and an orbital frame; a spot earns all of that when its own disc passes
-## `RESOLVE_PIXELS` (`R22` — the size decides the range), and not before. A spot that is only worth naming is a
-## **marker**, which costs a position and a string — see [method marker_targets].
+## `RESOLVE_PIXELS` (`R22` — the size decides the range), and not before. A spot that is only worth naming was once a
+## **marker**, a position and a string handed to the overlay; that pool went with `R23` and nothing here returns one.
 ##
 ## **The nearest spot is always included**, because the ship is closing on it and `advance_irregular` is what
 ## decides when it resolves; every other one has to have earned it.

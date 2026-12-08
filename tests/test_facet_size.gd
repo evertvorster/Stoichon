@@ -69,16 +69,33 @@ func run(h, _root: Node) -> void:
 		"so the two are within a factor of three of each other (%.2f)" % ratio)
 
 	# --- and far away the sagitta still wins -----------------------------------------------
-	# **The two limits cross at `8·ε·R / (N²·p)`**, which for these numbers is about 27,000 km — so the sagitta term only
-	# takes over from there out, and past it the walk is the one it always was. That is what keeps a distant body's
+	# **The two limits cross at `8·ε·p·R / A²`** — the curvature law's `8εph/R` set against the apparent
+	# limit's `(Ah/R)²` — which for these numbers is **27,100 km**, so the sagitta term only takes over from
+	# there out and past it the walk is the curvature law alone. That is what keeps a distant body's
 	# silhouette instead of coarsening it to a handful of triangles.
-	# **From far enough out the sagitta is the binding limit** — the crossover is `8·ε·R / A` metres, about 1.6 Gm for
-	# these numbers — so the walk past it is the curvature law alone, which is what a distant body's silhouette needs.
 	var angular := StoichonPatches.FACET_ANGLE * 1.0e9 / RADIUS
 	var sagitta := StoichonPatches.finest_edge_angle(RADIUS + 1.0e9, pixel, EPSILON, RADIUS)
 	h.check(sagitta < angular,
 		"from 1 Gm the sagitta limit is the smaller one (%s against %s)"
 			% [str(sagitta), str(angular)])
+	# **The crossover the comment names, measured**: at `8·ε·p·R / A²` the two laws must agree, because that
+	# is what "the crossover" means — and a paragraph that names a distance is worth exactly as much as the
+	# agreement at it. The first version of this file's comment named 27,000 km here and 1.6 Gm two lines
+	# below, which is 59× apart; the number above was checked against this line's own output, not derived.
+	#
+	# **Each side of the crossover is checked against the branch that should own it**, not against the other
+	# branch's value at the same point — that would agree with itself however the engine computed it, which is
+	# the trap 4.12 found in this same suite.
+	var cross := 8.0 * EPSILON * pixel * RADIUS / (StoichonPatches.FACET_ANGLE * StoichonPatches.FACET_ANGLE)
+	var close_in := cross * 0.25
+	var far_out := cross * 4.0
+	var close_law := StoichonPatches.finest_edge_angle(RADIUS + close_in, pixel, EPSILON, RADIUS)
+	var far_law := StoichonPatches.finest_edge_angle(RADIUS + far_out, pixel, EPSILON, RADIUS)
+	h.check_near(close_law / (StoichonPatches.FACET_ANGLE * close_in / RADIUS), 1.0,
+		"below the crossover the apparent limit is the one that binds (%.1f km, %.4f)" % [close_in / 1000.0, close_law],
+		0.05)
+	h.check_near(far_law / sqrt(8.0 * EPSILON * pixel * far_out / RADIUS), 1.0,
+		"and above it the curvature law is (%.1f km, %.4f)" % [far_out / 1000.0, far_law], 0.05)
 
 	# --- the floor: a triangle is never smaller than a metre on the ground -------------------
 	# **`MIN_FACET_METRES` is a distance, derived per body from its radius**, so the ceiling is a metre the eye can see

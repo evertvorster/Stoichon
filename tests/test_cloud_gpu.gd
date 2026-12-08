@@ -162,6 +162,7 @@ func _test_the_flow_agrees(h, gpu: StoichonCloudGpu) -> void:
 	var planned := StoichonCloudField.plan(999, morphology)
 	var worst := 0.0
 	var twist := 0.0
+	var turned := 0
 	for row in height:
 		var v := (float(row) + 0.5) / float(height)
 		var latitude := PI * 0.5 - v * PI
@@ -175,17 +176,38 @@ func _test_the_flow_agrees(h, gpu: StoichonCloudGpu) -> void:
 			var pixel := image.get_pixel(column, row)
 			var carried := Vector3(pixel.r, pixel.g, pixel.b)
 			worst = maxf(worst, rad_to_deg(exact.angle_to(carried.normalized())))
-			twist = maxf(twist, rad_to_deg(direction.angle_to(exact)))
-	h.check(worst < 0.25,
+			# **The MAP's twist, not the CPU stack's.** The old check measured `direction.angle_to(exact)` — the CPU's
+			# own advection — so it said the stack turns something and never looked at the bake: an identity bake passed
+			# it, and only the angle comparison above caught that. `carried` is the map's answer.
+			var degrees := rad_to_deg(direction.angle_to(carried.normalized()))
+			twist = maxf(twist, degrees)
+			# **The map's own resolution, not a chosen floor.** `rgba16f` carries a component of magnitude about one
+			# to `2^-11`, so a direction is resolved to about `0.04 deg` and anything under that is the format, not the
+			# stack. Counting the texels above it asks the direct question — did the stack move the field here — where
+			# "the largest twist is over 0.1 deg" was passed by one weak vortex anywhere in the map.
+			if degrees > 0.04:
+				turned += 1
+	# **`0.05 deg`, derived rather than chosen.** The map is `rgba16f`: a component of magnitude about one is held
+	# to `2^-11`, which is `0.049 deg` of a unit vector, and the angle between two such directions can see twice
+	# that from two components in quadrature per vector — `0.04 deg` each side, which is what the count above uses.
+	# The measured worst is `0.021 deg` (`runs 2026-12-08`), so this is twice the observed error and a fifth of the
+	# old bound of `0.25`, which was four times the precision the doc named.
+	h.check(worst < 0.05,
 		"and its direction matches the CPU advection (worst %.3f deg over %d texels)" % [
 			worst, width * height
 		])
 	# **The measured twist is well under a degree**, and that is the field being described rather than a defect: the
 	# stack's job is to *deform* the sampling domain, and a fraction of a degree is a large fraction of an eddy's
-	# 3.6° feature. So the check is "not the identity", with the number printed — a hard threshold here would be a
-	# claim about the look that this test has no business making.
-	h.check(twist > 0.1,
-		"and the stack turns it by %.2f deg at most, so an identity map could not pass" % twist)
+	# 3.6° feature. So the check counts the texels the stack actually turned, by more than the map can resolve — a
+	# hard threshold on the maximum would be a claim about the look that this test has no business making, and would
+	# be satisfied by one weak vortex anywhere in the map.
+	# **One texel in a hundred**, against 39 of 2048 (1.9 %) measured: the stack turns a small, localised part of the
+	# map, so a bound at the measured fraction would fail on any legitimate edit to the stack. A hundredth still
+	# rejects an emptied stack, and rejects one weak vortex, which `twist > 0.1` could not.
+	h.check(turned >= (width * height) / 100,
+		"and the stack turns %d of %d texels by more than the map resolves (max %.2f deg), so an identity bake could not pass" % [
+			turned, width * height, twist
+		])
 
 
 ## `fractal_bounding()` is FastNoiseLite's `CalculateFractalBounding()`: `1 / (1 + g + g² + …)`. It is

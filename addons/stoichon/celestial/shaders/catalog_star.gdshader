@@ -5,18 +5,16 @@ shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, fog_disabled;
 // The catalogued stars: one quad each, sized in PIXELS, snapped to a pixel when smaller than one.
 //
-// ------------------------------------------------------------------ THE TWO REGIMES
+// ------------------------------------------------------------------ ONE REGIME: ONE PIXEL
 //
-//   - **Sub-pixel** — the footprint is clamped to exactly one pixel and the quad's centre is snapped to that
-//     pixel's centre, so all of a star's light lands in one pixel from every camera angle. Brightness by
-//     magnitude is carried in the colour's intensity, never by shrinking the footprint below a pixel.
-//   - **Above a pixel** — the snap is released across `[1.0, 1.5]` pixels with a `smoothstep`, and the quad is
-//     drawn as a disk with a one-pixel antialiased edge, so a bright star widens without a step.
+// **Every star is exactly one pixel**, its quad's centre snapped to that pixel's centre, so all of its light
+// lands there from every camera angle. Brightness by magnitude rides in the colour's intensity and nowhere
+// else: a brighter star is a brighter pixel, not a wider one.
 //
-// **Energy is conserved in both regimes**: the fragment's radiance is the star's flux divided by the area the
-// sprite covers, so a wider star is a dimmer one and its total light does not change with its width. The
-// specification's "centre pixel keeps 100% peak" would add light as a star widens; a star's flux does not change
-// with how it is drawn, and the energy check in the acceptance test cannot pass the other way.
+// A second regime — the snap released across `[1.0, 1.5]` px and the quad drawn as an antialiased disk — was
+// written here and removed; `fragment()` is the whole reason it is not coming back by accident. Radiance is the
+// star's flux over the pixel's own solid angle, so energy is the identity rather than a thing to preserve: the
+// sum of a star's pixels is its light.
 //
 // ------------------------------------------------------------------ OCCLUSION, BY THE HARDWARE
 //

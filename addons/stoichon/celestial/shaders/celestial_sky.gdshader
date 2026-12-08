@@ -1,30 +1,15 @@
 shader_type sky;
 #include "res://addons/stoichon/render/radiance.gdshaderinc"
 #include "res://addons/stoichon/celestial/shaders/milky_way.gdshaderinc"
-// Layer 1: the galactic band, and the empty background behind it.
+// Layer 1: the galactic band, at run time, and the empty background behind it.
 //
-// ------------------------------------------------------------------ WHAT A REAL MILKY WAY LOOKS LIKE
+// **The shape is not here.** `band_shape(galactic)` is in `milky_way.gdshaderinc`, which is where the
+// reasoning lives too — what a real Milky Way looks like, the three layers it composites, and the galactic
+// frame — because a bake consumes the same function and one explanation cannot then drift between them.
 //
-// Standing inside the disk, the Milky Way is three overlapping things, and they must be composited in this order:
-//
-//   1. **Dust, in front.** Not a notch cut out of the light — absorbing, cold, and broken into filaments. This is
-//      the feature that makes the band recognisable: the Great Rift, the Coalsack, the lanes between the star
-//      clouds. It sits slightly off the midplane and reddens what is behind it.
-//   2. **Unresolved starlight, behind.** Many overlapping star clouds at several scales, thickest and brightest
-//      towards the centre, thinning and fading towards the anticentre.
-//   3. **The core.** The bulge, near Sgr A*, warmer and much brighter per unit area than the disk, with its own
-//      dust in front of it.
-//
-// A single smooth band with a noise mask subtracted — which is what was here — reads as a featureless smear,
-// because everything above is a *scale* question: the structure lives at octaves that a two-octave field does not
-// have.
-//
-// ------------------------------------------------------------------ THE FRAME
-//
-// `u_galactic` takes a world direction to galactic coordinates: `z` is the north galactic pole, `x` the direction
-// of the galactic centre. So `z` is the sine of galactic latitude, and the angle in the xy plane is longitude,
-// zero at the centre and ±pi at the anticentre. Everything below is a function of those two numbers, so the band
-// has no geometry, no radius and no resolution to lose.
+// What this file is: the host-facing half. It rotates `EYEDIR` into galactic coordinates once, evaluates the
+// shape there, and states the band's **mean** surface brightness and its display gain, which are decisions about
+// how bright the result is rather than about what the band looks like.
 
 uniform mat3 u_galactic = mat3(1.0);
 

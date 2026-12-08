@@ -1,4 +1,4 @@
-// Stoichon's sky: the stars, drawn from the real catalogue.
+// Stoichon's sky: the far half of a body's air, seen from inside it.
 //
 // **Stoichon's own file — edit it here.** Godot 4 sky host: a ShaderMaterial on a Sky resource with
 // background_mode = BG_SKY. Returns LINEAR HDR; the Environment tone maps the whole frame, so tone
@@ -6,39 +6,27 @@
 //
 // ---------------------------------------------------------------- WHAT IT IS
 //
-// The stars that are visible from Sol, at their measured magnitudes, drawn as **one pixel each**.
-// The numbers that make it accurate are in `docs/API.md` and `addons/stoichon/sky/PROVENANCE.md`;
-// the short version is that a magnitude-0 star delivers 2.54e-6 lux, the whole sky delivers 2e-4 lux
-// and the counts run 15 / 48 / 171 / 513 / 1602 / 4800 to magnitudes 1..6.
+// **A body's air, seen from inside it** — the far half of the atmosphere, everything beyond the
+// nearest drawn surface. The near half is `air_shell.gdshader`'s, and the split is the point: a sky
+// shader is drawn behind all geometry, so a deck on a mesh composites over it correctly.
 //
-// **This is an INPUT, not an answer.** Every star shader that came before this one was display
-// referred — it already had an exposure decision baked into it — which is why none of them could
-// respond to Stoichon's scaling EV: a fixed picture multiplied by a variable exposure is a different
-// picture, not the same picture seen differently. Here the radiance is physical and the exposure
-// decides what you can see. Nothing in this file knows what the exposure is.
+// **The stars are not here.** They were, as a per-pixel cell search, and they left because a lattice
+// makes the pixel the unit: a star near a cell boundary is visited by some of the pixels that should
+// carry it and not others, which reads as stars dimming and a few vanishing as the camera turns. They
+// are drawn as objects now — one quad each — by `addons/stoichon/celestial/shaders/catalog_star.gdshader`.
 //
-// ---------------------------------------------------------------- HOW A STAR IS DRAWN
-//
-// One pixel, carrying the star's whole flux, found by a BOX test in normalized device coordinates.
-// NDC and not a lattice, because the pixels TILE the screen: a star belongs to the pixel whose
-// centre is nearest it, so every star lands in exactly one pixel, none can fall between two, and
-// none can be drawn twice. A kernel sampled at the pixel centre cannot promise either.
-//
-// The pixel's value is its illuminance over the pixel's own solid angle, so a brighter star is a
-// brighter pixel, every star is the same size, and the sum of a star's pixels is its light. That
-// also means a higher resolution or a narrower field concentrates the same flux into a smaller
-// angle and the star gets brighter — which is the behaviour Evert chose (2026-10-14), and is what a
-// larger aperture does to a point source.
+// **What is left is physical, not display referred**: the in-scatter is in the same currency as the
+// atmosphere pass, so the frame's exposure decides what you can see. Nothing here knows the exposure.
 //
 // ---------------------------------------------------------------- LICENCE
 // GPL-3.0-or-later. The star DATA beside it is CC BY-SA 4.0 — see PROVENANCE.md.
 shader_type sky;
 #include "res://addons/stoichon/render/radiance.gdshaderinc"
 
-// ===== THE AIR BESIDE THE STARS ==================================================
+// ===== THE AIR, IN THE SKY SLOT ===================================================
 //
 // **The sky slot draws the FAR half of the atmosphere — everything beyond the nearest
-// drawn surface — and the pre-existing atmosphere pass draws the NEAR half.** That split
+// drawn surface — and `air_shell.gdshader` draws the NEAR half.** That split
 // is what makes the medium behave the same from inside and from outside: a sky shader is
 // drawn *behind* all geometry, so a cloud on a mesh composites over it correctly, which a
 // post-transparent pass cannot do (it paints the whole column over the finished frame, so

@@ -249,10 +249,30 @@ func _test_the_store(h) -> void:
 	store.stage("cycle_target", ["T", "Q"])
 	h.check(store.of("cycle_target") == ["T", "Q"], "and an action can have several bindings")
 
+	# **A staged value is not a device row.** Staging is per action and `apply()` writes the default section only,
+	# so `of(action, device)` used to answer the staged value for a named device too — a row the file does not hold
+	# and that no Apply could write.
+	store.stage("bodies_toggle", ["O"])
+	h.check(store.of("bodies_toggle") == ["O"], "a staged binding is what the action reads")
+	h.check(store.of("bodies_toggle", "Some Pad") == Actions.defaults_of("bodies_toggle"),
+		"and it is not what a named device's row reads")
+	# Back to the registry's default, so this leaves nothing behind for the rest of the test — `discard()` would
+	# clear every other action's staging as well, including the unbind this test is about.
+	store.reset("bodies_toggle")
+
+	# **A staged degree of freedom is written and cleared by Apply too.** The writing is what this can observe; the
+	# clearing is consistency with `discard()` and `open()` (which always cleared all three sets), and no public
+	# caller can tell whether a staged copy equal to what was just written is still in the map.
+	var staged_flight := {"keyboard_increase": "BracketRight"}
+	h.check(store.stage_control("roll", staged_flight), "a degree of freedom stages its lines")
+	store.stage("cycle_target", ["T", "Q"])
+
 	var written := store.apply()
 	h.check(written == Actions.ids().size(), "applying writes every action (%d)" % written)
 	h.check(FileAccess.file_exists(path), "and creates the file")
 	h.check(not store.has_changes(), "with nothing left staged")
+	h.check(String(store.control("roll").get("keyboard_increase", "")) == "BracketRight",
+		"and the staged flight line is the one that was written")
 
 	var reread := Store.new()
 	reread.open(path)

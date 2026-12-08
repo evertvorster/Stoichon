@@ -127,8 +127,12 @@ func table(device := "") -> Dictionary:
 
 ## One action's bindings: **staged** if it has been edited, else what the file says, else the
 ## registry's.
+##
+## **A device's row is never the staged one.** Staging is per action and `apply()` writes the default section
+## only, so a staged value is not a device override — returning it for a named device showed the screen a value
+## the file does not hold and could not write.
 func of(action: String, device := "") -> Array:
-	if _staged.has(action):
+	if device.is_empty() and _staged.has(action):
 		return (_staged[action] as Array).duplicate()
 	return _stored(action, device)
 
@@ -313,8 +317,12 @@ func apply() -> int:
 		return -1
 
 	_file = fresh
+	# **All three staging sets, as [method discard] and [method open] clear them.** The flight lines were left
+	# staged, so after a successful Apply `has_changes()` still reported a change and the screen still showed a
+	# value that had just been written.
 	_staged.clear()
 	_staged_axes.clear()
+	_staged_flight.clear()
 	return Actions.ids().size()
 
 

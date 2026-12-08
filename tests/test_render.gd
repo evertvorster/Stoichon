@@ -1159,8 +1159,14 @@ func _test_the_star_occludes_itself(h, scene: StoichonSystemScene, root: Node) -
 			continue
 		h.check(shader.code.contains("star_transmission.gdshaderinc"),
 			"%s includes the star's own transmission" % named)
-		h.check(shader.code.contains("AO = star_transmission("),
-			"and applies it to the light, not to the normal" % [])
+		# **Multiplied, not assigned** — `AO` already holds the air's brightness from the split above (hue on
+		# `ALBEDO`, brightness on `AO`), and `body_ocean.gdshader` always composed the two. A plain `=` threw the
+		# brightness away and left the sun's glint exactly as undimmed as before the split existed — Evert, flying,
+		# 2026-10-25. This check is why the fault could not come back quietly.
+		h.check(shader.code.contains("AO *= star_transmission("),
+			"%s multiplies the star's transmission into the air's brightness rather than replacing it" % named)
+		h.check(shader.code.contains("AO *= air_brightness"),
+			"and the air's brightness is in `AO` before that, which is what `*=` keeps" % [])
 	h.check(
 		FileAccess.get_file_as_string(
 			"res://addons/stoichon/render/star_transmission.gdshaderinc"

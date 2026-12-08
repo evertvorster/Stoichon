@@ -42,8 +42,8 @@
 ; more per kilogram than methane, and methane more than CO2.
 
 ;
-; VISIBLE ABSORPTION, `absorption`, is the per-channel **absorption** cross-section in square metres per
-; molecule at the same 680, 550 and 440 nm as `rayleigh`, and it is what makes a sky's extinction larger
+; `absorption` is the per-channel **visible** absorption cross-section in square metres per molecule at the
+; same 680, 550 and 440 nm as `rayleigh`, and it is what makes a sky's extinction larger
 ; than its scattering. Unlike the IR `greenhouse` it says what SUNLIGHT is lost to, and it is what gives
 ; the mix its single-scattering albedo `w = sigma_scatter / sigma_extinct` -- the number that decides
 ; whether a thick air behaves like a mirror or like a filter.
@@ -62,8 +62,18 @@
 ; The band peaks at 5.15e-21 cm2/molecule at 603 nm, and a 300 DU column comes to 2.6% absorbed at
 ; 550 nm -- which is the check the table is judged against, rather than the values being taken on trust.
 ;
-; Methane's visible bands (619, 665.7 and 703.6 nm, for Titan) are **not in yet**. That is a named gap:
-; zero here means the species is transparent at that wavelength, per the rule `rayleigh` already follows.
+; Methane's visible bands (619, 665.7 and 703.6 nm, for Titan) are **not in yet**.
+; A GUESS: zero here, which claims the species is transparent at those three wavelengths. Titan's own
+; appearance is the evidence against it, and what would settle the entry is a measured methane
+; cross-section in square metres per molecule at each of the three, with the pressure and temperature of
+; the measurement stated -- read the way the ozone entry was. Until then zero means transparent, per the
+; rule `rayleigh` already follows.
+;
+; `strength` is **yield strength in pascals** -- see `species.gd` for what it decides (whether a body of
+; this material was ever rounded by its own gravity, and what a mining mechanism would cut against).
+; A GUESS: 3e8 Pa for iron and nickel against 1e8 for silicate -- the metal-to-rock ratio is what the
+; rounding radius is asked for, and these are the right order of magnitude, not measurements. Settled by
+; published yield strengths for each species.
 
 [sub_resource type="Resource" id="Sp_iron"]
 script = ExtResource("species")

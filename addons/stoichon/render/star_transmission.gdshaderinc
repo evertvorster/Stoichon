@@ -79,21 +79,10 @@ uniform float air_altitude = 0.0;
 
 const float STAR_MIN_HALF_WIDTH = 1.0e-6;
 
-
-// **The air mass of a spherical exponential atmosphere**, approximated in closed form: `1` overhead,
-// `sqrt(pi R / 2H)` at the horizon (34 for Earth, against the Chapman function's 38), monotone between, and
-// within ~20 % of the exact integral everywhere. The plane-parallel `1/cos` it replaces is *unbounded* at
-// the horizon and wrong by a factor of two a few degrees above it — and the horizon is the whole point.
-// **A closed form and not a march**: eight samples across a chord that at the limb is ~2,000 km, against an
-// 8.5 km scale height, was the previous attempt and it under-integrated the one case that matters.
-// **The denominator is FLOORED, and that is the bug that made Luna glow** (2026-10-25). An airless body has a
-// zero scale height, so the horizon term is zero — and on the night side `mu` clamps to zero as well, so the
-// mass is `1/sqrt(0)` = infinity and the caller's own zero column turns it into `0 * inf` = **NaN**. That NaN
-// rides through `exp` into `ALBEDO` and comes out of the tonemap as a bloomed white halo around a black disc.
-// A zero scale height must give a *finite* mass so the caller's zero can multiply it away.
-float star_air_mass(float mu, float scale_height, float solid_radius) {
-	return cloud_air_mass(mu, scale_height, solid_radius);
-}
+// **The air mass is `cloud_air_mass`'s**, and it is documented once, where the law is
+// (`air_optics.gdshaderinc`). A forwarder with its own copy of that note used to sit here; it had no callers.
+// The one thing worth repeating: its denominator is floored so an airless body's zero scale height gives a
+// *finite* mass, which the caller's zero column then multiplies away (a NaN there was Luna's white halo).
 
 
 // **What survives the trip down to this point**, per channel.

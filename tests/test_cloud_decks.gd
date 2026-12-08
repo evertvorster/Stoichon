@@ -123,8 +123,10 @@ func _test_the_cloud_is_sampled_a_step_deep(h, scene: StoichonSystemScene) -> vo
 		"the step-deep sample fades in with the step's own resolution")
 	h.check(not source.contains("if (near_range > 1.0 && deck_footprint"),
 		"rather than switching on at a radius, which drew a circle around the eye")
-	h.check(source.contains("textureLod(\n\t\t\tcover, cloud_map_uv(further),"),
-		"and reads the map with an explicit level, never an implicit derivative")
+	h.check(source.contains("float field_far = cloud_coverage(\n\t\t\tcover, cloud_map_uv(further), cover_texel,"),
+		"and reconstructs that sample the way the near one is reconstructed, so both edges are one kernel")
+	h.check(not source.contains("textureLod(\n"),
+		"rather than a plain bilinear fetch one step behind a Catmull-Rom one")
 	h.check(source.contains("alpha = 1.0 - (1.0 - alpha) * (1.0 - alpha_far);"),
 		"composited behind the near sample rather than replacing it")
 	# **The edge detail acts on the TRANSITION BAND only** — a cloud's body is nowhere near the threshold, so it

@@ -247,6 +247,10 @@ func _test_orbits_from_real_data(h, sol: StoichonSolarSystem) -> void:
 ## and surface frames and the crawl at its surface; a rock has none of that and needs the neighbourhood.
 func _test_orbital_frames(h, sol: StoichonSolarSystem, root: Node) -> void:
 	var scene := StoichonSystemScene.from_content(sol)
+	# **A scene that will not build is the failure, not a reason to stop quietly.** This returned in silence, so a
+	# broken build deleted every check in this section and the run stayed green.
+	h.check(scene != null and scene.build(root) != null,
+		"the orbital-frames scene builds; every check in this section needs it")
 	if scene == null or scene.build(root) == null:
 		return
 	var earth := scene.body_by_id("planet:earth")

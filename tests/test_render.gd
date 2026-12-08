@@ -1256,6 +1256,7 @@ func _test_the_noise_comes_from_one_generator(h) -> void:
 	var files := _shader_files("res://addons/stoichon")
 	h.check(files.size() > 10, "the addon's shaders are found (%d)" % files.size())
 	var users := 0
+	var user_names: Array = []
 	for path in files:
 		var code := FileAccess.get_file_as_string(path)
 		var named := String(path).get_file()
@@ -1269,7 +1270,9 @@ func _test_the_noise_comes_from_one_generator(h) -> void:
 		# than `#include`d at all. A one-off scalar hash (`fract(sin(...))` for an index) is not a field and is
 		# left alone — `ring_sheet` and `deep_sky_profile` use one.
 		if path.ends_with(".gdshader"):
-			users += 1 if code.contains(INCLUDE) else 0
+			if code.contains(INCLUDE):
+				users += 1
+				user_names.append(named)
 			# A compiled shader that calls the generator directly must include it. One that gets the field through
 			# an include of its own — `body_surface.gdshader` through `surface_field.gdshaderinc` — still includes
 			# the generator, because the include is text: nothing reaches `fnl_` without it in the same translation
@@ -1277,7 +1280,13 @@ func _test_the_noise_comes_from_one_generator(h) -> void:
 			if code.contains("fnl_"):
 				h.check(code.contains(INCLUDE),
 					"%s takes its noise from the shared generator" % named)
-	h.check(users >= 1, "and the generator has a compiled user (%d)" % users)
+	# **Named users, not a count that cannot be zero.** `users >= 1` was vacuous while any known shader included the
+	# generator — which the loop above had already asserted file by file. What is worth pinning is *which* shaders
+	# must keep taking their noise from the shared generator: the ground and the deck are the two that would
+	# quietly acquire a second noise source if one were swapped in.
+	for required in ["body_deck.gdshader", "body_surface.gdshader"]:
+		h.check(user_names.has(required),
+			"%s takes its noise from the shared generator (%d users in all)" % [required, users])
 
 
 ## **Every shader below a directory**, so a rule about them cannot be dodged by where a file is put.

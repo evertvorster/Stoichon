@@ -25,15 +25,31 @@ func _test_the_missing_air_term(h, sol: StoichonSolarSystem, materials: Stoichon
 	h.check(per_channel.z > per_channel.x,
 		"a Rayleigh atmosphere reflects blue more than red (%.4f against %.4f)" % [per_channel.z, per_channel.x])
 
-	# **The temperature independence, asserted rather than trusted.** The derivation drops it because
-	# `k(1/m) * H(m)` is `[sigma p / kT] * [kT / m-bar g]` and the two T's cancel — which is also what
-	# stops the albedo depending on itself through the equilibrium temperature that is computed FROM it.
-	# A factor of four in the input temperature must move nothing in the output.
-	var warm := StoichonAtmosphereModel.clear_sky_scalar(
-		earth.atmosphere, materials, StoichonAtmosphereModel.surface_gravity(earth),
-		Vector3.ONE * 4.0
+	# **The temperature independence, as the arithmetic that makes it true.** `k(1/m) * H(m)` is
+	# `[sigma p / kT] * [kT / m-bar g]`, so the two temperatures cancel only because `scale_height` is LINEAR in
+	# temperature. That linearity is the premise and it is checkable; what stood here was `warm * 0.0 == 0.0`,
+	# which is true of every possible output — only a NaN could fail it — and whose fourth argument is `weights`,
+	# not a temperature, so the comment's "factor of four in the input" was not expressible through the call.
+	var gravity_earth := StoichonAtmosphereModel.surface_gravity(earth)
+	var height_at_288 := StoichonAtmosphereModel.scale_height(
+		earth.atmosphere, materials, 288.0, gravity_earth
 	)
-	h.check_near(warm * 0.0, 0.0, "the air's reflection can be weighted by any scheme at all", 1.0e-12)
+	var height_at_1152 := StoichonAtmosphereModel.scale_height(
+		earth.atmosphere, materials, 1152.0, gravity_earth
+	)
+	h.check_near(height_at_1152, height_at_288 * 4.0,
+		"four times the temperature is four times the scale height, which is what cancels it out of the albedo",
+		1.0e-9)
+	# **And the weights are real**, which is the other half of what that dead line was reaching for: the scalar is
+	# the per-channel albedo mixed by them, so a channel-only weighting returns that channel.
+	var air_channels := per_channel
+	h.check_near(
+		StoichonAtmosphereModel.clear_sky_scalar(
+			earth.atmosphere, materials, gravity_earth, Vector3(1.0, 0.0, 0.0)
+		),
+		air_channels.x,
+		"and a weighting that takes only the red channel returns the red channel", 1.0e-12
+	)
 
 	var air := StoichonSurfaceModel.air_albedo(earth, materials)
 	var ground := StoichonSurfaceModel.surface_albedo(earth, materials)

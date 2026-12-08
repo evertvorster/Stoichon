@@ -28,6 +28,13 @@
 ; OUTER BOUNDARY. `rotation_period` is always positive: retrograde is `axial_tilt > 90` (Venus
 ; 177.4, Uranus 97.77). Angles are degrees.
 ;
+; **The two radii are different quantities and the difference is load-bearing.** A *layer's* `radius` is the outer
+; boundary of that layer, so `L_mercury_crust` at 2,439,500 m is the surface of Mercury. A *body's* `radius` is that
+; same solid surface, and it is the datum everything above it is placed from -- `air.gd` builds the shell at
+; `body.radius + body.sky_top`, and a deck's altitude is metres above it. A body's radius is therefore
+; duplicated in its outer layer (see point 1); when the compression model lands the layer is the one that
+; stays.
+;
 ; THREE THINGS THAT ARE DELIBERATELY INCOMPLETE:
 ;
 ; 1. MASS IS AUTHORED FOR EVERY BODY. The derivation should produce mass from the layers, and cannot
@@ -793,14 +800,21 @@ ascending_node = 0.0
 argument_of_periapsis = 0.0
 mean_anomaly_at_epoch = 0.0
 
-; ---------- cloud decks (authored for now; derived from the atmosphere later)
+; ---------- cloud decks
+;
+; A GUESS: **the deck levels and the water deck's albedo are authored here, not derived.** The derivation is
+; planned and nothing owns it: the ice sheet's own level already comes out of the convective column (see its
+; entry below), and that is the shape a water deck would take; settled by putting each deck through the same
+; derivation. A gas giant's deck has the harder case, since its visible face is its whole albedo.
 ;
 ; These carry the albedo as well as the look, because **clouds dominate a planet's reflection**:
 ; without them Earth derives 0.081 against a measured 0.306. They sit on the body rather than in the
 ; atmosphere because a gas giant's visible surface *is* its cloud deck -- what the body looks like
 ; rather than a property of its air. **The giants do carry atmospheres**: all four are authored above
 ; with 101,325 Pa each. An earlier version of this comment said the opposite, and the same false claim
-; had spread to five files before it was caught.
+; had spread to five files before it was caught. **The class doc in `addons/stoichon/system/content/clouds.gd`
+; is where that correction is told in full** — a reader arriving at the deck API meets it there; this is the
+; copy beside the values that were wrong.
 ;
 ; A gas giant's fraction is 1.0 and its albedo is its whole Bond albedo — there is nothing else to
 ; reflect off. The four giant values are the measured ones: Jupiter 0.50, Saturn 0.34, Uranus 0.30,

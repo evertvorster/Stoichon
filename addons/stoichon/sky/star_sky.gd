@@ -12,10 +12,10 @@ extends RefCounted
 ## verified by rolling the camera, not assumed — so the `CAMERA_POSITION_WORLD - centre` subtraction the
 ## deleted air shell needed, against a GLSL float's ~7 significant digits, cannot arise here.
 ##
-## **The camera basis is passed in rather than taken from a built-in.** The shader computes where a
-## star lands on screen and where the pixel is on screen, and those two MUST be computed the same
-## way. Feeding both from the same basis is the only way to guarantee that; it is also what lets a
-## test check the arithmetic without a GPU.
+## **The basis is passed in rather than taken from a built-in.** The air is integrated in the body's
+## own frame, so the shader is handed the rotation that turns a world `EYEDIR` into it —
+## `set_air`'s `to_local` — and the eye and sun in that frame beside it. Nothing on the GPU then has
+## to know which body is being drawn, which is also what lets a test drive the integral without one.
 
 const SHADER := preload("res://addons/stoichon/render/sky_stars.gdshader")
 

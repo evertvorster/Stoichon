@@ -190,7 +190,7 @@ func build(body: StoichonSceneBody, materials: StoichonMaterialTable, light: Vec
 ##
 ## A veil has no condensation level — there is no temperature it is the crossing of; it is a thin sheet of the
 ## same stuff as the deck under it, above it. So its height is derived from the stack instead of claimed from
-## `condensation_levels`, and `_build_decks` places the ordinary layers first so there IS a top to measure.
+## `condensation_levels`, and `build` places the ordinary layers first so there IS a top to measure.
 ##
 ## Its `thickness` is **zero** and that is honest rather than lazy: a veil has no depth to state, and the
 ## shader's alpha for it comes from `1 - e^-tau` on the white texel rather than from a map's thickness. Its
@@ -246,18 +246,6 @@ func _cloud_palette(
 	return Color.WHITE
 
 
-## **A deck, per frame, per layer**: the eye in the deck's own frame, and the map it should be sampling.
-##
-## **Not the star** — that is `_face_bodies_at_star`'s, because it is a surface fact and every body needs it,
-## deck or no deck.
-##
-## **Publishing happens when a map lands, not every frame.** The threshold, the ramp gain and the detail
-## ladder's first octave are all measured off the map in hand, so they must move together and only when it
-## moves — the same rule the ground's materials follow. What changes every frame is the eye's position, which
-## is two uniform writes and no measurement at all.
-##
-## **The eye is handed over in the deck's model space**, divided by the top radius here, in double precision:
-## a deck node's model space is a unit sphere, so nothing astronomical ever reaches a `float`.
 ## **The fog's numbers for this frame** — the paint, how much of the frame it covers, and the air it is seen
 ## through — or an empty dictionary when the eye is in clear air.
 ##
@@ -344,6 +332,18 @@ func fog_for(body: StoichonSceneBody) -> Dictionary:
 	return {}
 
 
+## **A deck, per frame, per layer**: the eye in the deck's own frame, and the map it should be sampling.
+##
+## **Not the star** — that is `_face_bodies_at_star`'s, because it is a surface fact and every body needs it,
+## deck or no deck.
+##
+## **Publishing happens when a map lands, not every frame.** The threshold, the ramp gain and the detail
+## ladder's first octave are all measured off the map in hand, so they must move together and only when it
+## moves — the same rule the ground's materials follow. What changes every frame is the eye's position, which
+## is two uniform writes and no measurement at all.
+##
+## **The eye is handed over in the deck's model space**, divided by the top radius here, in double precision:
+## a deck node's model space is a unit sphere, so nothing astronomical ever reaches a `float`.
 func update(
 	body: StoichonSceneBody, distance: float, show_decks: bool
 ) -> void:
@@ -357,7 +357,7 @@ func update(
 			deck.node.visible = false
 		return
 	# **No level to pick any more**: the deck's sphere IS the ground's mesh, so it is refined by the same walk that
-	# refines the surface under it, and there is no second tessellation to size (see `_build_decks`).
+	# refines the surface under it, and there is no second tessellation to size (see `build`).
 	# **In the BODY's frame**, not the world's: `face_deck` compares this against model-space directions, so a body
 	# that is ever rotated (an axial tilt — see `StoichonSystemScene._build_rings`) would sample its own map from
 	# the wrong direction and its coverage would land where the planet is not.

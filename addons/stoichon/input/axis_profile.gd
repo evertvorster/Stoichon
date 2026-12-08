@@ -12,8 +12,10 @@ extends RefCounted
 ## | `centre` | the player | 0 | where the axis actually rests — **not** forced to the midpoint, because a worn stick's rest is not its middle |
 ## | `deadband` | the player | 0.15 | the **half-width** around `centre` that reads as nothing. A box spanning ±0.15 is *deadband 0.15* |
 ##
-## Nothing consumes a profile yet: there are no axis bindings, so these numbers are stored, shown and
-## calibrated but change no behaviour. That is worth knowing before looking for the effect of one.
+## **Every axis value a binding reads comes through `shape()`**: `input_map.value()` sums the shaped
+## contribution of each axis bound to an action, `controls` shapes what it reports and waits out the
+## deadband before a chord changes what an axis means, and `devices` asks the profile whether an axis is
+## moving at all. So a deadband is not a display: it is the number the ship is flown with.
 ##
 ## `low`/`high` rather than `min`/`max`: those are GDScript's own functions, and a member that shadows
 ## them is a trap waiting for the first line inside this file that wants the function.

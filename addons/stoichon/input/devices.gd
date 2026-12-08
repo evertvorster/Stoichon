@@ -11,8 +11,9 @@ extends RefCounted
 ## - **the vocabulary the binding text uses** — `Joy:<device>/Button:A`, `Joy:<device>/Axis:LEFT_X` — so a
 ##   control that can be seen can be written, and there is no second list to drift.
 ##
-## Nothing here binds anything yet: the grammar that would use these names is reserved and rejected by
-## `StoichonBinding` until the pad work lands.
+## **`StoichonBinding` parses these names**: `_parse_joypad` reads `Button:` and `Axis:` through
+## `button_index()` and `axis_index()` here, so the table a row is labelled from is the same one the
+## binding text is resolved against — a control that can be seen can be written, with no second list.
 ##
 ## **Godot normalises a recognised pad and does not for an unknown one**: a device with a mapping reports
 ## named buttons and axes in `[-1, 1]`, and one without reports raw indices. `is_known()` is that

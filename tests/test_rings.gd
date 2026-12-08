@@ -30,6 +30,7 @@ func run(h, root: Node) -> void:
 	_test_the_band_is_one_draw(h, root)
 	_test_the_layers_cannot_tie(h, root)
 	_test_the_band_grows_a_slot_for_every_deck(h)
+	_test_the_near_rule_range_is_the_model(h, root)
 	_test_a_ring_is_drawn_before_a_nearer_decks(h, root)
 	_test_a_spot_becomes_a_rock_by_one_rule(h, root)
 	_test_a_rock_is_a_body_that_sets_the_unit(h, root)
@@ -535,6 +536,34 @@ func _test_the_band_grows_a_slot_for_every_deck(h) -> void:
 	h.check(out_of_band == 0, "and every slot is its own, inside the band and not the air's")
 	h.check(ring_wrong == 0,
 		"with the ring after the stack from outside and before the air from inside, never in between")
+
+
+## **The near rule's range comes from the model, not from a literal in the shader.** The shader's comment cited
+## `StoichonRingModel.DUST_NEAR_RANGE` and nothing read it: the shader carried its own copy of the number, which is the
+## one thing this project does not let a shader do. The uniform has no default now, so what is asserted is that the
+## material publishes it.
+func _test_the_near_rule_range_is_the_model(h, root: Node) -> void:
+	var scene := StoichonSystemScene.from_content(_sol())
+	if scene == null or scene.build(root) == null:
+		h.check(false, "the system builds")
+		return
+	var published: Array = []
+	for view: Node3D in scene.ring_views():
+		var sheet := view.get_node_or_null("Sheet")
+		if sheet != null and sheet is GeometryInstance3D \
+				and (sheet as GeometryInstance3D).material_override is ShaderMaterial:
+			published.append(
+				((sheet as GeometryInstance3D).material_override as ShaderMaterial).get_shader_parameter(
+					"u_near_range"
+				)
+			)
+	h.check(not published.is_empty(), "every ring has a sheet to publish to (%d)" % published.size())
+	for value in published:
+		h.check(value != null and is_equal_approx(float(value), StoichonRingModel.DUST_NEAR_RANGE),
+			"and the sheet's near range is the model's constant (%s against %s)"
+				% [str(value), str(StoichonRingModel.DUST_NEAR_RANGE)])
+	root.remove_child(scene.container)
+	scene.container.free()
 
 
 func _test_a_ring_is_drawn_before_a_nearer_decks(h, root: Node) -> void:

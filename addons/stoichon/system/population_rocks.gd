@@ -195,7 +195,7 @@ func _build() -> void:
 	_outer = outer
 	_max_shells = ceili(2.0 * outer / _cell) + 2
 
-	var half := sin(deg_to_rad(clampf(pop.inclination.y, 0.0, 90.0)))
+	var half := sin(deg_to_rad(clampf(pop.inclination, 0.0, 90.0)))
 	_half = half
 	var rng := RandomNumberGenerator.new()
 	rng.seed = pop.seed_value
@@ -226,16 +226,24 @@ func _build() -> void:
 		_cells[cell].append(index)
 
 
-## `N(>D) ∝ D^-index`, inverted: a uniform draw becomes a diameter with the right distribution, and
-## nothing is ever smaller than the reference size — the set *is* the population at or above the floor.
+## `N(>D) ∝ D^-index`, inverted: a uniform draw becomes a diameter with the right distribution.
+##
+## **The anchor is `reference_size`, always** — that is what `count` counts, so it is the size the drawn set is the
+## population *at or above*. This used to anchor on `max(reference_size, size_floor)`, which silently moved the whole
+## distribution when a material floor sat above the reference: the same `count` of rocks, drawn from a higher floor,
+## is more large rocks than the law allows (measured on a synthetic 1 in 1,000 case: 4.0 % of draws above 5,000 with
+## the moved anchor against the law's 0.04 %). No content has that arrangement today — Sol's belt is a 10 m floor
+## under a 1 km reference — so no picture moves.
+##
+## `size_floor` is the **material's** floor, not the geometry's, so it clamps what is drawn rather than the
+## distribution it is drawn from: a rock whose draw lands below it is drawn at it.
 func _draw_diameter(rng: RandomNumberGenerator) -> float:
 	var pop := population
-	var floor_size := maxf(pop.reference_size, pop.size_floor)
-	if pop.size_index <= 0.0:
-		return floor_size
+	if pop.reference_size <= 0.0 or pop.size_index <= 0.0:
+		return maxf(pop.reference_size, pop.size_floor)
 	var uniform := maxf(rng.randf(), 1.0e-9)
-	var diameter := floor_size * pow(uniform, -1.0 / pop.size_index)
-	return minf(diameter, maxf(pop.size_ceiling, floor_size))
+	var diameter := pop.reference_size * pow(uniform, -1.0 / pop.size_index)
+	return clampf(diameter, pop.size_floor, maxf(pop.size_ceiling, pop.size_floor))
 
 
 func _cell_of(local: Vector3) -> Vector3i:

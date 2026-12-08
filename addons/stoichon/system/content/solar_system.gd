@@ -149,10 +149,8 @@ func _check_populations() -> PackedStringArray:
 			problems.append("%s starts inside the body it orbits (%s m <= %s m)"
 				% [where, String.num(inner), String.num(parent.radius)])
 
-		if population.inclination.x < 0.0 or population.inclination.y > 90.0:
+		if population.inclination < 0.0 or population.inclination > 90.0:
 			problems.append("%s has an inclination outside [0, 90]" % where)
-		elif population.inclination.y < population.inclination.x:
-			problems.append("%s has an inclination band that runs backwards" % where)
 
 		if population.count <= 0:
 			problems.append("%s holds no fragments" % where)

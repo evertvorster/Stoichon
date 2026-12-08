@@ -29,6 +29,7 @@ func run(h, root: Node) -> void:
 	_test_two_builds_give_the_same_rocks(h)
 	_test_the_index_answers_like_a_linear_scan(h)
 	_test_far_outside_the_band_there_is_nothing(h)
+	_test_the_size_law_is_anchored_on_the_reference(h)
 
 
 func _belt() -> StoichonPopulation:
@@ -37,7 +38,7 @@ func _belt() -> StoichonPopulation:
 	population.parent_id = "star:sol"
 	population.seed_value = 108
 	population.semi_major_axis = Vector2(2.1 * AU, 3.3 * AU)
-	population.inclination = Vector2(0.0, 20.0)
+	population.inclination = 20.0
 	population.reference_size = 1000.0
 	population.count = 1100000
 	population.size_index = 2.5
@@ -97,9 +98,9 @@ func _test_validation(h) -> void:
 	_breaks(h, "a band that starts inside the star",
 		func(population: StoichonPopulation) -> void:
 			population.semi_major_axis = Vector2(1.0e8, 3.3 * AU))
-	_breaks(h, "an inclination that runs backwards",
+	_breaks(h, "an inclination off the sphere",
 		func(population: StoichonPopulation) -> void:
-			population.inclination = Vector2(20.0, 5.0))
+			population.inclination = 95.0)
 	_breaks(h, "no fragments at all",
 		func(population: StoichonPopulation) -> void:
 			population.count = 0)
@@ -552,7 +553,7 @@ func _small_band() -> StoichonPopulation:
 func _random_in_band(rng: RandomNumberGenerator, band: StoichonPopulation) -> Vector3:
 	var radius := rng.randf_range(band.semi_major_axis.x, band.semi_major_axis.y)
 	var azimuth := rng.randf() * TAU
-	var half := sin(deg_to_rad(band.inclination.y))
+	var half := sin(deg_to_rad(band.inclination))
 	var height := rng.randf_range(-half * radius, half * radius)
 	var across := sqrt(maxf(0.0, radius * radius - height * height))
 	return Vector3(across * cos(azimuth), across * sin(azimuth), height)
@@ -577,3 +578,33 @@ func _pixel(camera: Camera3D) -> float:
 	if viewport == null:
 		return 0.0
 	return StoichonLod.pixel_angle(camera.fov, float(viewport.size.y))
+
+
+## **The diameter law is anchored on the size `count` counts.** `count` is the number of rocks at or above
+## `reference_size`, so that is where `N(>D)` starts. Anchoring on `max(reference_size, size_floor)` moved the whole
+## distribution up when a material floor sat above the reference — the same number of rocks drawn from a higher floor,
+## which is more big rocks than the law allows. Sol's belt has a 10 m floor under a 1 km reference, so no content
+## reaches it; this builds the arrangement that does.
+func _test_the_size_law_is_anchored_on_the_reference(h) -> void:
+	var band := _belt()
+	band.reference_size = 1000.0
+	band.size_floor = 10000.0
+	band.size_ceiling = 1.0e6
+	band.size_index = 2.0
+	var rocks := StoichonPopulationRocks.new()
+	rocks.population = band
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261207
+	var draws := 20000
+	var above := 0
+	var lowest := INF
+	for _draw in draws:
+		var diameter := rocks._draw_diameter(rng)
+		lowest = minf(lowest, diameter)
+		if diameter > 10.0 * band.reference_size:
+			above += 1
+	var share := float(above) / float(draws)
+	# The law: a 2.0 index puts 1 % above ten times the reference. A moved anchor put *all* of them there.
+	h.check(share < 0.02,
+		"the law is anchored on the reference size, so 1 %% land above ten times it (%.2f %%)" % (share * 100.0))
+	h.check_near(lowest, band.size_floor, "and nothing is drawn below the material floor", 1.0)

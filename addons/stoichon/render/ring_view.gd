@@ -186,6 +186,9 @@ func _build_sheet() -> void:
 	# **No `u_planet_radius` here.** It is published per frame in `_update`, because the scene sets `planet_radius`
 	# in the same call that updates the rings — a build-time publish can only ever write the zero the field starts at,
 	# which is the reading `_update`'s own comment names as the bug that hid the planet's shadow.
+	# **The near range does belong here**: it is the model's constant, not a per-frame number, and this material is the
+	# only thing that publishes it — the shader carries no default, so an unset parameter would be zero.
+	material.set_shader_parameter("u_near_range", StoichonRingModel.DUST_NEAR_RANGE)
 	var node := MeshInstance3D.new()
 	node.name = "Sheet"
 	node.mesh = mesh

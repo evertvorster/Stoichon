@@ -111,8 +111,13 @@ func _test_the_strip(h) -> void:
 	h.check(Display.band_of(canvas, 0.0) == canvas, "0 % leaves the band the whole canvas")
 	h.check(Display.strip_of(canvas, 0.0).size.y == 0.0, "and the strip nothing at all")
 
-	# A value from a hand-edited file clamps to a picture that still exists rather than to a degenerate one.
-	h.check(Display.band_of(canvas, 1.5).size.y > 0.0, "a nonsense fraction is clamped, not obeyed")
+	# A value from a hand-edited file clamps to a picture that still exists rather than to a degenerate one —
+	# **and to the bound the registry declares**, not merely to something above zero.
+	var widest := Display.STRIP_MAX
+	h.check(Display.band_of(canvas, 1.5).size.y == canvas.size.y * (1.0 - widest),
+		"a nonsense fraction is clamped to the widest strip the registry allows, not obeyed")
+	h.check(Display.band_of(canvas, 0.4) == Display.band_of(canvas, 1.5),
+		"and the clamp's own bound gives the same picture, so '1.5' and 'the maximum' agree")
 	h.check(Display.strip_height(1080, -3.0) == 0, "and a negative one is no strip")
 
 	# **The render resolution describes the WHOLE WINDOW** (Evert, 2026-11-07): a preset must not turn
@@ -130,7 +135,10 @@ func _test_the_strip(h) -> void:
 	# The registry has to agree with the clamp, or a value the screen cannot refuse is a value the rect
 	# silently overrides.
 	h.check(Settings.is_acceptable("hud.strip_height", 0.0), "the registry accepts no strip at all")
-	h.check(Settings.is_acceptable("hud.strip_height", 0.4), "and the widest one the rects allow")
+	h.check(Settings.is_acceptable("hud.strip_height", 0.4),
+		"and accepts the bound itself, which is the value the clamp lands on")
+	h.check(Settings.is_acceptable("hud.strip_height", 0.0),
+		"including the other end, where the strip is nothing")
 	h.check(not Settings.is_acceptable("hud.strip_height", 0.9), "and refuses one that would be a letterbox")
 
 

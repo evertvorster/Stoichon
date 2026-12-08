@@ -33,6 +33,14 @@ extends RefCounted
 
 
 
+## **Why a dispatch was refused, told apart.** One negative number for "the device is already working on the
+## last one" and "the device or its kernel is broken" left two callers reading the same `-1` and acting
+## differently: the scene treats it as "ask next frame", a bake treats it as a failure. [method error] is
+## empty for `BUSY`, because nothing went wrong.
+const BUSY := -1
+const FAILED := -2
+
+
 var _device: RenderingDevice
 ## **How many RIDs this device has created and not freed** — the same instrument its cloud twin carries, and for
 ## the same reason. A whole-map bake creates a texture and a uniform set and frees both; the shader and pipeline
@@ -95,6 +103,7 @@ func open() -> bool:
 		return false
 	_device = device
 	_rids_live += 2  ## the shader and the pipeline, both checked valid above
+	_error = ""
 	return true
 
 
@@ -215,16 +224,19 @@ func heights_packed(
 ## device and [method collect_heights] picks it up, which a caller that is a frame behind anyway can do on
 ## its next tick for free.
 ##
-## **-1 when there is nothing to do**: no device (headless), no directions, or a kernel that would not
-## compile. [method error] says which.
+## **`BUSY` or `FAILED`, never one number for both.** `BUSY` means there is nothing to dispatch — no
+## directions, or a device already working on the previous one — and the caller asks again next frame.
+## `FAILED` means the device or its kernel could not be used, and [method error] says why.
 func dispatch_heights(
 	plan_data: StoichonSurfaceField.Plan, input_bytes: PackedByteArray, count: int
 ) -> int:
-	if count <= 0 or input_bytes.is_empty() or not _open_heights():
-		return -1
+	if count <= 0 or input_bytes.is_empty():
+		return BUSY
+	if not _open_heights():
+		return FAILED
 	# **One at a time**: see [method busy]. A second dispatch here would be a `submit()` the device refuses.
 	if busy():
-		return -1
+		return BUSY
 	# **Padded to the workgroup**, so the kernel needs no bound and no number in the plan's block. The tail is
 	# discarded on read-back.
 	var padded := ceili(count / 64.0) * 64
@@ -238,7 +250,7 @@ func dispatch_heights(
 			_device.free_rid(in_buffer)
 		if out_buffer.is_valid():
 			_device.free_rid(out_buffer)
-		return -1
+		return FAILED
 	_rids_live += 2
 	last_microseconds["create"] = Time.get_ticks_usec() - marker
 
@@ -255,7 +267,7 @@ func dispatch_heights(
 		_device.free_rid(in_buffer)
 		_device.free_rid(out_buffer)
 		_rids_live -= 2
-		return -1
+		return FAILED
 	_rids_live += 1
 
 	# **The plan's block, at the size it declares** — 112 bytes, and the driver rejects anything else. `size` and the
@@ -333,6 +345,11 @@ func bake(
 	uv_origin: Vector2 = Vector2.ZERO, uv_size: Vector2 = Vector2.ONE
 ) -> Image:
 	if not open():
+		return null
+	# **A bake is one submit too**, so it takes its turn rather than asking the device for a second one: with a
+	# dispatch in flight the driver refuses the submit and the bake reads back whatever the previous frame left.
+	if busy():
+		_error = "a heights dispatch is still in flight; a local device runs one submit at a time"
 		return null
 	var w := maxi(width, 1)
 	var h := maxi(height, 1)

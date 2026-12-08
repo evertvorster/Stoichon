@@ -31,7 +31,8 @@ func _test_plan(h) -> void:
 	# the whole range now spanned by real crust levels, one unit of field covers the same 8.9 km of land that it used to
 	# cover in 1.55. What matters is not the constant but the product: the land's measured span times this.
 	h.check_near(earth.amplitude, 6.371e6 * StoichonSurfaceField.RELIEF_FRACTION,
-		"Earth's scale is %.0f m per field unit, 0.10 %% of its radius" % earth.amplitude, 1.0)
+		"Earth's scale is %.0f m per field unit, %.2f %% of its radius"
+			% [earth.amplitude, StoichonSurfaceField.RELIEF_FRACTION * 100.0], 1.0)
 	h.check(earth.amplitude > 5000.0 and earth.amplitude < 8000.0,
 		"which puts nine kilometres of land inside the field's own span")
 
@@ -111,17 +112,21 @@ func _test_plan(h) -> void:
 	# measures from the sea level, so a point at the datum does not move.
 	var points := PackedVector3Array()
 	var directions := PackedVector3Array()
-	for index in 4:
+	for index in 5:
+		# Index 4 is the antipode of index 3, at the same height: a raised point and the point exactly opposite it are
+		# the pair that pins "a radial offset moves them apart", which a sign taken from the wrong place would not.
 		var unit := Vector3(0.0, 1.0, 0.0) if index == 0 else Vector3(
 			1.0, 0.0, 0.0
 		).rotated(Vector3.UP, TAU * float(index) / 3.0).normalized()
+		if index == 4:
+			unit = -directions[3]
 		directions.append(unit)
 		points.append(unit * 6.371e6)
 	# **One scale, and the datum.** The field now carries the land/ocean asymmetry itself (two crust populations), so
 	# the translation is one number per field unit either side of the sea — which is the whole point of the redesign.
 	var sea := 0.0
 	var amplitude := 8919.0
-	var heights := PackedFloat32Array([sea, sea, -1.0, 1.0])
+	var heights := PackedFloat32Array([sea, sea, -1.0, 1.0, 1.0])
 	var before := points.duplicate()
 	StoichonScenePatches.offset_vertices(points, directions, heights, sea, amplitude)
 	# **A centimetre, not a micron**: the heights are a `PackedFloat32Array` — the kernel writes floats — so 0.825
@@ -143,6 +148,16 @@ func _test_plan(h) -> void:
 		"and its ceiling stands one amplitude above it (%.0f m)" % amplitude, 0.01)
 	h.check(points[3].length() > 6.371e6 and points[2].length() < 6.371e6,
 		"so the surface spans both sides of the datum on the same scale: up through the decks, down into the basins")
+	# **Two points exactly opposite each other, raised alike, move apart.** Displacements, not lengths: the pair shares
+	# a radius, so only the direction distinguishes them — and an offset measured from a world axis rather than from the
+	# point's own direction would have moved both the same way.
+	var raised := points[3] - before[3]
+	var antipodal := points[4] - before[4]
+	h.check_near(raised.normalized().dot(antipodal.normalized()), -1.0,
+		"an antipodal pair raised alike moves in opposite directions", 1.0e-6)
+	h.check_near(raised.length(), antipodal.length(),
+		"by the same distance, because one amplitude serves both sides (%.1f m against %.1f m)"
+			% [raised.length(), antipodal.length()], 0.01)
 
 	# **And on a BARREN body the clamp does nothing, which is the case this surface is for.** `sea_level_percentile`
 	# returns the LIQUID fraction of a body's coverage, so a world with no liquid gets 0 and its datum resolves to
@@ -151,7 +166,7 @@ func _test_plan(h) -> void:
 	# be the sea mechanism leaking into a surface that has none.
 	var barren := before.duplicate()
 	var floor := -1.0
-	var field_heights := PackedFloat32Array([floor, floor, -0.5, 0.5])
+	var field_heights := PackedFloat32Array([floor, floor, -0.5, 0.5, 0.5])
 	StoichonScenePatches.offset_vertices(barren, directions, field_heights, floor, amplitude)
 	h.check_near(barren[0].length(), 6.371e6,
 		"on a barren body the lowest ground sits ON the datum, unclamped", 0.01)

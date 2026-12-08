@@ -86,6 +86,10 @@ float cloud_condensation_favouring(float latitude, float cells) {
 // `StoichonCloudField._harmonics()`: one whole wavenumber's meander profile — two integer waves, the second
 // offset so they do not line up. Only whole waves close round a planet, which is a physical constraint and
 // not a tidy-up: the seam test is what found it, twice.
+//
+// **`abs(second - wavenumber) < 0.5` is GDScript's `is_equal_approx` written by hand** — GLSL has no such
+// function, and `0.5` is the nearest-integer boundary the two spellings share. `tests/test_cloud_gpu.gd` is what
+// keeps them agreeing; this is logic rather than a constant, so it is the parity test's job and not a comment's.
 float cloud_harmonics(float wavenumber, float longitude, float phase) {
 	float second = max(1.0, round(wavenumber * CLOUD_MEANDER_SECOND));
 	if (abs(second - wavenumber) < 0.5) {
@@ -198,7 +202,8 @@ float cloud_soft_ceiling(float value) {
 // eddies at the carried position too so the texture inside the arm is the arm's own. The fine half is
 // sampled at the **still** direction, which is what lets detail sit still while the shapes swirl.
 //
-// `has_fine` is the C++'s `fine != null`: a caller with one generator gets no high half, not a quiet one.
+// `has_coarse` and `has_fine` are `StoichonCloudField.intensity_at()`'s `coarse != null` and `fine != null`: a
+// caller with one generator gets no high half, not a quiet one.
 float cloud_intensity_from(
 	vec3 unit, vec3 carried, CloudField field, CloudNoise coarse, bool has_coarse, CloudNoise fine,
 	bool has_fine, float footprint
@@ -221,6 +226,11 @@ float cloud_intensity_from(
 	//
 	// **Decorrelated from the eddies by a large offset in the same generator**: reading the same field at a bigger
 	// feature would give patches shaped like the clouds.
+	//
+	// **The offset is not unit length, and that is deliberate.** `cloud_eddy_at` documents `unit` as a direction;
+	// this passes `carried + (51.7, 0, 68.3)`, which is not one. `StoichonCloudField.intensity_at()` does the same
+	// thing, and `tests/test_cloud_gpu.gd` compares the two texel for texel — so *fixing* this on one side and not
+	// the other breaks parity, and the test is why both are wrong in the same way.
 	float blotch = cloud_eddy_at(
 		carried + vec3(51.7, 0.0, 68.3), field.feature * CLOUD_PATCH_FEATURE, coarse, footprint
 	);
@@ -245,8 +255,9 @@ float cloud_intensity_at(
 ) {
 	// The exact path: compute the flow here. This is what a bake uses, and it is the reference the cached flow is
 	// checked against — `tests/test_cloud_gpu.gd` compares the two texel for texel.
+	vec3 unit = normalize(direction);
 	return cloud_intensity_from(
-		normalize(direction), cloud_advect(normalize(direction), count),
+		unit, cloud_advect(unit, count),
 		field, coarse, has_coarse, fine, has_fine, 0.0
 	);
 }

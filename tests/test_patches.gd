@@ -32,6 +32,27 @@ func run(h, root: Node) -> void:
 	_test_the_limb_is_not_subdivided_as_though_it_faced_the_eye(h)
 	_test_the_walk_is_gated(h)
 	_test_no_t_junctions_survive(h)
+	_test_the_offset_task_reads_nothing_on_the_worker(h)
+
+
+## **A worker may not read an Object's property, and a source check is the only instrument that can say so.**
+## `_apply_offsets` runs in the pool and used to read `body.sea_level` and `body.surface_plan.amplitude` in there —
+## the rule this file states for its two other workers. The values are captured on the main thread and bound as
+## arguments now; this reads the function's own body, so putting a property read back fails here rather than
+## racing a publish in a flight.
+func _test_the_offset_task_reads_nothing_on_the_worker(h) -> void:
+	var source := FileAccess.get_file_as_string("res://addons/stoichon/system/scene_patches.gd")
+	var start := source.find("func _apply_offsets(")
+	h.check(start != -1, "the offset task's body is where this looks for it")
+	if start == -1:
+		return
+	var worker := source.substr(start, source.find("\nfunc ", start + 1) - start)
+	# **Nothing at all**, not a list of known offenders: an `Object` reaching the worker is the fault, so the body
+	# may not name one. Values and the publish's own arrays only.
+	h.check(not worker.contains("body."),
+		"and no `Object` reaches it — every number is bound by the caller, on the main thread")
+	h.check(worker.contains("sea_level") and worker.contains("amplitude"),
+		"with the sea level and the field's amplitude among them")
 
 
 ## **`triangles_of` is the mesh, not a sample of it.** Every other geometric check in this file and in `test_lod` reads

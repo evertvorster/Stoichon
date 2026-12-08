@@ -681,21 +681,32 @@ func poll_publishes(bodies: Array[StoichonSceneBody], force := false) -> void:
 				])
 			_finish_publish(body)
 			continue
+		# **The two numbers the offsets need are read HERE, on the main thread.** `_apply_offsets` runs on a
+		# worker, and everything it is given must be a value: reading `body.sea_level` or the plan's `amplitude`
+		# there is a property read on an `Object` from another thread, which is the rule this file states for its
+		# two other workers and which this one broke.
+		var publish: Dictionary = body.patch_publish_record
 		body.patch_offset_task = WorkerThreadPool.add_task(
-			Callable(self, "_apply_offsets").bind(body, heights)
+			Callable(self, "_apply_offsets").bind(
+				publish["arrays"], publish["directions"] as PackedVector3Array, heights,
+				body.sea_level, body.surface_plan.amplitude
+			)
 		)
 
 
 ## **Runs on a worker thread**: the ground's vertices, moved radially to their real heights. The arrays belong
 ## to this publish alone (the build made them), so nothing else reads them while this runs.
-func _apply_offsets(body: StoichonSceneBody, heights: PackedFloat32Array) -> void:
-	var record: Dictionary = body.patch_publish_record
-	var arrays: Array = record["arrays"]
+##
+## **Not one `Object` reaches this function.** Everything arrives as a value the caller read on the main thread:
+## `sea_level` and the plan's `amplitude` used to be read off `body` in here, and so did the publish record — both
+## are property reads on an `Object` from a worker thread, which is the rule this file states for its two other
+## workers. The arrays are this publish's own, made by the build and read by nobody else.
+func _apply_offsets(
+	arrays: Array, directions: PackedVector3Array, heights: PackedFloat32Array,
+	sea_level: float, amplitude: float
+) -> void:
 	var vertices: PackedVector3Array = arrays[0]
-	offset_vertices(
-		vertices, record["directions"] as PackedVector3Array, heights,
-		body.sea_level, body.surface_plan.amplitude
-	)
+	offset_vertices(vertices, directions, heights, sea_level, amplitude)
 	arrays[0] = vertices
 
 

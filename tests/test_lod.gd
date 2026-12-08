@@ -64,7 +64,8 @@ func _test_the_law(h) -> void:
 			+ "difference is the two pixel angles, not a disagreement about the body")
 
 	var orbit := StoichonLod.angular_radius(EARTH_RADIUS, 1.0e8)
-	h.check_near(rad_to_deg(orbit), 3.6533, "Earth at 100,000 km subtends 0.0638 rad of radius", 1.0e-3)
+	h.check_near(rad_to_deg(orbit), 3.6533,
+		"Earth at 100,000 km subtends 3.6533 degrees of radius (0.0638 rad, and this compares degrees)", 1.0e-3)
 	var orbit_px := StoichonLod.screen_radius_pixels(orbit, p)
 	h.check(orbit_px > 45.0 and orbit_px < 55.0,
 		"which is %.1f px — the plan's 57 px at its own pixel angle" % orbit_px)
@@ -108,8 +109,10 @@ func _test_the_scene_applies_it(h, root: Node) -> void:
 
 	# A camera in the tree, because the pixel angle is measured from the render target rather than from
 	# the canvas rect.
+	# **The player's FOV, read from settings, for the same reason the budget is** — a scene check that built its
+	# camera at a constant would stop describing the player's frame the moment anyone changed the setting by flying.
 	var camera := Camera3D.new()
-	camera.fov = FOV
+	camera.fov = float(StoichonSettings.get_value("camera.fov"))
 	root.add_child(camera)
 	var viewport: Viewport = camera.get_viewport()
 	if viewport == null or viewport.size.y <= 0.0:
@@ -164,6 +167,10 @@ func _test_the_scene_applies_it(h, root: Node) -> void:
 	# was absent for a long time while I was stationary. The second I started moving it popped in"* — a body
 	# only republishes when its selection changes, so a publish that drops the sea leaves it missing until the
 	# ship moves. The sea is the same lattice at ratio 1.0 by construction, so its vertex count is the ground's.
+	# **Asserted, not merely guarded**: the missing thing is exactly what this block exists to catch, and a bare
+	# guard made its absence green.
+	h.check(earth.ocean != null and earth.mesh.mesh != null,
+		"Earth has a sea and a ground mesh, so the publish can be compared")
 	if earth.ocean != null and earth.mesh.mesh != null:
 		h.check(earth.ocean.mesh != null,
 			"the sea is published with the ground, not on the next walk")
@@ -289,6 +296,8 @@ func _test_the_scene_applies_it(h, root: Node) -> void:
 	# multiply the brightness by the colour's own luminance (~0.3) — a plausible mistake, and the one
 	# this measures.
 	var mars := scene.body_by_id("planet:mars")
+	h.check(mars != null and mars.point != null,
+		"Mars has a point sprite, which is what the tint test measures")
 	if mars != null and mars.point != null:
 		var to_star := (star_node.node.global_position - mars.node.global_position).normalized()
 		_place_at_screen_radius(camera, mars, to_star,
@@ -360,6 +369,7 @@ func _test_the_scene_applies_it(h, root: Node) -> void:
 	# not one any more, because its disc is in the frame too.
 	var venus := scene.body_by_id("planet:venus")
 	var venus_point := venus.point
+	h.check(venus_point != null, "Venus has a point sprite, which is what the exposure test measures")
 	if venus_point != null:
 		var venus_material := venus_point.material_override as StandardMaterial3D
 		var attributes := CameraAttributesPractical.new()

@@ -35,7 +35,16 @@ func release() -> void:
 
 
 static func clean() -> void:
+	# **The `.broken` copies too**: a corrupt settings file is set aside rather than deleted, so a run that tests
+	# that behaviour would otherwise leave files that make the next run's existence checks pass by themselves.
+	var paths: Array = [TEST_PATH, BINDINGS_PATH]
 	for path in [TEST_PATH, BINDINGS_PATH]:
+		paths.append(path + ".broken")
+		# **The whole numbering range the store can produce**, not just the first: leaving `.broken.2` behind makes
+		# the next run's first-available check start one number late, which is a failure that only appears twice.
+		for serial in range(1, 10):
+			paths.append("%s.broken.%d" % [path, serial])
+	for path in paths:
 		if FileAccess.file_exists(path):
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 

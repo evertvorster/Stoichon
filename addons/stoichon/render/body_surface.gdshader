@@ -321,7 +321,12 @@ void fragment() {
 		// fiction that leans up to a clamped 19°, far enough to face the sun from well into the dark half. That is
 		// the artefact this factor exists to kill: thin lit outlines tracing every coastline on the night side.
 		// It is applied to the LIGHT and not to the normal on purpose — the tilt is the ground.
-		AO = star_transmission(up, body_sun, footprint_angle);
+		//
+		// **Multiplied, not assigned.** `AO` already carries the air's brightness from twenty lines up, which is
+		// the whole point of splitting the transmittance into hue on `ALBEDO` and brightness here — and a plain
+		// `=` threw that away, leaving the sun's glint exactly as undimmed as before the split was introduced
+		// (Evert, 2026-10-25). `body_ocean.gdshader` always had it right: `star_transmission(...) * air_brightness`.
+		AO *= star_transmission(up, body_sun, footprint_angle);
 		AO_LIGHT_AFFECT = 1.0;
 		// **A cloud's shadow multiplies the star's rather than replacing it** — a deck cannot make the sun rise.
 		// **This point's own height above the datum**, which is what tells the shadow whether this ground is under

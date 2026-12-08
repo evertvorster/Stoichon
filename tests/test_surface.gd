@@ -84,6 +84,11 @@ func _test_the_missing_air_term(h, sol: StoichonSolarSystem, materials: Stoichon
 	])
 	h.check(float(terms["cloud"]) > 0.0 and float(terms["air"]) > 0.0,
 		"with both terms real and the air counted at last")
+	# **One number, one definition.** `cloud_fraction()` used to read the content shorthand `clouds.fraction` while
+	# this dictionary built the covered fraction from the stack's product of gaps — two definitions of one quantity,
+	# and the body's own `fraction` said nothing about the layers below the top.
+	h.check(is_equal_approx(StoichonSurfaceModel.cloud_fraction(earth), float(terms["cloud_fraction"])),
+		"the covered fraction is the stack's product of gaps, not the content shorthand")
 
 	# **The content the net accounting wants, printed rather than guessed.** Only the bodies with a
 	# *partial* deck move: with `f = 1.0` the clear term carries no weight at all, so Venus and all four

@@ -53,7 +53,9 @@ uniform vec3 u_sun_local = vec3(0.0, 1.0, 0.0);
 uniform mat3 u_to_local = mat3(1.0);
 // **How much of it is drawn**, from the host's gate: the air's limb ring in pixels, faded over its last two.
 // A shell that switched on at two pixels would pop, and alpha is the only thing a strength can scale here.
-uniform float u_strength = 1.0;
+// **Zero, like every other uniform in this block**: a host that has not published a frame yet draws no air,
+// rather than drawing a full shell in the one frame before `StoichonAir.frame()` reaches it.
+uniform float u_strength = 0.0;
 // **The frame's own surface**, which is where this march must stop. Sampled rather than tested: the depth
 // attachment is not a storage image.
 uniform sampler2D depth_texture : hint_depth_texture;

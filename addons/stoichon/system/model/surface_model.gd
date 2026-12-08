@@ -184,10 +184,17 @@ static func color(body: StoichonSystemBody, materials: StoichonMaterialTable) ->
 	return _surface_color(body, materials)
 
 
+## **The covered fraction of the disc**: `1 − Π(1 − coverage)` over the stack, the same number
+## `reflectance_terms()["cloud_fraction"]` reports. It used to read the content shorthand `clouds.fraction`, which a
+## multi-layer body may not set and which says nothing about the layers below the top — a flat convenience beside the
+## stack it was superseded by. `clouds.fraction` now has no reader in the engine.
 static func cloud_fraction(body: StoichonSystemBody) -> float:
 	if body.clouds == null:
 		return 0.0
-	return clampf(body.clouds.fraction, 0.0, 1.0)
+	var uncovered := 1.0
+	for index in body.clouds.layer_count():
+		uncovered *= 1.0 - clampf(body.clouds.coverage_at(index), 0.0, 1.0)
+	return 1.0 - uncovered
 
 
 ## The colour blend, in the space the materials are authored in — which is what Godot's

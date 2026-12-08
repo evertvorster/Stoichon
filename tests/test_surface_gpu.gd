@@ -36,6 +36,13 @@ func run(h, root: Node) -> void:
 		# `surface_field.gdshaderinc` uniform check in `test_render`.
 		h.check(not gpu.error().is_empty(),
 			"when the device or its kernel is unavailable, the reason is reported: %s" % gpu.error())
+		h.check(
+			gpu.dispatch_heights(
+				StoichonSurfaceField.plan("planet:earth", 6.371e6),
+				StoichonSurfaceGpu.pack_directions(PackedVector3Array([Vector3.UP])),
+				1
+			) == StoichonSurfaceGpu.FAILED,
+			"a device that will not open answers FAILED, not BUSY, so a caller can tell a retry from a report")
 		print("    (skipped the bake: no usable rendering device — run tests/gpu_check.sh)")
 		return
 	h.check(gpu.live_rids() == 2,
@@ -135,8 +142,14 @@ func run(h, root: Node) -> void:
 	var packed := StoichonSurfaceGpu.pack_directions(directions)
 	var first := gpu.dispatch_heights(plan, packed, directions.size())
 	var refused := gpu.dispatch_heights(plan, packed, directions.size())
-	h.check(first >= 0 and refused == -1 and gpu.busy(),
-		"a second dispatch while one is in flight is refused (%d, %d, busy=%s)" % [first, refused, gpu.busy()])
+	h.check(first >= 0 and refused == StoichonSurfaceGpu.BUSY and gpu.busy(),
+		"a second dispatch while one is in flight is refused as BUSY, not as a fault (%d, %d, busy=%s)"
+			% [first, refused, gpu.busy()])
+	# **The two refusals are different answers, and that is the point of them.** BUSY is a device doing its job
+	# and reports no error; FAILED is a device that will not work and says why. One negative number for both left
+	# the scene retrying what a bake had to report.
+	h.check(gpu.error().is_empty(),
+		"and a busy device reports no error: '%s'" % gpu.error())
 	h.check(gpu.collect_heights(first).size() == directions.size(), "the first one still collects")
 	h.check(not gpu.busy(), "and the device is free once it has")
 	var third := gpu.dispatch_heights(plan, packed, directions.size())

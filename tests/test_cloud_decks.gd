@@ -605,8 +605,12 @@ func _test_the_deck_casts_a_shadow(h, scene: StoichonSystemScene) -> void:
 		var code := FileAccess.get_file_as_string(path)
 		var named := String(path).get_file()
 		h.check(code.contains("cloud_coverage("), "%s reconstructs the coverage" % named)
-		h.check(not code.contains("texture(cover, cloud_map_uv(") and not code.contains("texture(deck_cover, deck_shadow_uv("),
+		h.check(not code.contains("texture(cover, cloud_map_uv(") and not code.contains("texture(deck_cover, cloud_map_uv("),
 			"%s and does not point-sample it" % named)
+		# **One mapping, one home**: the deck, the shadow and the ground all read their map through `cloud_uv`'s
+		# `cloud_map_uv`, because a second copy of the inverse is a shadow where the cloud is not.
+		h.check(not code.contains("deck_shadow_uv") and not code.contains("vec2 equirect("),
+			"%s has no mapping of its own" % named)
 	var kernel := FileAccess.get_file_as_string(
 		"res://addons/stoichon/render/cloud_coverage.gdshaderinc"
 	)

@@ -104,9 +104,6 @@ uniform float land_roughness : hint_range(0.0, 1.0) = 0.9;
 uniform float ground_grain : hint_range(0.0, 0.2) = 0.05;
 uniform float land_specular : hint_range(0.0, 1.0) = 0.15;
 
-const float SURFACE_PI = 3.141592653589793;
-const float SURFACE_TAU = 6.283185307179586;
-
 // **The map's own tilt ceiling**, and it is NOT `relief_max_tilt` — see the clamp below. 0.35 is about 19°:
 // steeper than real terrain at a 19 km sampling scale. **It bounds the lean; it never was the guard against
 // the dark side** — the star's own occlusion is (`star_transmission.gdshaderinc`), because only light that
@@ -140,14 +137,9 @@ varying vec3 unit_position;
 // not from the body's centre — which is how the first version of the shadow's base cull ended up doing nothing.
 varying float surface_altitude;
 
-// The mapping, and it must be the exact inverse of the bake's — `u` around the equator, `v` north-at-the-top.
-// A mismatch here does not look like an error, it looks like bad geography.
-vec2 equirect(vec3 direction) {
-	return vec2(
-		0.5 + atan(direction.z, direction.x) / SURFACE_TAU,
-		0.5 - asin(clamp(direction.y, -1.0, 1.0)) / SURFACE_PI
-	);
-}
+// **The map's `(u, v)` is `cloud_map_uv`'s** (`cloud_uv.gdshaderinc`, pulled in with `cloud_coverage`): `u` around
+// the equator, `v` north-at-the-top, and it must be the exact inverse of the bake's. A local copy of the law used to
+// sit here, called by nothing — the ground's own reads already went through the shared one.
 
 // **The field's plan, assembled from the uniforms above.** One place, so every reader of the field — the height now,
 // and the displacement later — sees the same numbers the bake compiles.

@@ -363,7 +363,9 @@ void fragment() {
 	// **The complement relation survives** (`alpha + transmit = 1`) — what changes is which transmittance: this face
 	// composites what is *behind* it, and what is behind it is a beam (the star's own light), not the diffuse flux
 	// through a scattering slab. The project already draws that distinction explicitly for specular — *"a specular
-	// highlight is a BEAM, not a diffuse one"* — and this is the same quantity.
+	// highlight is a BEAM, not a diffuse one"* — and this is the same quantity. **The full argument is
+	// `StoichonCloudBand.two_flux()`'s** (`system/model/cloud_band.gd`), which is where the diffuse complement the base
+	// uses is derived; this comment is the deck's end of that cross-reference.
 	float column_tau = tau_full * thickness / mu;
 	float transmit = exp(-max(column_tau, 0.0));
 	// **The veil's second scale**, and a no-op on every ordinary deck: `envelope_lobes = 0` skips it entirely.

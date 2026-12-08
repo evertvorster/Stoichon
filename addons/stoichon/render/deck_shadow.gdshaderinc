@@ -80,11 +80,10 @@ bool deck_shadow_present() {
 }
 
 
-// The deck's map is equirect, `u` around the equator and `v` from the north pole — the bake's exact inverse,
-// as everywhere else this map is read.
-vec2 deck_shadow_uv(vec3 direction) {
-	return vec2(0.5 + atan(direction.z, direction.x) / TAU, 0.5 - asin(clamp(direction.y, -1.0, 1.0)) / PI);
-}
+// The deck's map is equirect, `u` around the equator and `v` from the north pole — the bake's exact inverse.
+// **The law is `cloud_map_uv`'s** (`cloud_uv.gdshaderinc`, which every includer of this file already pulls in
+// through `cloud_coverage`), because a second copy of it is a shadow that lands somewhere the cloud is not and
+// reads as bad geography rather than as a bug.
 
 // **The path through the slab along one ray, in column-thicknesses** — `thickness / mu`, with the map read
 // where that ray actually crosses the deck rather than where the point is.
@@ -123,7 +122,7 @@ float deck_column_path(
     // **The LOD comes from the footprint, not from the uv's derivative** — a wrapping coordinate's derivative jumps
     // at the antimeridian and would pick the coarsest mip for one column. See `cloud_coverage.gdshaderinc`.
     float field = cloud_coverage(
-        deck_cover, deck_shadow_uv(crossing), cover_texel,
+        deck_cover, cloud_map_uv(crossing), cover_texel,
         cloud_uv_lod(crossing, footprint_angle, float(max(deck_cover_width, 1)))
     );
     // **No noise ladder here either**, and for a stronger reason than on the deck: a shadow is the *image* of the cloud
@@ -138,6 +137,11 @@ float deck_column_path(
 
 
 // How much of the star's light reaches a point whose unit direction is `p`: `exp(-tau · path)`.
+//
+// **That is a BEAM's law, and it is the right one here**, because a shadow is the direct light arriving rather than
+// the flux leaving a scattering slab. `StoichonCloudBand.two_flux()` in `system/model/cloud_band.gd` is the one
+// place the beam/diffuse distinction is argued — `1 − exp(−τ)` collapses at grazing angles, which is why it is
+// forbidden for a diffuse base and required for this.
 float deck_transmittance(vec3 p, float radius_of_body, float footprint_angle) {
     float path = deck_column_path(p, body_sun, radius_of_body, true, footprint_angle);
     // The star is at or below this point's horizon: there is no direct light to shadow.

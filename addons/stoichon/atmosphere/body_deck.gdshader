@@ -86,14 +86,16 @@ uniform float ramp_gain : hint_range(0.0, 1.0) = 1.0;
 // as a slab: `ALPHA = 1 − exp(−tau · thickness / mu)` with `mu` the view cosine, so the same cloud is
 // *thicker at the limb* because the line of sight through it is longer. That is the difference between a
 // deck that is transparent because a number said so and one that is transparent because it is thin.
+// **The OPTICAL DEPTH changes law; the ALBEDO does not** — `ramp_gain` multiplies the radiance on both paths,
+// so a calibrated mean reflectance is drawn either way. The two branches are alternatives in opacity, not in
+// brightness.
 // **The vertical optical depth of a full column**, from the host — `StoichonSystemScene._deck_tau_full`. The
 // shader multiplies it by the thickness it samples, so opacity and the base's transmittance are the same law
 // from the same texel.
 uniform float tau_full = 0.0;
-// **The light a base shows that did not come straight through**: multiple scattering inside the slab, which
-// has no model here. Enough that a thick cloud reads as the underside of a cloud rather than as a hole.
 // A GUESS: the light a base shows that did not come straight through, standing in for the multiple scattering
-// inside the slab that nothing here models. Settled by a multiple-scattering term.
+// inside the slab that nothing here models — enough that a thick cloud reads as the underside of a cloud rather
+// than as a hole. Settled by a multiple-scattering term.
 const float UNDERSIDE_FLOOR = 0.12;
 // **THE RAGGEDNESS THE MAP CANNOT HOLD.** The map is 8,192 texels wide at most — 4.9 km on Earth — so the edge of a
 // cloud a few hundred metres from the eye is an arc between two texels, however much structure the bake has. This
@@ -291,13 +293,9 @@ void fragment() {
 	// **This is only half of what the ground got**, and that is deliberate: there, the ladder was deleted *and* the
 	// field's own plate belts and crests were continued below the map in the same breath.
 	//
-	// **A cloud continuation was tried on 2026-12-03 and REMOVED the same day.** Three octaves of the field's own
-	// generator, band-limited by the pixel's footprint, added to the map — and at any gain that roughened an edge it
-	// also broke the clouds apart: the map's usable range here is `threshold..1`, 0.11 wide on Earth, so the
-	// amplitude needed to reach the edge at all is a large fraction of the width of the cloud itself. Evert:
-	// *"the clouds are completely broken up. The noise amplitude is way too high. There absolutely should be big
-	// clouds, but the edges should be a little noisy."* The attempt is in the history (`6f758e3`); if it comes back
-	// it has to keep the big clouds, which means the detail lives in the *threshold* rather than in the field.
+	// **A cloud continuation was tried on 2026-12-03 and removed the same day** — see the header's arithmetic: the
+	// map's usable range is `threshold..1`, so an amplitude that reaches the edge is a large fraction of the cloud
+	// itself. What comes back has to live in the threshold. History: `6f758e3`.
 	// **The edge's own detail**, in octaves finer than the map, weighted by how close this texel is to the
 	// threshold — so a cloud's interior is untouched and a deck with no threshold (`threshold = 0`, a
 	// `FEATURELESS` body with a one-texel white map) has no edge to fray and gets none.
@@ -453,13 +451,14 @@ void fragment() {
 	) * float(near_range > 1.0);
 	if (march_weight > 0.003) {
 		vec3 further = normalize(p - to_eye * (near_range / max(planet_radius, 1.0)));
-		// **`textureLod`, never `texture`**: the uv comes from `atan(z, x)` and wraps inside one pixel at the
-		// antimeridian, where an implicit derivative reads the coarsest mip and draws a one-pixel vertical line —
-		// the fault `tests/test_cloud_decks.gd` forbids by name. The level is the footprint's, as everywhere here.
-		float field_far = textureLod(
-			cover, cloud_map_uv(further),
+		// **The same reconstruction as the near sample**, through `cloud_coverage`: this is the *same edge* one step
+		// behind, and the two alphas composite into one picture, so a plain bilinear fetch here would make the far
+		// edge a polyline where the near one is smooth. The LOD is explicit for the reason the include gives — the
+		// uv wraps inside a pixel at the antimeridian and `texture()` would draw a one-pixel seam.
+		float field_far = cloud_coverage(
+			cover, cloud_map_uv(further), cover_texel,
 			cloud_uv_lod(further, deck_footprint, float(max(cover_width, 1)))
-		).r;
+		);
 		float covered_far = smoothstep(threshold - softness, threshold + softness, field_far);
 		float thickness_far = clamp(
 			(field_far - threshold) / max(1.0 - threshold, 1.0e-4), 0.0, 1.0

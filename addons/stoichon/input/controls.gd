@@ -319,8 +319,3 @@ static func _is_source(event: InputEvent, text: String) -> bool:
 	return false
 
 
-func _find_pointer_owner() -> String:
-	for dof in DOFS:
-		if String(_row(dof).get("mouse_movement", "off")) != "off":
-			return dof
-	return ""

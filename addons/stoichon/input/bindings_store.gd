@@ -237,6 +237,9 @@ func stage_control(dof: String, lines: Dictionary) -> bool:
 			continue
 		var text := String(lines[name])
 		if String(name) == "mouse_movement":
+			# **`warp` is still accepted, and means `glide`** — which is what it has always meant, since the pointer
+			# answers only "off or not". The dropdown stopped offering it (no such mode exists), but a settings file
+			# saved while it did must load rather than be rejected.
 			if not ["off", "glide", "warp"].has(text):
 				return false
 			continue

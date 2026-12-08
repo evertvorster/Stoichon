@@ -39,7 +39,6 @@ uniform float u_gain = 30.0;
 // field of view's tangents change on a resize or a zoom, never per frame. The camera's *basis* would have time in
 // it — read from GDScript it is the transform of the frame before the one being drawn — so the basis comes from
 // `INV_VIEW_MATRIX` instead, which is the camera this frame is actually rendered with.
-uniform vec2 u_tan_half = vec2(0.5, 0.5);
 
 const float UNIT_LUX_PER_SR = 100000.0 / 3.14159265358979;
 const float TEXELS_PER_ROW = 512.0;
@@ -51,7 +50,6 @@ varying float v_ratio;
 varying float v_profile;
 // The atlas cell this instance was built into — `INSTANCE_ID` is vertex-stage only, so it comes down as a varying.
 varying vec2 v_cell;
-varying float v_half_px;
 
 void vertex() {
 	int index = INSTANCE_ID;
@@ -70,7 +68,6 @@ void vertex() {
 	// How wide the object is, in pixels, from its own angular size.
 	float diameter = 2.0 * placement.w / max(pixel_angle, 1.0e-12);
 	float half_px = 0.5 * max(diameter, 1.0);
-	v_half_px = half_px;
 
 	// **Under a pixel it snaps like a star**, so a distant galaxy is a point rather than an alias that comes and
 	// goes; above a pixel it keeps its own position and its own size.

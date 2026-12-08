@@ -122,8 +122,6 @@ var _system_scale: Array[StoichonScaleBody] = []
 ## moment it exists, so the speed falls as the ship closes on a band before anything resolves. Nothing is created
 ## or destroyed: this object lives for the session and its position is updated.
 var _ring_spots: Array[StoichonScaleBody] = []
-## The ring spots that are NAMED this frame — `R23`'s pool, for the marker overlay.
-var _ring_marked: Array[Dictionary] = []
 var _scale_bodies: Array[StoichonScaleBody] = []
 var _rocks_version := -1
 
@@ -876,7 +874,6 @@ func _pixel_angle() -> float:
 func _update_rocks(eye: Vector3, pixel: float) -> void:
 	if _camera == null or pixel <= 0.0:
 		return
-	var rings_marked: Array[Dictionary] = []
 	for index in _fragment_bodies.size():
 		var parent := _system.rings.belt_parents[index]
 		if parent == null or parent.node == null:
@@ -905,13 +902,13 @@ func _update_rocks(eye: Vector3, pixel: float) -> void:
 		manager.update(view.pieces(eye, pixel, BODIES_PER_RING), eye, _camera, pixel, _system.wireframe)
 		# **The shape replaces the dot** (`R26`): a splat left behind grows through the shape it stood in for.
 		view.set_hidden_ids(manager.ids())
-	# **`R23` is retired: no spot is named.** It used to mark the next 24 rocks of the nearest band — Evert,
-	# 2026-11-15: *"when the nearest spot on the ring is nearer than any of the other bodies, you can then check for
-	# and mark the next 24 rocks on the HUD"* — and at 100 Mm those labels named rocks that are a fraction of a
-	# pixel across. A rock is named when it resolves into a body, and not before: Evert, 2026-11-21: *"Maybe we just
-	# don't label them at all unless we are starting to resolve them with actual bodies?"* The splats still draw,
-	# so the band is never empty — it is the *names* that wait.
-	_ring_marked = rings_marked
+	# **`R23` is retired: no spot is named, and there is no pool to hand over.** It used to mark the next 24 rocks of
+	# the nearest band — Evert, 2026-11-15: *"when the nearest spot on the ring is nearer than any of the other
+	# bodies, you can then check for and mark the next 24 rocks on the HUD"* — and at 100 Mm those labels named rocks
+	# that are a fraction of a pixel across. A rock is named when it resolves into a body, and not before: Evert,
+	# 2026-11-21: *"Maybe we just don't label them at all unless we are starting to resolve them with actual
+	# bodies?"* The splats still draw, so the band is never empty — it is the *names* that wait. The empty array that
+	# was copied to the overlay every frame went with the rule.
 	_sync_rocks()
 
 
@@ -965,7 +962,6 @@ func _update_markers(camera: Camera3D) -> void:
 			rock_nodes[body.node] = true
 	_markers.rocks = rock_nodes
 	_markers.context_targets = context
-	_markers.targets = _ring_marked
 	# **The band, because the camera draws into it.** The camera is inside the band's `SubViewport`, so
 	# `unproject_position` answers in the band's pixels while the labels are laid out in the root canvas;
 	# `refresh` converts with this rect. See `StoichonMarkers.to_canvas`.

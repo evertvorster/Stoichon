@@ -48,9 +48,9 @@ uniform sampler2D u_star_colour;  // RGBA32F: B-V in R (the rest unused)
 uniform float u_limit_mag = 6.5;
 // The hand scaler on the whole field, in linear units.
 uniform float u_gain = 1.0;
-// The reference star's footprint, in PIXELS, and how fast a brighter one widens.
-uniform float u_psf_px = 0.55;
-uniform float u_size_exponent = 0.18;
+// **No footprint uniforms.** `u_psf_px` and `u_size_exponent` were declared here and set from
+// `celestial_dome.gd`, and nothing in the kernel read either: the snap and the widening are the two lines below
+// that actually place a star, and they take their size from the projection, not from a PSF.
 // The illuminance that gets the reference width — a magnitude-6.5 star.
 uniform float u_lux_reference = 1.011e-8;
 

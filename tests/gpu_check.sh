@@ -10,7 +10,7 @@
 # same report.
 #
 # GODOT, GPU_TIMEOUT and SPACESIM_TESTS override the engine, the deadline and the suite filter.
-set -uo pipefail
+set -euo pipefail
 
 GODOT="${GODOT:-godot-double-mono}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -62,9 +62,12 @@ if grep -q "skipped the bake" "$LOG"; then
 fi
 
 # And the suite must actually have run: a filter that matches nothing reports `0 checks, 0 failed`, which
-# is the success message of a run that tested nothing at all.
-if ! grep -q "texels differ" "$LOG"; then
-	echo "FAILED: the comparison did not run (was the suite selected? SPACESIM_TESTS=\"$SPACESIM_TESTS\") — the log is below"
+# is the success message of a run that tested nothing at all. **Counted from the summary line**, not from a
+# check's message — the first version of this guard looked for the words "texels differ", so rewording one
+# check broke the guard for the run that mattered.
+checks=$(grep -oE "[0-9]+ checks" "$LOG" | tail -1 | awk '{print $1}' || true)
+if [ -z "${checks:-}" ] || [ "${checks:-0}" -eq 0 ]; then
+	echo "FAILED: the run reported no checks (was the suite selected? SPACESIM_TESTS=\"$SPACESIM_TESTS\") — the log is below"
 	cat "$LOG"
 	exit 1
 fi

@@ -240,8 +240,11 @@ func _test_putting_the_ship_back(h, system: StoichonSystemScene, ship: Node3D) -
 		system.frame_tree.active_frame == system.system_frame,
 		"into the system frame"
 	)
+	# **Exactly**, not to a metre: the observer IS the ship node, and the ship is placed at the authored
+	# start, so the two are the same number and any difference is a fault rather than a rounding. The metre
+	# this used to carry was unexplained — and it would have hidden a placement that was a metre out.
 	h.check_vector_near(system.frame_tree.observer.position, system.ship_start(),
-		"at the start position, which is a placement somebody chose", 1.0)
+		"at the start position, which is a placement somebody chose — exactly", 0.0)
 	h.check(system.ship_start().length() > 0.0,
 		"and the start is not the system's origin, so this is not 'inside the star'")
 	h.check(ship != null, "and the ship is still the observer")

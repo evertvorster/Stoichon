@@ -70,8 +70,12 @@ func run(h, root: Node) -> void:
 			var value := image.get_pixel(x, y).r
 			lowest = minf(lowest, value)
 			highest = maxf(highest, value)
-	h.check(highest - lowest > 0.01,
-		"and it carries the field rather than a flat read-back (%.3f to %.3f)" % [lowest, highest])
+	# **A bound that means something, not a bound that holds.** The field is normalised, so the map should span
+	# the field's whole amplitude: Earth reads -1.079 to 0.778 here, a range of 1.857. The bound was 0.01, which a
+	# world 63 m from trough to peak satisfies — a bake that flattened the relief by a factor of a hundred, or wrote
+	# one narrow band of it, passed while the message claimed the map carried the field.
+	h.check(highest - lowest > 1.0,
+		"and it spans the field's amplitude rather than a flattened read-back (%.3f to %.3f)" % [lowest, highest])
 
 	h.check(gpu.live_rids() == 2,
 		"a bake gives back everything it created — only the shader and pipeline remain (%d live)"

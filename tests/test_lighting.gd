@@ -30,6 +30,10 @@ func _test_adaptation_halves(h) -> void:
 	var current_ev := 0.0
 	var steps := int(round(10.0 * 60.0))
 	var halved_on_time := true
+	# **Whether the window was ever entered.** The comparison only runs within half a step of the half-life, so a
+	# rate whose half-life falls outside the ten seconds walked here left the flag at its initial `true` and the
+	# check green without having looked at anything.
+	var sampled := false
 	for i in steps:
 		var delta := 1.0 / 60.0
 		var t := clampf(1.0 - exp(-rate * delta), 0.0, 1.0)
@@ -37,10 +41,14 @@ func _test_adaptation_halves(h) -> void:
 		var elapsed := float(i + 1) * delta
 		# Half a second past the half-life, the gap must be under half what it was at the half-life.
 		if absf(elapsed - half_life) < delta * 0.5:
+			sampled = true
 			var gap_at_half_life := absf(target_ev - current_ev)
 			if gap_at_half_life > 20.0 * 0.55:
 				halved_on_time = false
-	h.check(halved_on_time, "and a large gap is down to about half of itself one half-life later")
+	h.check(sampled,
+		"the half-life is inside the ten seconds this steps through, so the comparison below is real")
+	h.check(sampled and halved_on_time,
+		"and a large gap is down to about half of itself one half-life later")
 	h.check(absf(target_ev - current_ev) < 0.01,
 		"while ten seconds of it settles within a hundredth of a stop (%.4f)" % absf(target_ev - current_ev))
 	h.check(current_ev <= target_ev + 1.0e-9, "and it never overshoots")
@@ -277,6 +285,9 @@ func _test_the_star_light(h, sol: StoichonSolarSystem, root: Node) -> void:
 	# dressed as a constant and was removed on 2026-10-16. What a night side renders at is
 	# `StoichonExposurePass`'s answer for that frame, which is as invisible to this suite as the rest of
 	# the pass's behaviour. What is still checkable is the light that does it.
+	# **Asserted, not merely guarded.** `if scene.star_sky != null:` skipped the check on the very object whose
+	# absence is worth knowing about, so a scene that stopped making a star sky reported nothing at all.
+	h.check(scene.star_sky != null, "the scene has a star sky to light a shadowed surface")
 	if scene.star_sky != null:
 		var sky_lux := scene.star_sky.illuminance(6.5)
 		h.check(sky_lux > 1.0e-4,

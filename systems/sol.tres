@@ -2174,7 +2174,7 @@ composition = Dictionary[String, float]({
 "silicate": 0.17
 })
 semi_major_axis = Vector2(314155528470.0, 493672973310.0)
-inclination = Vector2(0.0, 20.0)
+inclination = 20.0
 reference_size = 1000.0
 count = 1100000
 size_index = 2.5

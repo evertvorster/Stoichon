@@ -32,8 +32,10 @@ extends Resource
 @export var semi_major_axis: Vector2 = Vector2.ZERO
 ## Degrees, to the reference plane. **This is the belt's thickness**, not a per-fragment tilt that
 ## has to be inverted: a fragment is placed inside |z| <= r sin(i), and its own orbit is then given
-## its tilt from the band.
-@export var inclination: Vector2 = Vector2.ZERO
+## its tilt from the band. The band is symmetric about the plane, so this is its HALF-width — a
+## `Vector2` here carried a second degree of freedom nothing read, which is how a value comes to be
+## authored, ignored, and then "fixed" by whoever wires it up next.
+@export var inclination: float = 0.0
 
 ## The anchor every count is derived from: how many fragments are at or above
 ## [member reference_size]. Sol's published figure is 1.1 million above 1 km.
@@ -91,7 +93,7 @@ func volume() -> float:
 	var outer := semi_major_axis.y
 	if inner <= 0.0 or outer <= inner:
 		return 0.0
-	var half := sin(deg_to_rad(clampf(inclination.y, 0.0, 90.0)))
+	var half := sin(deg_to_rad(clampf(inclination, 0.0, 90.0)))
 	return 4.0 / 3.0 * PI * half * (pow(outer, 3.0) - pow(inner, 3.0))
 
 
@@ -103,7 +105,7 @@ func contains(local: Vector3) -> bool:
 	var radius := local.length()
 	if radius < semi_major_axis.x or radius > semi_major_axis.y:
 		return false
-	var half := sin(deg_to_rad(clampf(inclination.y, 0.0, 90.0)))
+	var half := sin(deg_to_rad(clampf(inclination, 0.0, 90.0)))
 	return absf(local.z) <= radius * half
 
 

@@ -37,7 +37,7 @@ func _belt() -> StoichonPopulation:
 	population.parent_id = "star:sol"
 	population.seed_value = 108
 	population.semi_major_axis = Vector2(2.1 * AU, 3.3 * AU)
-	population.inclination = Vector2(0.0, 20.0)
+	population.inclination = 20.0
 	population.reference_size = 1000.0
 	population.count = 1100000
 	population.size_index = 2.5
@@ -97,9 +97,9 @@ func _test_validation(h) -> void:
 	_breaks(h, "a band that starts inside the star",
 		func(population: StoichonPopulation) -> void:
 			population.semi_major_axis = Vector2(1.0e8, 3.3 * AU))
-	_breaks(h, "an inclination that runs backwards",
+	_breaks(h, "an inclination off the sphere",
 		func(population: StoichonPopulation) -> void:
-			population.inclination = Vector2(20.0, 5.0))
+			population.inclination = 95.0)
 	_breaks(h, "no fragments at all",
 		func(population: StoichonPopulation) -> void:
 			population.count = 0)
@@ -552,7 +552,7 @@ func _small_band() -> StoichonPopulation:
 func _random_in_band(rng: RandomNumberGenerator, band: StoichonPopulation) -> Vector3:
 	var radius := rng.randf_range(band.semi_major_axis.x, band.semi_major_axis.y)
 	var azimuth := rng.randf() * TAU
-	var half := sin(deg_to_rad(band.inclination.y))
+	var half := sin(deg_to_rad(band.inclination))
 	var height := rng.randf_range(-half * radius, half * radius)
 	var across := sqrt(maxf(0.0, radius * radius - height * height))
 	return Vector3(across * cos(azimuth), across * sin(azimuth), height)
@@ -577,3 +577,4 @@ func _pixel(camera: Camera3D) -> float:
 	if viewport == null:
 		return 0.0
 	return StoichonLod.pixel_angle(camera.fov, float(viewport.size.y))
+

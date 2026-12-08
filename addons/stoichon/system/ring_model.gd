@@ -162,17 +162,6 @@ static func diameter(draw: float, floor_size: float, ceiling: float, index: floa
 	return minf(diameter, ceiling)
 
 
-## **How many objects exist at or above `size_floor`**, from an authored count at a reference size —
-## `count · (floor/reference)^-index`. This is the number that makes a band's density real rather than a
-## rendering decision.
-static func addressable(population: StoichonPopulation) -> float:
-	if population == null or population.reference_size <= 0.0 or population.size_floor <= 0.0:
-		return 0.0
-	return float(population.count) * pow(
-		population.size_floor / population.reference_size, -population.size_index
-	)
-
-
 ## The band's area in the plane, `pi (r_out² - r_in²)`.
 static func area(population: StoichonPopulation) -> float:
 	if population == null:

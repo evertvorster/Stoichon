@@ -49,10 +49,13 @@ uniform vec3 u_star_local = vec3(0.0, 0.0, 1.0);
 uniform vec3 u_eye_local = vec3(0.0, 0.0, 1.0);
 // The planet's radius, for the shadow it casts across the sheet.
 uniform float u_planet_radius = 0.0;
-// **How near the plane the dust starts letting you see through it**, in metres — see
-// `StoichonRingModel.DUST_NEAR_RANGE`. A look rule and not an optical one: a band's column is opaque at any aspect a
-// camera looks through it from, but a ship flying among the rocks has to be able to see them.
-uniform float u_near_range = 1.0e6;
+// **How near the plane the dust starts letting you see through it**, in metres. A look rule and not an optical one:
+// a band's column is opaque at any aspect a camera looks through it from, but a ship flying among the rocks has to be
+// able to see them.
+// **No default, deliberately.** `StoichonRingModel.DUST_NEAR_RANGE` is the only source, and `StoichonRingView`
+// publishes it when it builds the material — a literal here was a second copy of that number, which nothing reads and
+// nothing would notice going stale.
+uniform float u_near_range;
 
 const float PI_F = 3.14159265358979;
 // A physical radiance becomes the engine's units by dividing by this — a white Lambertian surface under 100,000

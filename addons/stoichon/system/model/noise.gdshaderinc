@@ -58,12 +58,17 @@ const float FNL_GRADIENTS_3D[256] = float[256](
 );
 
 
-// `FastFloor`: truncation toward zero for positives, one less for negatives — i.e. `floor`.
+// `FastNoiseLite`'s `FastFloor` — truncation toward zero for positives, one less for negatives. The body here is
+// plain `floor`, which is the same function for every input, so the port needs no trick to agree with the C++.
 int fnl_fast_floor(float f) {
 	return int(floor(f));
 }
 
 
+// **This multiply overflows and the port relies on it wrapping.** `0x27d4eb2d` is 32-bit signed, so most inputs
+// push `hash` past its range, and GLSL does not define signed overflow — every driver wraps, which is what the C++
+// does, and `tests/test_cloud_gpu.gd` compares baked bytes against the CPU path, so a driver that did something else
+// fails loudly here rather than drawing a field that is plausible and wrong.
 int fnl_hash(int seed, int x_primed, int y_primed, int z_primed) {
 	int hash = seed ^ x_primed ^ y_primed ^ z_primed;
 	hash *= 0x27d4eb2d;
@@ -246,8 +251,9 @@ float fnl_os2s3(int seed, vec3 p) {
 //
 // **Faded and not skipped**, because a fade is continuous and a skip is a step: the octave count changes with distance
 // on every frame of an approach, and a sum whose terms appeared and vanished would make the ground pop as it refined.
-// Full while a pixel holds four samples per feature, gone by two — the sampling limit, and the same law
-// `surface_height` is the one consumer left: the ground's per-pixel field.
+// Full while a pixel holds four samples per feature, gone by two — the sampling limit. `surface_height` is the one
+// consumer left, and it applies the same law by hand (`smoothstep(feature * 0.25, feature * 0.5, footprint)` in
+// `surface_field.gdshaderinc`): the ground's per-pixel field.
 //
 // **The feature starts at `1/frequency`** because `p` is a direction: octave `i` samples the generator at
 // `direction * frequency * lacunarity^i`, so its feature is `1/(frequency * lacunarity^i)` radians across the sphere.

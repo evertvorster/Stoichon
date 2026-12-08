@@ -369,6 +369,19 @@ func _test_the_runtime(h) -> void:
 	runtime.feed(floor_binding)
 	h.check(runtime.held("cycle_target"), "and holds it like a key")
 
+	# **Every source is the FED set, and `value()` is where a poll used to hide.** A pad button read straight from
+	# `Input.is_joy_button_pressed` kept counting through a paused screen, because `release_all()` clears the fed set
+	# and nothing else. The hardware half of this is in the pad-gated test below; this half runs everywhere.
+	var map_source := FileAccess.get_file_as_string(
+		"res://addons/stoichon/input/input_map.gd"
+	)
+	var value_start := map_source.find("func value(")
+	var value_body := map_source.substr(value_start, map_source.find("\nfunc ", value_start + 1) - value_start)
+	h.check(not value_body.contains("Input.is_joy_button_pressed"),
+		"`value()` reads the fed set, not the live device, so a pause can clear it")
+	h.check(value_body.contains("_down.has("),
+		"and that is where every bang source comes from, pad or key")
+
 	# --- the hint text, which the HUD prints
 	h.check(runtime.hint("bodies_toggle") == "P", "the hint is the action's binding text")
 	h.check(runtime.hint("no_such_action").is_empty(), "and empty for an action that does not exist")
@@ -519,6 +532,27 @@ func _test_joypad_matching(h) -> void:
 	)
 	event.pressed = false
 	h.check(not Binding.matches(event, "Joy:%s/Button:A" % named), "a release is not a press")
+
+	# **A pad button is a FED source, like a key.** `value()` used to poll `Input.is_joy_button_pressed` while
+	# every other source read the fed set, so a button pressed behind a paused screen — where `release_all()` has
+	# cleared the set and nothing is being fed — still counted as held. Checked only with a pad attached, because
+	# a test cannot conjure hardware and should not pretend to.
+	var button_text := "Joy:%s/Button:A" % named
+	var store := Store.new()
+	store.open(TEST_DIR.path_join("bindings.cfg"))
+	h.check(store.stage("cycle_target", [button_text]),
+		"a pad button can be bound to an action (%s)" % button_text)
+	var map := InputMapScript.new(store)
+	var press := InputEventJoypadButton.new()
+	press.device = device
+	press.button_index = JOY_BUTTON_A
+	press.pressed = true
+	map.feed(press)
+	h.check(map.value("cycle_target") > 0.5, "a fed pad press reads as a value")
+	map.release_all()
+	h.check(map.value("cycle_target") == 0.0,
+		"and the pause's release clears it, as it clears a key")
+	_clean()
 
 	# **Detecting an axis is watching for the biggest change**, outside its deadband — there is no event to
 	# catch, so the reading itself has to be the evidence.

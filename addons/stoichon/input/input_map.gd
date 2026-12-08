@@ -99,7 +99,12 @@ func value(action: String) -> float:
 				if device < 0:
 					continue
 				if binding.has("button"):
-					if Input.is_joy_button_pressed(device, int(binding["button"])):
+					# **`_down`, not a poll of the live device.** Every other source here is the fed set, and
+					# `release_all()` clears exactly that when a screen takes the pause — a button polled straight
+					# from `Input` kept counting through a menu, so a pad press behind a paused screen read as held.
+					# The one thing that must not change is the axis path below: an axis is a position, not an
+					# edge, and there is no event to feed.
+					if _down.has(_key(action, String(text))):
 						total += 1.0
 				else:
 					var axis_name := String(Devices.AXIS_NAMES[int(binding["axis"])])

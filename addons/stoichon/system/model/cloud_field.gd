@@ -370,8 +370,10 @@ static func vortices(
 	var sizes := PackedFloat32Array()
 	var weights := PackedFloat32Array()
 	var total := 0.0
+	# **The span is the same for every generation**: `log(largest / smallest)` was recomputed inside the loop,
+	# once per generation, for a value neither variable changes.
+	var span := log(largest / smallest)
 	for generation in VORTEX_GENERATIONS:
-		var span := log(largest / smallest)
 		var size := smallest * exp(span * float(generation) / float(maxi(VORTEX_GENERATIONS - 1, 1)))
 		sizes.append(size)
 		var weight := pow(size, -VORTEX_EXPONENT)
@@ -456,10 +458,19 @@ static func intensity_at(
 	# **The floor: the bands are cloud-POOR, never cloud-free**, and `mix` is the number that lifts them — the
 	# same derived quantity the verdict already produces. `Cloud Layers` §"The floor's driver" has the table.
 	var envelope := mix + (1.0 - mix) * bands_at(sample, cells, ratio, phase)
+	# **Nothing below can change the answer, so nothing below runs.** `mix <= 0` leaves the envelope as the bands
+	# alone and a null generator leaves no high half to add; the test used to sit after the blotch and the two eddy
+	# reads, which is three noise evaluations for a return already decided. The envelope itself is not skipped —
+	# it is the answer.
+	if mix <= 0.0 or noise == null:
+		return envelope
 	# **The eddies read the carried sample; the detail reads the still one.** `fine` may be null, in which
 	# case there is no high half to add — which is what a caller that only has one generator gets.
 	# **The patch mask moves the SCALE, not the strength**: reading the same generator at a modulated feature size
 	# gives every patch structure — coarse in one place, finer in the next — instead of "smooth here, noisy there".
+	# **The blotch's argument is deliberately not unit length**, and `eddy_at`'s own note says `unit` must be. The
+	# large offset is what decorrelates the patches from the eddies, and the GPU twin does the same arithmetic —
+	# `tests/test_cloud_gpu.gd` compares the bake texel for texel, so "fixing" this on one side alone breaks parity.
 	var blotch := eddy_at(sample + Vector3(51.7, 0.0, 68.3), feature * PATCH_FEATURE, noise)
 	var patch_scale := lerpf(PATCH_COARSE, PATCH_FINE, blotch)
 	var coarse := eddy_at(sample, feature * patch_scale, noise)
@@ -468,8 +479,6 @@ static func intensity_at(
 		var grain := lerpf(FINE_COARSE, FINE_FINE, blotch)
 		var detail := eddy_at(unit, feature * grain, fine) - 0.5
 		eddy = clampf(coarse + detail * FINE_SHARE, 0.0, 1.0)
-	if mix <= 0.0 or noise == null:
-		return envelope
 	# **Normalising this by `1 + mix` was tried and reverted: it broke the light budget.** Bounding the
 	# modulation keeps the field out of the top byte and fixes the percentile ties, but it also compresses
 	# the field toward its threshold — Earth's mean exceedance fell from ~0.7 to **0.177**, and since the

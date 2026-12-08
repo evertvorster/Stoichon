@@ -58,7 +58,7 @@ func _test_the_ground(h, earth: StoichonSystemBody, materials: StoichonMaterialT
 		air["temperature"] > 200.0 and air["temperature"] < 350.0,
 		"and the temperature is one a body with air can hold (%.0f K)" % air["temperature"]
 	)
-	h.check(air["scale_height"] > 5000.0, "with a scale height in kilometres (%.0f m)" % air["scale_height"])
+	h.check(air["scale_height"] > 5000.0, "with a scale height in kilometres (%.1f km)" % (air["scale_height"] / 1000.0))
 
 
 ## **One scale height up is one e-fold**, which is the law and not a fit — so it is the check that says
@@ -131,7 +131,7 @@ func _test_the_scene(h, root: Node) -> void:
 	h.check(air["body"] == earth, "the nearest body is Earth (%s)" % str(air["body"]))
 	h.check(
 		absf(float(air["altitude"]) - 1000000.0) < 1000.0,
-		"a thousand kilometres up reads as a thousand kilometres (%.0f m)" % air["altitude"]
+		"a thousand kilometres up reads as a thousand kilometres (%.0f km)" % (air["altitude"] / 1000.0)
 	)
 	h.check(
 		air["gravity"] < 9.0 and air["gravity"] > 6.0,

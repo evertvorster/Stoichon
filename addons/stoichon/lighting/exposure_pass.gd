@@ -264,6 +264,11 @@ void main() {
 	// **The fog's colour is the cloud's colour AS THE LIGHT LEAVES IT** — its palette times the air's own per-channel
 	// transmittance at the eye, from the shared law above. At the terminator that is the blue cut by ~140x against the
 	// red's ~7x, so the veil turns orange with the cloud instead of staying white.
+	// **And it takes the frame's exposure.** The palette is in the frame's own radiance units, so the veil is in front
+	// of the eye and must be lit like what is behind it: unscaled, it was the one part of the picture an auto-exposure
+	// could not touch, and it went brighter than the cloud it was replacing as soon as the exposure fell below one.
+	// It is applied *after* the metering (the dispatch below reads the frame as written), so a veil still cannot drive
+	// the exposure — only follow it.
 	// **The alpha already carries the cloud's density at the camera**: the game evaluates the field there — one
 	// `StoichonCloudField.intensity_at()` a frame, ~7 us interpreted — and hands it over through the same `covered`
 	// ramp the deck draws with. Nothing is sampled here, which is right: a map fetch would quantise the fog to a
@@ -276,7 +281,7 @@ void main() {
 			params.misc.y, params.misc.z
 		);
 	}
-	vec3 veiled = mix(exposed, params.palette.xyz * tint, params.screen.w);
+	vec3 veiled = mix(exposed, params.palette.xyz * tint * state.value.x * params.screen.z, params.screen.w);
 	imageStore(color_image, pos, vec4(veiled, c.a));
 }
 """

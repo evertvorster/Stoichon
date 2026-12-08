@@ -102,17 +102,11 @@ vec3 surface_plate_centre(int index, float phase) {
 
 // **Whether a plate stands or sags**, on -1..1 — the bimodality itself.
 //
-// `sin` of an irrational multiple of the index, saturated through a clamp so a plate is either clearly up or
-// clearly down and the crossing between them is smooth rather than an exact sign test (a sign test on a
-// nearly-zero argument is the one way this could come out different on the CPU and the GPU).
-//
-// **The bias is what keeps this from being a 50/50 coin.** The planet's *water* is content's ocean fraction
-// and the sea level is a percentile of this field, so the area split is forced either way — but a field with
-// as many plates up as down puts that percentile in the middle of the gap between the two modes, which
-// drowns every standing plate to its peaks and puts every coastline on a plate boundary. A standing minority
-// is the default instead (about a quarter of the plates reach +1, half sit at -1, and the rest are between),
-// which is what a look at Earth's own hypsometry asks for: a floor with most of the area, and a minority
-// standing clear of it. What the fraction of *water* is stays content's business.
+// **Two populations, and the asymmetry is what keeps them from being a coin.** A field with as many plates standing
+// as sitting puts the sea level's percentile in the middle of the gap between the two modes, which drowns every
+// standing plate to its peaks and puts every coastline on a plate boundary. A standing minority is the default
+// instead — `OCEANIC_SHARE` is the ledger — which is what Earth's own hypsometry asks for: a floor with most of the
+// area, and a minority standing clear of it. What the fraction of *water* is stays content's business.
 // **TWO POPULATIONS, not a spread.** Evert, 2026-11-02: *"a planet has to have a certain amount of rock, with a
 // surface roughness that turns into continents and islands. Then it also needs to have an amount of liquid, which would
 // then fill the lower surfaces first, and give us the ocean level. Should be calculable.... special casing things below

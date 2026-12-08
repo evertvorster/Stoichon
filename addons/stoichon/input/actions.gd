@@ -10,22 +10,17 @@ extends RefCounted
 ## ## `kind` — what the control *is*
 ##
 ## - **trigger** — edge-triggered. It fires and holds nothing: cycle target, bodies on/off.
-## - **rate** — a value produced every frame and self-centering to zero: roll, and throttle up/down.
-## - **level** — a value that *persists* and is set by its inputs: **nothing uses this yet.**
+## - **rate** — a value produced every frame and self-centering to zero.
+## - **level** — a value that *persists* and is set by its inputs.
 ##
-## The distinction is what makes a key and a stick the same action: a key into a `rate` is ±1 (full
-## rate, instantly), and a stick into a `rate` is its deflection. See `StoichonBinding` for how a
-## binding declares which of those it is.
+## **Every action in the registry is a `trigger` today.** `rate` and `level` are in `KINDS` for the day a control
+## produces a value rather than an event: throttle went to a **degree of freedom** in `controls.gd` instead
+## (the ship's own `throttle` field, integrated in `FlightController`), which is why there is no `throttle_up`
+## action to bind. `level` is the kind a pad's absolute stick would want.
 ##
-## ## Why throttle is a pair of rates and not a level
-##
-## `throttle_up` and `throttle_down` are **rates**: each says "+1 while I am held" or "-1", and the
-## level they wind is the ship's own `throttle` field, integrated and clamped in `FlightController`
-## where the rest of the flight model lives. Modelling throttle as one `level` action would need a
-## direction per binding, which is a bigger change than the swap deserved.
-##
-## **`level` is reserved for the day a stick sets a value directly** — absolute or relative — which is
-## the pad work, and it is why the kind exists in the vocabulary before anything uses it.
+## The distinction is what lets a key and a stick be the same action once there is one: a key into a `rate` is
+## ±1, and a stick into a `rate` is its deflection. See `StoichonBinding` for how a binding declares which of
+## those it is.
 ##
 ## ## `category` — where it is shown
 ##
@@ -92,9 +87,6 @@ const REGISTRY := {
 		"category": "Camera",
 		"defaults": ["6"],
 	},
-	# **Turning had no action**: pitch and yaw came from the mouse's own motion, so a stick had nothing to
-	# bind to and no key ever shipped for them. These four start with **no default binding**, which is why
-	# adding them changes nothing for a keyboard and mouse player.
 	# **The one key that gives the pointer back, as a toggle.** Flying needs the mouse captured — mouse look
 	# reads relative motion, and a free pointer hits edges and sits over the view — so there has to be a way
 	# out that is not a whole screen. Press to free it, press it again (or click in the view) to take it

@@ -64,7 +64,7 @@ uniform vec3  u_eye_local = vec3(0.0, 0.0, 6371000.0);
 uniform vec3  u_sun_local = vec3(0.0, 1.0, 0.0);
 uniform mat3  u_to_local = mat3(1.0);
 
-vec3 air_sky(vec3 dir, out vec3 transmittance) {
+vec3 air_sky(vec3 dir) {
 	// **Half the steps of the shell's march, and the sky is the one place that can afford it.** `air_shell`'s 16x8
 	// was measured against a converged reference for a shell that carries a limb, a horizon and a depth-clipped edge
 	// in the same pixel; the sky slot has none of those — it is the smoothest thing in the frame — and it runs per
@@ -76,7 +76,6 @@ vec3 air_sky(vec3 dir, out vec3 transmittance) {
 	const int I_STEPS = 8;
 	const int J_STEPS = 4;
 	const float PI_F = 3.14159265358979;
-	transmittance = vec3(1.0);
 
 	vec3 eye = u_eye_local;
 	float b = dot(dir, eye);
@@ -148,7 +147,6 @@ vec3 air_sky(vec3 dir, out vec3 transmittance) {
 		sum_r += dr * step_size * attenuation;
 		sum_m += dm * step_size * attenuation;
 	}
-	transmittance = exp(-(u_air_mie * depth_m + (u_air_rayleigh + u_air_absorption) * depth_r));
 	return (phase_r * u_air_rayleigh * sum_r + phase_m * u_air_mie * sum_m) * u_air_sun_intensity;
 }
 
@@ -159,12 +157,12 @@ void sky() {
 	// quad each: `StoichonCelestialDome`. What is left here is the far half of an atmosphere, which is real
 	// machinery with a real model behind it and is everything a sky can still do that a mesh cannot.
 	// `air_sky` returns the in-scatter along the ray in the frame's own currency — the same `sun_intensity`
-	// scale the atmosphere pass uses. The transmittance it also computes has no reader left; the air in front
-	// of a body is `air_shell.gdshader`'s.
-	vec3 air_transmittance = vec3(1.0);
+	// scale the atmosphere pass uses. It used to hand back a transmittance as well; nothing read it, because the
+	// air in front of a body is `air_shell.gdshader`'s. That out-parameter is gone rather than left to be mistaken
+	// for a quantity the sky still computes.
 	vec3 air_in_scatter = vec3(0.0);
 	if (u_air_on > 0.5) {
-		air_in_scatter = air_sky(u_to_local * EYEDIR, air_transmittance);
+		air_in_scatter = air_sky(u_to_local * EYEDIR);
 	}
 	// The air's in-scatter is already in the frame's currency (`StoichonAtmosphereModel.sky_scale`).
 	COLOR = air_in_scatter;

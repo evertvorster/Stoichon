@@ -351,14 +351,13 @@ func _test_the_two_scales(h, scene: StoichonSystemScene, materials: StoichonMate
 		"which is what a zero ratio means, and not BANDED", 1.0e-12)
 
 	# --- the eddy scale, which is the other half and a weaker one --------------------------------
+	# **The mean surface temperature, not the equilibrium one**: this check used to compute `equilibrium_temperature`
+	# as well and never read it, a leftover from when the buoyancy was written against it.
 	# `buoyancy_frequency` is the isothermal value standing in for a gap: the profile's lapse IS the dry
 	# adiabat, so the model's own N is zero by construction. The check is that it is the right order
 	# against Earth's real tropospheric ~0.01, not that it is right.
 	var earth := scene.body_by_id("planet:earth")
 	var gravity := StoichonAtmosphereModel.surface_gravity(earth.content)
-	var equilibrium := StoichonAtmosphereModel.equilibrium_temperature(
-		earth.content, materials, luminosity, earth.position.distance_to(scene.star().position)
-	)
 	var temperature := StoichonAtmosphereModel.reference_temperature(
 		earth.content, materials, luminosity, earth.position.distance_to(scene.star().position)
 	)
@@ -426,6 +425,9 @@ func _test_the_layer_stack(h, scene: StoichonSystemScene, materials: StoichonMat
 	# the upper one is at the cold trap rather than at a second lapse crossing.
 	h.check(levels.size() == 2 and found.contains("water_ice") and found.contains("water_vapour"),
 		"Earth's deck stack is water under ice, two levels (%s)" % found.strip_edges())
+	# **Asserted, not merely guarded** — a stack that stopped producing two levels would have deleted the four
+	# checks below rather than failing them.
+	h.check(levels.size() == 2, "there are two levels to compare, so the ice deck checks below are real")
 	if levels.size() == 2:
 		var top: StoichonAtmosphereModel.Condensation = levels[0]
 		var below: StoichonAtmosphereModel.Condensation = levels[1]
@@ -479,16 +481,19 @@ func _test_the_deck_thickness(
 	if earth_deck == null:
 		return
 	h.check(earth_deck.thickness > 1000.0 and earth_deck.thickness < 2000.0,
-		"and it is 1-2 km deep (%.0f m), against cumulus bases at 1-2 km and tops at 2-3" % earth_deck.thickness)
+		"and it is 1-2 km DEEP (%.0f m of cloud); cumulus bases sit at 1-2 km and their tops at 2-3, so the thickness is the kilometre or two the derivation claims"
+			% earth_deck.thickness)
 
 	# **The two bodies where it is honestly wrong, asserted as order with the reason in the message** —
 	# Venus's deck is photochemical H2SO4 while this model condenses CO2 (the same cause as its base being
 	# right for the wrong molecule), and Jupiter's is organised convection against a condensation scale.
 	var venus_deck := _level_of(scene, "planet:venus", "carbon_dioxide", materials, luminosity)
+	h.check(venus_deck != null, "Venus still condenses CO2 into a deck, which is the answer being judged")
 	if venus_deck != null:
 		h.check(venus_deck.thickness > 0.0 and venus_deck.thickness < 5000.0,
 			"Venus's deck comes out %.0f m against a real 20 km one - a different molecule, and its base sits on the tropopause so the cap binds" % venus_deck.thickness)
 	var jupiter_deck := _level_of(scene, "planet:jupiter", "ammonia", materials, luminosity)
+	h.check(jupiter_deck != null, "and Jupiter still condenses ammonia, for the same reason")
 	if jupiter_deck != null:
 		h.check(jupiter_deck.thickness > 0.0 and jupiter_deck.thickness < 10000.0,
 			"and Jupiter's ammonia scale is a few km (%.0f m) against a convective deck" % jupiter_deck.thickness)

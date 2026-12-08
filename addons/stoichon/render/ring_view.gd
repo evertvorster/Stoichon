@@ -1,7 +1,7 @@
 class_name StoichonRingView
 extends Node3D
-## **A ring, drawn.** One `MultiMesh` of point quads, written once; two draw nodes holding it, cut into the
-## half in front of the planet and the half behind; and a handful of uniforms a frame.
+## **A ring, drawn.** One `MultiMesh` of point quads, written once; ONE draw node holding all of it; and a
+## handful of uniforms a frame.
 ##
 ## **Nothing here is per-frame geometry.** The particles never move, so their transforms, radii and their place
 ## in the planet's shadow are baked at build. What changes is the eye — and the shader turns that into the
@@ -26,16 +26,19 @@ extends Node3D
 ##
 ## ## The layer contract
 ##
-## The two halves sit **outside** the planet's own transparent stack, which is declared and tested in
-## [StoichonBodyRenderer]. A tie is not an order: Godot sorts by `render_priority` and then by distance, and
-## every one of these layers is a child of the planet's node, so their distances are equal to the metre. The
-## previous attempt left the air and a cloud deck both at 0 and took a flight to find out.
-## **The two halves sit outside the planet's whole stack**: the air and the decks run `0 … −n` and the sea `−8`,
-## so −100 is beyond all of them and +100 ahead of all of them. The engine's sort rule is written down at
-## `StoichonBodyRenderer.INTERIOR_RENDER_PRIORITY`, and so is the reason the body's own stack is not touched.
-## **After everything a planet wears**, and there is nothing above it: the band is one draw now, so this is the
-## only priority it has. The body's stack runs from −8 (the sea) to 0 (air, decks, interior), see
-## `StoichonBodyRenderer`.
+## **The band is drawn after everything a planet wears**, and a tie is not an order: Godot sorts by
+## `render_priority` and then by distance, and every one of these layers is a child of the planet's node, so their
+## distances are equal to the metre. The previous attempt left the air and a cloud deck both at 0 and took a flight
+## to find out.
+##
+## The body's own stack, from `StoichonBodyRenderer`: the interior at **−16**, the sea at **−8**, the air at **0**,
+## and the decks **1 … 1−n**. `RING_PRIORITY` is clear of all of them.
+##
+## **It is a default, not the rule.** `StoichonSystemScene._assign_transparent_bands` rebases a body's whole
+## transparent stack — air, decks **and its rings** — into a per-body band when anything of that body's is drawn
+## transparent, so that two bodies' layers cannot tie; a ring is then at its band's slot, not at this number, which
+## is what `set_priority()` exists for. `tests/test_rings.gd` pins both branches: the default here for a band with
+## nothing banded around it, and a slot below the nearer body's deck for one that is.
 const RING_PRIORITY := 100
 
 

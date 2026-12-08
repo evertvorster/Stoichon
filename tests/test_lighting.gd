@@ -82,6 +82,7 @@ func run(h, root: Node) -> void:
 	_test_the_star(h, star)
 	_test_the_star_light(h, sol, root)
 	_test_the_frame_exposure(h)
+	_test_the_shadow_law(h)
 
 
 ## The frame-wide pass's two preconditions, both of which are traps that cost a measurement each.
@@ -283,3 +284,27 @@ func _test_the_star_light(h, sol: StoichonSolarSystem, root: Node) -> void:
 				% (sky_lux * 1.0e4))
 
 	scene.container.free()
+
+
+## **The shadow law's two edges.** The review named both and one of them was real: a point at the caster's CENTRE was
+## reported fully lit — the guard that keeps `angle_to` off a zero vector returned 1.0 — while the code's own comment
+## calls a point inside the caster umbra. The other, the `alpha <= 0` special case, is not a second rule against the
+## general law: it is that law's limit, and the two are compared here so a drift in either shows up.
+func _test_the_shadow_law(h) -> void:
+	var caster := Vector3.ZERO
+	var radius := 1.0e8
+	var star := Vector3(0.0, 0.0, -1.0e9)
+	h.check(StoichonLuminance.shadow_fraction(caster, star, caster, radius, 1.0) == 0.0,
+		"a point at the caster's centre is in its umbra, not in full light")
+
+	# A zero-radius star takes the special case; a star of radius 1 at 1e9 radii takes the general one, and the
+	# difference is far below any tolerance the picture would notice.
+	var worst := 0.0
+	for step in 2001:
+		var phi := lerpf(0.0, PI, float(step) / 2000.0)
+		var point := Vector3(sin(phi), 0.0, cos(phi)) * (radius * 0.5)
+		var point_star := StoichonLuminance.shadow_fraction(point, star, caster, radius, 0.0)
+		var real_star := StoichonLuminance.shadow_fraction(point, star, caster, radius, 1.0)
+		worst = maxf(worst, absf(point_star - real_star))
+	h.check(worst < 0.001,
+		"the point-star rule is the general law's limit, not a second rule (worst gap %.6f)" % worst)

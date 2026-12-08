@@ -154,25 +154,32 @@ static func build(parent: Node3D, body: StoichonSceneBody, materials: StoichonMa
 ## **Ask for the extraction, on the worker pool.** Captured values, not members read on the worker: a removal that
 ## lands meanwhile must not change the shape of a build that is already described, and the shape is the one thing
 ## the eye cannot check while it is being used.
+##
+## **Captured means COPIED, and `removals` was the exception** — an `Array` handed to a task by reference, which is the
+## one member a removal lands in. Nothing appends to it yet (mining has no player-facing path), so the fault was
+## latent rather than live; `request_arguments()` is where the capture now happens, so it can be asserted without a
+## worker thread racing the test.
 static func request(body: StoichonSceneBody) -> void:
 	if body.irregular_task != -1 or body.irregular_built:
 		return
 	body.irregular_task = WorkerThreadPool.add_task(
-		_extract.bind(
-			body, hash(body.id), body.radius, body.irregular_resolution, body.removals,
-			body.irregularity
-		)
+		_extract.bind(body, request_arguments(body))
 	)
+
+
+## **What the worker is given.** The seed is the designation's hash rather than the body's, because the same rock is
+## the same shape every session; `removals` is duplicated because the task outlives this call.
+static func request_arguments(body: StoichonSceneBody) -> Array:
+	return [
+		hash(body.id), body.radius, body.irregular_resolution, body.removals.duplicate(), body.irregularity
+	]
 
 
 ## **The extraction itself** — arithmetic only, which is why it may run off the main thread. The mesh is made in
 ## [method poll], because `add_surface_from_arrays` reaches the `RenderingServer`.
-static func _extract(
-	body: StoichonSceneBody, seed_value: int, radius: float, resolution: int, removals: Array,
-	roughness: float
-) -> void:
+static func _extract(body: StoichonSceneBody, arguments: Array) -> void:
 	body.irregular_arrays = StoichonBlobShape.arrays(
-		seed_value, radius, resolution, removals, roughness
+		arguments[0], arguments[1], arguments[2], arguments[3], arguments[4]
 	)
 
 

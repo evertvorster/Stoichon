@@ -224,6 +224,16 @@ func _test_a_fragment_is_an_irregular_body(h) -> void:
 	# **The seed is the designation**, so the same rock is the same shape every time it is extracted, and two
 	# fragments of one population are different rocks.
 	h.check(hash("A-0007") != hash("A-0008"), "two designations seed two shapes")
+
+	# **What the worker is given is COPIED, not referenced.** `request()`'s own doc block says a removal landing
+	# while the extraction runs must not change a build that is already described — and `removals` is the array a
+	# removal lands in, which used to be bound by reference.
+	body.removals.append([Vector3(0.2, 0.0, 0.0), 0.1])
+	var arguments := StoichonIrregularBody.request_arguments(body)
+	body.removals.append([Vector3(-0.2, 0.0, 0.0), 0.1])
+	h.check((arguments[3] as Array).size() == 1,
+		"the extraction is given a copy of the removals, so one landing behind it changes nothing (%d)"
+			% (arguments[3] as Array).size())
 ## **Evert's flight, reproduced headlessly.** Fly from Phobos towards Jupiter: the ship slows down, *Closest*
 ## reads an asteroid, and **no asteroid markers appear**.
 ##

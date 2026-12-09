@@ -7,39 +7,32 @@ extends RefCounted
 ## have several bindings, on several devices, and what lets the settings screen show "Throttle up"
 ## instead of `bindings.throttle_up`.
 ##
-## ## `kind` — what the control *is*
+## ## Why there is no `throttle_up` action
 ##
-## - **trigger** — edge-triggered. It fires and holds nothing: cycle target, bodies on/off.
-## - **rate** — a value produced every frame and self-centering to zero.
-## - **level** — a value that *persists* and is set by its inputs.
+## Throttle is a **degree of freedom**, not an action: `controls.gd`'s `throttle` field, integrated in
+## `FlightController`. A degree of freedom is signed and continuous, an action is an event, and one axis feeding a
+## pair of digital actions is exactly what the binding layer refused to express — `controls.gd`'s header carries the
+## "one source claimed twice" failure that forced the split. `throttle_stop` is here because *stopping* is an event.
 ##
-## **Every action in the registry is a `trigger` today.** `rate` and `level` are in `KINDS` for the day a control
-## produces a value rather than an event: throttle went to a **degree of freedom** in `controls.gd` instead
-## (the ship's own `throttle` field, integrated in `FlightController`), which is why there is no `throttle_up`
-## action to bind. `level` is the kind a pad's absolute stick would want.
-##
-## The distinction is what lets a key and a stick be the same action once there is one: a key into a `rate` is
-## ±1, and a stick into a `rate` is its deflection. See `StoichonBinding` for how a binding declares which of
-## those it is.
+## **A pad's absolute stick would want a level** instead: a value that persists and is set by its input. That is a
+## field the registry does not have and does not need until a control produces a value rather than an event, and it
+## is one field per entry when it comes — not a taxonomy to keep in the meantime. `kind` was that taxonomy for four
+## months, every action a `trigger`, and nothing in the engine ever read it.
 ##
 ## ## `category` — where it is shown
 ##
 ## Groups the rows on the settings screen's Bindings tab. It is presentation, not behaviour.
-
-const KINDS := ["trigger", "rate", "level"]
 
 ## The actions, in the order the settings screen shows them. **The ids are the old settings keys with
 ## `bindings.` dropped**, so an existing `settings.cfg` migrates by removing five characters.
 const REGISTRY := {
 	"settings_screen": {
 		"label": "Settings",
-		"kind": "trigger",
 		"category": "Interface",
 		"defaults": ["Alt+C"],
 	},
 	"player_screen": {
 		"label": "Personal data",
-		"kind": "trigger",
 		"category": "Interface",
 		# **Escape rather than Tab**: Escape is where a player's hand already goes for a menu, and the mouse
 		# is released by opening any screen, which is what the key used to do on its own.
@@ -47,43 +40,36 @@ const REGISTRY := {
 	},
 	"throttle_stop": {
 		"label": "Throttle stop",
-		"kind": "trigger",
 		"category": "Flight",
 		"defaults": ["Backspace"],
 	},
 	"view_forward": {
 		"label": "View forward",
-		"kind": "trigger",
 		"category": "Camera",
 		"defaults": ["1"],
 	},
 	"view_back": {
 		"label": "View aft",
-		"kind": "trigger",
 		"category": "Camera",
 		"defaults": ["2"],
 	},
 	"view_left": {
 		"label": "View left",
-		"kind": "trigger",
 		"category": "Camera",
 		"defaults": ["3"],
 	},
 	"view_right": {
 		"label": "View right",
-		"kind": "trigger",
 		"category": "Camera",
 		"defaults": ["4"],
 	},
 	"view_up": {
 		"label": "View up",
-		"kind": "trigger",
 		"category": "Camera",
 		"defaults": ["5"],
 	},
 	"view_down": {
 		"label": "View down",
-		"kind": "trigger",
 		"category": "Camera",
 		"defaults": ["6"],
 	},
@@ -94,31 +80,26 @@ const REGISTRY := {
 	# or in Godot's own `ui_*` defaults wants it.
 	"mouse_release": {
 		"label": "Free the mouse",
-		"kind": "trigger",
 		"category": "Interface",
 		"defaults": ["F10"],
 	},
 	"cycle_target": {
 		"label": "Cycle target",
-		"kind": "trigger",
 		"category": "Interface",
 		"defaults": ["T"],
 	},
 	"cycle_target_back": {
 		"label": "Cycle target back",
-		"kind": "trigger",
 		"category": "Interface",
 		"defaults": ["Shift+T"],
 	},
 	"bodies_toggle": {
 		"label": "Bodies on/off",
-		"kind": "trigger",
 		"category": "Interface",
 		"defaults": ["P"],
 	},
 	"wireframe_toggle": {
 		"label": "Wireframe",
-		"kind": "trigger",
 		"category": "Interface",
 		"defaults": ["L"],
 	},
@@ -142,10 +123,6 @@ static func row(id: String) -> Dictionary:
 
 static func label_of(id: String) -> String:
 	return String(row(id).get("label", id))
-
-
-static func kind_of(id: String) -> String:
-	return String(row(id).get("kind", ""))
 
 
 static func category_of(id: String) -> String:

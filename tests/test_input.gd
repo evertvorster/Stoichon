@@ -28,29 +28,25 @@ func run(h, _root: Node) -> void:
 	_test_a_mouse_button_modifier(h)
 
 
-## **Every action declares the three things the screen and the runtime need**, and its defaults are
-## real bindings — a registry whose own defaults do not parse is a registry nobody has tried.
+## **Every action declares the things the screen and the runtime need**, and its defaults are real bindings — a
+## registry whose own defaults do not parse is a registry nobody has tried.
 func _test_the_registry(h) -> void:
 	var missing: Array = []
-	var bad_kind: Array = []
 	var no_category: Array = []
 	var bad_default: Array = []
 	for id in Actions.ids():
 		var row := Actions.row(id)
-		if not (row.has("label") and row.has("kind") and row.has("category") and row.has("defaults")):
+		if not (row.has("label") and row.has("category") and row.has("defaults")):
 			missing.append(id)
 			continue
-		if not Actions.KINDS.has(Actions.kind_of(id)):
-			bad_kind.append("%s=%s" % [id, Actions.kind_of(id)])
 		if not Actions.CATEGORIES.has(Actions.category_of(id)):
 			no_category.append("%s=%s" % [id, Actions.category_of(id)])
 		for text in Actions.defaults_of(id):
 			if not Binding.is_valid(String(text)):
 				bad_default.append("%s=%s" % [id, text])
 
-	h.check(missing.is_empty(), "every action declares label, kind, category and defaults%s"
+	h.check(missing.is_empty(), "every action declares label, category and defaults%s"
 		% _detail(missing))
-	h.check(bad_kind.is_empty(), "every kind is one of trigger, rate, level%s" % _detail(bad_kind))
 	h.check(no_category.is_empty(), "every action is in a category the screen shows%s"
 		% _detail(no_category))
 	h.check(bad_default.is_empty(), "and every default binding parses%s" % _detail(bad_default))
@@ -64,20 +60,6 @@ func _test_the_registry(h) -> void:
 		if Actions.in_category(category).is_empty():
 			empty.append(category)
 	h.check(empty.is_empty(), "and no category is empty%s" % _detail(empty))
-
-	# **The four held actions are the only four that are read every frame**; everything else is an
-	# edge. If that ever changes, what `_physics_process` reads changes with it.
-	var rates := Actions.ids().filter(
-		func(id: String) -> bool: return Actions.kind_of(id) == "rate"
-	)
-	var levels := Actions.ids().filter(
-		func(id: String) -> bool: return Actions.kind_of(id) == "level"
-	)
-	# **A rate is a degree of freedom now**, so no action is one: what used to be throttle and roll are
-	# lines on a flight control.
-	h.check(rates.is_empty(), "no action is a rate any more (%d)" % rates.size())
-	h.check(levels.is_empty(), "and no levels yet: a level is what a stick sets directly%s"
-		% _detail(levels))
 
 
 ## **The text format round-trips**, which is what makes the file hand-editable: a value read from

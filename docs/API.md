@@ -1685,17 +1685,20 @@ settings key *being* the action.
 
 | Member | |
 |---|---|
-| `REGISTRY` | id → `{label, kind, category, defaults}`; **thirteen actions**, the ids being the old `bindings.*` keys with the prefix dropped. The flight controls are not among them — a degree of freedom is a dimension, not a press |
-| `KINDS` | `trigger`, `rate`, `level` — what the control *is*, not what it is bound to |
+| `REGISTRY` | id → `{label, category, defaults}`; **fourteen actions**, the ids being the old `bindings.*` keys with the prefix dropped. The flight controls are not among them — a degree of freedom is a dimension, not a press |
 | `CATEGORIES` | `Flight`, `Camera`, `Interface` — where the settings screen shows it |
 | `ids()`, `has(id)`, `row(id)` | |
-| `label_of`, `kind_of`, `category_of`, `defaults_of` | |
+| `label_of`, `category_of`, `defaults_of` | |
 | `in_category(category) -> Array` | the ids in one category, in registry order |
 
-A **trigger** fires on the press and holds nothing. A **rate** is produced every frame and self-centers
-to zero. A **level** persists and is *changed* by its inputs — a key winds the throttle while held, and
-releasing it leaves the level where it got to. That distinction is what makes a key and a stick the
-same action.
+**There is no `kind`.** Every action is a press. **Throttle is a degree of freedom** — `controls.gd`'s `throttle`
+field, integrated in `FlightController` — because a degree of freedom is signed and continuous and an action is an
+event: one axis feeding a pair of digital actions is exactly what the binding layer refused to express, and
+`controls.gd` carries the *"one source claimed twice"* failure that forced the split. `throttle_stop` is here because
+*stopping* is an event. The registry held a `kind` field, a `KINDS` list and a `kind_of()` for four months — every
+entry `trigger`, and nothing in the engine reading it — for the day a control produces a value rather than an event;
+they went on 2026-12-09. **A pad's absolute stick would want a level**: a value that persists and is set directly by
+its input, which is one field per entry when it arrives, not a taxonomy kept in the meantime.
 
 ### `StoichonBinding` — `RefCounted` (static)
 

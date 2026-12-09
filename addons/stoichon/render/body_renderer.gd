@@ -741,14 +741,31 @@ static func ocean_material(liquid: StoichonSpecies) -> ShaderMaterial:
 	return material
 
 
-## **The colour the sea reflects**, from the body's own air: the Rayleigh coefficients are the sky's hue by
-## derivation (1/lambda^4), so a redder sky reflects red for the same reason the sky is blue. Normalised to unit
-## brightness, because the shader scales it — a reflectance, not a radiance.
-static func sky_reflection_tint(air: Dictionary) -> Color:
+## **The sea's reflection of its sky**, as a radiance in the frame's currency.
+##
+## The law is `StoichonCloudBand.sky_radiance`'s — the closed form of the air's single-scatter loop, `p(θ)·β·H`, **a
+## vec3 because `β` is**, so the reflected sky is blue for the sky's own reason and not from a chosen blue.
+##
+## **Its phase is taken at 90°**, the mean over the hemisphere. The Rayleigh phase varies only between 1 and 2 across the
+## whole sky (`3/(16π)(1+cos²)`), and the angular variation a sheen actually shows is Fresnel's, which the shader
+## applies per pixel — so one number per body is the right shape here, not an approximation of convenience.
+##
+## **The currency is `air["sun_intensity"]`'s**: `StoichonAtmosphereModel.sky_scale` lifts it with
+## `StoichonRadiance.GAIN`, so this value goes straight into `EMISSION` and is comparable with every radiance in the
+## frame. What it replaced was a *reflectance* — the same coefficients normalised to unit length — written where a
+## radiance belongs, with a `reflection_gain` of 1.0 standing in for the missing level: about sixty times too dim, which
+## is why the sheen only ever showed at night, where the lit path goes to zero.
+static func sky_reflection(air: Dictionary) -> Vector3:
 	var rayleigh: Vector3 = air.get("rayleigh", Vector3.ZERO)
 	if rayleigh.length() <= 0.0:
-		return Color(0.20, 0.42, 0.90)
-	return Color(rayleigh.x, rayleigh.y, rayleigh.z).srgb_to_linear() / maxf(rayleigh.length(), 1.0e-9)
+		return Vector3.ZERO
+	return StoichonCloudBand.sky_radiance(
+		0.0,
+		rayleigh * float(air.get("rayleigh_scale_height", 1.0)),
+		float(air.get("mie", 0.0)) * float(air.get("mie_scale_height", 1.0)),
+		float(air.get("sun_intensity", 0.0)),
+		float(air["mie_anisotropy"])
+	)
 
 
 ## **The reflectance a deck is drawn at**, so that its *average* is the calibrated albedo while its thick tops

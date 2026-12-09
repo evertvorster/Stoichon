@@ -950,7 +950,7 @@ func _build_body(body: StoichonSceneBody) -> void:
 		body.ocean_material = StoichonBodyRenderer.ocean_material(liquid)
 		body.ocean_material.set_shader_parameter("planet_radius", body.radius)
 		body.ocean_material.set_shader_parameter(
-			"sky_tint", StoichonBodyRenderer.sky_reflection_tint(body.air)
+			"sky_reflection", StoichonBodyRenderer.sky_reflection(body.air)
 		)
 		body.ocean = _add_body_mesh(body.node, body.ocean_material, "%sOcean" % body.name)
 	# **The datum lattice's own node**, wearing the wireframe material for its whole life: it is a debug view and never

@@ -71,10 +71,11 @@ uniform float ocean_specular : hint_range(0.0, 1.0) = 0.45;
 // multiplies it — and a dielectric with `metallic = 0` has nothing else to give. What a real sea does is reflect the
 // sky at grazing angles and drink it at the zenith, which is Fresnel, and no amount of albedo produces it.
 //
-// `sky_tint` is the air's own hue — the Rayleigh coefficients, which are the sky's colour by derivation rather than
-// a blue someone picked — published by the host. `reflection_gain` is the one free number.
-uniform vec3 sky_tint = vec3(0.20, 0.42, 0.90);
-uniform float reflection_gain : hint_range(0.0, 2.0) = 1.0;
+// `sky_reflection` is the sky the water **refracts of**, as a radiance in the frame's currency: the closed form of the
+// air's single-scatter loop (`StoichonCloudBand.sky_radiance`), evaluated per body from the same optics the shell
+// marches — so the hue is the Rayleigh coefficients, which are the sky's colour by derivation rather than a blue
+// someone picked, and the level is the air's own. Published by the host.
+uniform vec3 sky_reflection = vec3(0.0);
 
 // **How deep the water has to be before it stops showing the floor**, in metres. Evert: *"a little transparent, but
 // only for where the water is really shallow."* Fully opaque by this depth, and never fully clear even at the water's
@@ -260,10 +261,22 @@ void fragment() {
 	// as a surface rather than as a blue floor.
 	float facing = clamp(dot(normal, eye_direction), 0.0, 1.0);
 	float fresnel = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
-	// Written into `EMISSION` for the same reason the deck's base is: it is light arriving from the sky, not light
-	// the engine can compute from a light source. It is not multiplied by `AO` either, which is the point — the sky
-	// above still reaches the water when the ground beside it is in shadow.
-	EMISSION = sky_tint * fresnel * reflection_gain;
+	// **A cloud overhead is between the water and the sky**, so one shadow serves both terms: the lit path below and
+	// the reflection here. Computed once because the lookup is the expensive part.
+	float shadow = 1.0;
+	if (deck_shadow_present()) {
+		shadow = deck_shadow_factor(up, planet_radius, 0.0, footprint_angle);
+	}
+	// **And the sky above a patch is only lit while its own sun is up.** This was the missing half: the air's
+	// `sun_intensity` is per BODY — the star's illuminance at its distance — so it cannot say that one side of a planet
+	// is at night, and the sheen was the same brightness on the day side and the night side. `dot(up, body_sun)` is this
+	// patch's own sun elevation, and the band spans **civil twilight, −6° to +6°**: the real sky lags the sun by the
+	// time it takes to cross that, which is the approximation this term makes and its whole error.
+	float daylight = smoothstep(-0.1, 0.1, dot(up, body_sun));
+	// Written into `EMISSION` for the same reason the deck's base is: it is light arriving from the sky, not light the
+	// engine can compute from a light source. **Not multiplied by `AO`**, which is the point — the sky above still
+	// reaches the water when the ground beside it is in shadow, and `AO` is the *star's* occlusion, not the sky's.
+	EMISSION = sky_reflection * fresnel * daylight * shadow;
 
 	// **The same light path the land takes.** The star's own occlusion, the air on the way in (brightness into `AO`
 	// because a specular is built from the light, hue into the albedo), and a cloud's shadow on the water.
@@ -272,7 +285,5 @@ void fragment() {
 	ALBEDO *= air_through / max(air_brightness, 1.0e-3);
 	AO = star_transmission(up, body_sun, footprint_angle) * air_brightness;
 	AO_LIGHT_AFFECT = 1.0;
-	if (deck_shadow_present()) {
-		AO *= deck_shadow_factor(up, planet_radius, 0.0, footprint_angle);
-	}
+	AO *= shadow;
 }

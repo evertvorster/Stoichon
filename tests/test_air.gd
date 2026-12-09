@@ -16,6 +16,7 @@ func run(h, _root: Node) -> void:
 	_test_a_star_is_never_the_subject(h)
 	_test_the_dictionary_carries_everything_the_march_reads(h)
 	_test_the_shader_carries_no_second_value(h)
+	_test_the_sea_reflects_a_radiance(h)
 
 
 ## A body with no air is empty, so it is never named even when it is nearest.
@@ -83,6 +84,43 @@ func _test_the_dictionary_carries_everything_the_march_reads(h) -> void:
 			"mie_anisotropy", "sun_intensity"]:
 		h.check((found["air"] as Dictionary).has(key), "the air dictionary carries %s" % key)
 	h.check_near(float(found["planet_radius"]), 6.371e6, "the planet radius is the body's", 1.0)
+
+
+## **The sea's reflection is a radiance in the frame's currency, and not a reflectance.** `D5`: the term was the
+## Rayleigh coefficients normalised to **unit length** with a `reflection_gain` of 1.0 standing in for the level, which
+## made it a constant — the night side of an ocean reflected the same sky the day side did, because nothing in it
+## depended on the star. What is asserted here is the arithmetic the fix rests on: the level comes from the air
+## (`sun_intensity`, already lifted by `StoichonRadiance.GAIN`) and the hue from the coefficients. **The day/night term
+## itself is the shader's** (`smoothstep(-0.1, 0.1, dot(up, body_sun))`, civil twilight), and it is the flight's.
+func _test_the_sea_reflects_a_radiance(h) -> void:
+	var air := {
+		"rayleigh": Vector3(5.8e-6, 1.35e-5, 3.1e-5),
+		"rayleigh_scale_height": 8427.0,
+		"mie": StoichonAtmosphereModel.MIE_COEFFICIENT,
+		"mie_scale_height": StoichonAtmosphereModel.MIE_SCALE_HEIGHT,
+		"mie_anisotropy": StoichonAtmosphereModel.MIE_ANISOTROPY,
+		"sun_intensity": 8237.0,
+	}
+	var reflection := StoichonBodyRenderer.sky_reflection(air)
+	h.check(reflection.length() > 2.0,
+		"the sea reflects a radiance and not a unit-length colour (%.1f, %.1f, %.1f)"
+			% [reflection.x, reflection.y, reflection.z])
+	# The brightest channel is the coefficient's own, so the hue is the air's rather than a blue someone picked. The Mie
+	# term is white, so the ratios are not exact — the ordering is the claim.
+	var coefficient: Vector3 = air["rayleigh"]
+	var brightest := 0
+	if coefficient.y > coefficient.x and coefficient.y > coefficient.z:
+		brightest = 1
+	if coefficient.z > coefficient.x and coefficient.z > coefficient.y:
+		brightest = 2
+	h.check(reflection[brightest] >= maxf(reflection.x, maxf(reflection.y, reflection.z)),
+		"and its brightest channel is the coefficient's own, so the sky's colour is derived")
+	var brighter := air.duplicate()
+	brighter["sun_intensity"] = 2.0 * float(air["sun_intensity"])
+	h.check_near(StoichonBodyRenderer.sky_reflection(brighter).x, 2.0 * reflection.x,
+		"and it follows the star's light, which is the thing the old constant could not do", 1.0e-3)
+	h.check(StoichonBodyRenderer.sky_reflection({}).is_zero_approx(),
+		"with no air it is nothing at all, rather than a default blue")
 
 
 ## **The shader carries no second copy of a number the derivation owns.** Every uniform in it has a writer before the

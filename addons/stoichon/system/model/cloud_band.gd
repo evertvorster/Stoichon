@@ -17,6 +17,12 @@ extends RefCounted
 ## `spans` because a second shell at a deck's base would want it, the rest as the law the deck was designed
 ## against and the record of what the march had to respect.
 ##
+## **Retained deliberately, and this paragraph is why it is not deleted.** It is the law the decks were designed
+## against and the post-mortem of three attempts that failed, `tests/test_cloud_band.gd` holds it, and the design it
+## belongs to is [[Stoichon/Cloud Layers|Cloud Layers]] in the vault. **A lean pass that counts one live function here
+## has found the intended state, not a leftover** — the next deletion of this kind belongs to whatever actually draws
+## a deck's underside, and when that exists this file becomes its specification rather than its post-mortem.
+##
 ## ## The two laws, and why the step is not a choice
 ##
 ## A ray's chord through a band is geometry; how finely that chord must be marched is optics. They are

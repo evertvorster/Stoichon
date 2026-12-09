@@ -24,9 +24,11 @@ extends RefCounted
 ## ## The three engine traps this file is the home of
 ##
 ## - **A local device belongs to the thread that created it.** Every guarded call checks `render_thread_id`
-##   against the caller (`rendering_device.cpp`, 4.7.2), so a `WorkerThreadPool` task that touches one reports
-##   an error and does nothing. The engine allows a device created *on* a worker; this project creates its own
-##   where the bake runs, which is the main thread, so that is where a bake happens.
+##   against the caller (`rendering_device.cpp`, 4.7.2), and that id is set to the creating thread inside
+##   `initialize()`. So a pool thread that touches a device opened on the main thread reports an error and does
+##   nothing — which is where the *"can only be called from the render thread"* message comes from, and why the
+##   fix is *where you opened it* rather than which thread you think you are. This project opens its device
+##   where the bake runs, on the main thread.
 ## - **A local device left alive to be destroyed at process teardown SEGFAULTS on exit** (measured
 ##   2026-10-17: exit 139 with no output, from a probe that had done its work and printed the result), and a
 ##   shader that will not compile is exactly when that happens. `RenderingDevice` is an `Object`, so

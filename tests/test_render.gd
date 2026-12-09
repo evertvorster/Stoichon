@@ -229,6 +229,13 @@ func _test_the_background_is_the_real_sky(h, scene: StoichonSystemScene) -> void
 		"and carries no star field: the catalogue is drawn as objects, not evaluated per pixel")
 	h.check(not code.contains("u_limit_mag") and not code.contains("u_gain"),
 		"with none of the star field's tunables left behind")
+	# **And the air has left it too**, for the reason it left: a sky is drawn behind all geometry, so the half of a
+	# column a sky owns can never be drawn in front of a body — Luna came out black against a glowing sky, and the
+	# air is `air_shell.gdshader`'s, one band per shell. The copy that stayed behind here after 2026-11-02 was
+	# unreachable for five weeks (the switch was turned off every frame, and its only writer had no caller) and was
+	# deleted on 2026-12-09. A second live-looking copy of a law with one home is what this check refuses.
+	h.check(not code.contains("u_air") and not code.contains("air_sky"),
+		"and no air march either: the far half of a column cannot be drawn by something that is behind everything")
 	# The shader is still an INPUT: it reports radiance and the exposure decides what is seen.
 	h.check(not code.contains("aces(") and not code.contains("0.4545"),
 		"and returns linear HDR, so the exposure can still reach it")

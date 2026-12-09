@@ -1188,18 +1188,6 @@ func _light_at(body: StoichonSceneBody) -> Vector2:
 func update_sky(camera: Camera3D) -> void:
 	if star_sky == null or camera == null:
 		return
-	# **The sky is a star field again: the air is not its business any more.** Between 2026-11-01 and today the
-	# sky shader drew the FAR half of every column, on the argument that a sky is drawn behind all geometry and so
-	# a cloud on a mesh would composite over it correctly. It did that, and it also hid the air in front of every
-	# body the rasteriser drew — Luna came out black where the sky beside it glowed — because the half a sky owns
-	# can never be drawn in front of anything. Evert, 2026-11-02: *"when the atmosphere pass was tied to the
-	# planet, it worked properly. When we moved it to the skybox, it stopped working properly."*
-	#
-	# The air is `air_shell.gdshader` now — one shell per band, worn by the body, drawn where its own geometry
-	# is and clipped at the frame's depth. So the switch goes off unconditionally, and `set_air` is kept only
-	# until the last reader of the parameter set is deleted.
-	star_sky.set_air_off()
-
 	# The celestial background: the same camera, the same depth and gain, every frame.
 	if celestial != null:
 		celestial.set_limit_magnitude(float(StoichonSettings.get_value("sky.star_depth")))

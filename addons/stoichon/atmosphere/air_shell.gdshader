@@ -19,6 +19,13 @@ shader_type spatial;
 // the air in front of it, and a body beyond the atmosphere — Luna, four pixels wide — no longer has the air
 // drawn behind it.
 //
+// **And the skybox attempt is why this is a shell rather than a sky shader at all.** Evert, 2026-11-02: *"when
+// the atmosphere pass was tied to the planet, it worked properly. When we moved it to the skybox, it stopped
+// working properly."* The mechanism is structural: a sky is drawn behind all geometry, so the half of a column a
+// sky owns can never be drawn in front of anything — every body the rasteriser drew lost its own air, and Luna
+// came out black against a glowing sky. `render/sky_stars.gdshader` then carried a transcription of this march
+// for five more weeks with no way to run it; it was deleted on 2026-12-09.
+//
 // ## The band invariant
 //
 // **This shader integrates the ray's chord through ITS OWN BAND and nothing else.** Both endpoints are the

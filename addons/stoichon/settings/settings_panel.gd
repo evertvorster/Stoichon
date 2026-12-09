@@ -21,7 +21,6 @@ const Debug := preload("res://addons/stoichon/system/debug.gd")
 const Binding := preload("res://addons/stoichon/input/binding.gd")
 const Store := preload("res://addons/stoichon/input/bindings_store.gd")
 const EditScript := preload("res://addons/stoichon/settings/settings_edit.gd")
-const DisplayScript := preload("res://addons/stoichon/settings/display.gd")
 
 ## The tabs the screen draws itself, because what is on them is not settings: the actions' bindings
 ## (which left the registry) and the attached gamepads.
@@ -64,8 +63,7 @@ var _rows_dirty := false
 ## the focus, the scroll container brings it into view, and its empty field says what to do next.
 var _focus_row: Array = []
 
-## The devices tab's live readouts: `[device, axis index, Label]` and `[device, button index, Label]`.
-var _axis_labels: Array = []
+## The devices tab's live readouts: `[device, button index, Label]`.
 var _button_labels: Array = []
 
 ## **The device being set up, by name**, or `""`. While one is set, `main.gd` consumes that device's

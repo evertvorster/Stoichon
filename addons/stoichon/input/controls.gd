@@ -84,13 +84,6 @@ const DEFAULTS := {
 	"throttle": {"keyboard_decrease": "Minus", "keyboard_increase": "Shift+Equal"},
 }
 
-const KEYS := [
-	"keyboard_decrease", "keyboard_increase",
-	"joystick", "joystick_invert",
-	"mouse_movement", "mouse_invert",
-	"mouse_decrease", "mouse_increase",
-]
-
 var store: StoichonBindingsStore
 
 ## Radians of rotation per pixel of mouse movement, before the DOF's own invert. Set by the caller from

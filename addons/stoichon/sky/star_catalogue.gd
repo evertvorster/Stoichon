@@ -73,18 +73,6 @@ func load_file(path: String) -> bool:
 	return true
 
 
-func star_image_size() -> Vector2:
-	return Vector2(stars_texture.get_width(), stars_texture.get_height())
-
-
-func colour_image_size() -> Vector2:
-	return Vector2(colour_texture.get_width(), colour_texture.get_height())
-
-
-func cell_image_size() -> Vector2:
-	return Vector2(cells_texture.get_width(), cells_texture.get_height())
-
-
 func _rows(n: int, width: int) -> int:
 	return (n + width - 1) / width
 

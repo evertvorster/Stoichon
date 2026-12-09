@@ -270,6 +270,12 @@ func _project(position: Vector3, camera: Camera3D, viewport_size: Vector2) -> Ve
 	# position at all — the engine prints `Condition "p.d == 0"` and answers the origin, which throws the
 	# label into a corner of the frame. Both cases want the edge treatment: off the depth of the picture
 	# rather than inside it.
+	#
+	# **And the test is made here rather than with `Camera3D.is_position_behind()`**, which reads
+	# `get_global_transform()` — the raw physics transform — while `unproject_position` reads the interpolated
+	# one. With `physics/common/physics_interpolation` on those are two cameras, and a marker near the screen
+	# edge was classified by one and projected by the other: it flickered between its on-screen ring and its
+	# off-screen edge label, and only sometimes.
 	var to_eye: Vector3 = camera.get_global_transform_interpolated().affine_inverse() * position
 	if to_eye.z > 0.0 or absf(to_eye.z) < 1.0e-9:
 		# Camera space looks down -Z, so a positive z is behind the eye. unproject_position mirrors for
@@ -514,19 +520,6 @@ static func clamp_to_edge(point: Vector2, size: Vector2, margin: float) -> Vecto
 	if inner.has_point(point):
 		return point
 	return Overlay.border_point(inner, point)
-
-
-## Whether a point is behind the camera, from the **interpolated** transform the frame is drawn with.
-##
-## `Camera3D.is_position_behind` reads `get_global_transform()` — the raw physics transform — while
-## `unproject_position`, called right next to it in [method _project], reads `get_camera_transform()`,
-## which is the *interpolated* one outside the physics frame. With `physics/common/physics_interpolation`
-## on those are two different cameras, and a marker near the screen edge could be classified by one and
-## projected by the other: it would flicker between its on-screen ring and its off-screen edge label,
-## and only sometimes. So the test is made here from the same transform the projection uses.
-static func is_behind(camera: Camera3D, target: Vector3) -> bool:
-	# Camera space looks down -Z, so anything with a positive z is behind the eye.
-	return (camera.get_global_transform_interpolated().affine_inverse() * target).z > 0.0
 
 
 ## Direction in viewport space towards a target, valid even when the target is behind the camera

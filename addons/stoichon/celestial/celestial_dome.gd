@@ -54,12 +54,6 @@ const FAINT_MAG_MIN := 10.5
 const FAINT_MAG_MAX := 12.0
 const FAINT_SEED := 20261120
 
-## **The deep-sky atlas is not baked.** A bake of the band and the object atlas was written and never called —
-## `_bake_maps()` had no caller, and it was the only user of `StoichonBandGpu` and `StoichonDeepSkyGpu`, both of
-## which are gone with it. What these two numbers still describe is the cell layout the layer is built on.
-const DEEP_SKY_CELL := 512
-const DEEP_SKY_COLUMNS := 4
-
 ## The display gain on the deep-sky objects — the same balance the band has, and for the same reason: an object is
 ## a surface and a star is a point, so no exposure makes the two agree by themselves.
 ##
@@ -132,17 +126,12 @@ func set_gain(gain: float) -> void:
 func _build_sky() -> void:
 	_sky_material = ShaderMaterial.new()
 	_sky_material.shader = SKY_SHADER
-	# The band's tilt, built from the published pole and centre rather than from Euler angles.
+	# The band's tilt, built from the published pole and centre rather than from Euler angles. **The band lives in
+	# this sky material rather than on a mesh**: it is a function of the direction you look in, and a sky shader is
+	# handed exactly that per pixel — a 100 m sphere in a 1.6e12 m scene never appeared (`celestial_sky.gdshader`).
 	_sky_material.set_shader_parameter("u_galactic", StoichonDeepSky.galactic_basis())
 	sky = Sky.new()
 	sky.sky_material = _sky_material
-
-
-## Whether the uncatalogued field is drawn at all. It is light the catalogue does not hold, so a caller that
-## wants only the measured sky can ask for that.
-func set_faint_on(on: bool) -> void:
-	if _faint != null:
-		_faint.visible = on
 
 
 ## The uncatalogued field: sprites below the catalogue's own depth, drawn by the star shader itself.
@@ -184,11 +173,6 @@ func _build_faint() -> void:
 	_faint_material.set_shader_parameter("u_stars", _float_texture(data))
 	_faint_material.set_shader_parameter("u_star_colour", _float_texture(colour))
 	_faint.visible = false
-
-
-## The stars in the field — a test reads this rather than the buffer, which cannot be read back headless.
-func star_count() -> int:
-	return _catalogue.count if _catalogue != null else 0
 
 
 # --- the layers -------------------------------------------------------------------------------------
@@ -250,13 +234,6 @@ func _build_deep_sky() -> void:
 	_deep_sky_material.set_shader_parameter("u_object", _float_texture(placement))
 	_deep_sky_material.set_shader_parameter("u_shape", _float_texture(shape))
 	_deep_sky_material.set_shader_parameter("u_tint", _float_texture(tint))
-
-
-## The band is in the sky slot, not on a mesh: it is a function of the direction you look in, and a sky shader is
-## handed exactly that per pixel. See `celestial_sky.gdshader` — a 100 m sphere in a 1.6e12 m scene never appeared.
-func set_band(basis: Basis) -> void:
-	if _sky_material != null:
-		_sky_material.set_shader_parameter("u_galactic", basis)
 
 
 ## One MultiMesh layer: a unit quad per instance, identity transforms, and an AABB that says "always visible".

@@ -424,13 +424,6 @@ static func surface_material(
 	return material
 
 
-
-
-## Whether a band entry came from a liquid material — the derivation's own answer, read off the phase it carries.
-static func band_is_liquid(band: Dictionary) -> bool:
-	return int(band.get("phase", -1)) == StoichonSurfaceModel.Phase.LIQUID
-
-
 ## **The cloud deck's material** — the far regime's cloud, from the derivation and the layer's own numbers.
 ##
 ## A deck is the body's own patch mesh at `radius + height + thickness`, so **the node is the geometry and

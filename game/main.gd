@@ -26,8 +26,6 @@ const Session := preload("res://addons/stoichon/save/session.gd")
 
 const SYSTEM_PATH := "res://systems/sol.tres"
 
-const MOUSE_SENSITIVITY_FALLBACK := 0.0015
-
 ## The mesh error budget, in pixels of silhouette error, as stops to step through rather than a
 ## continuous number: it is a perceptual trim, so the useful question is "is this better or worse"
 ## rather than "is 3.7 better than 3.9". **It is a setting and not a debug variable** — the same shape

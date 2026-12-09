@@ -18,20 +18,22 @@ extends RefCounted
 ## mipping a value split across two channels is invalid: mip 1 and beyond average the halves separately and
 ## produce nonsense. `R16F` is what the hardware filters and mips correctly.
 ##
-## ## A LOCAL rendering device, deliberately
+## ## The device is `StoichonComputeDevice`'s
 ##
-## Not `RenderingServer.get_rendering_device()`, which belongs to the render thread and whose RID allocator
-## is not thread safe. A local device is ours, we submit and synchronise explicitly, and it cannot disturb
-## the frame. Its calls are **render-thread-only** — a `WorkerThreadPool` task that touches one does nothing
-## and reports an error per call — so a bake happens where the device was opened, on the main thread.
-## `create_local_rendering_device()` returns `null` under `--headless`, which is why a bake is a real-run
-## thing.
+## The lifetime, the RID count, the compile and the submit/sync/read-back belong to one class, shared with
+## `StoichonCloudGpu` — see `StoichonComputeDevice` for why a *local* device rather than the frame's (whose RID
+## allocator is not thread safe), and for the thread rule: **a local device belongs to the thread that created
+## it**, and this one is created where the bake runs, on the main thread. What is left here is this bake: its
+## two kernels, the direction lattice, and the one-frame queue the scene spends instead of `sync()`ing
+## mid-frame.
 
 ## **The source is assembled by the field**, not here: `StoichonSurfaceField.source()` is `#version`, the
 ## noise, the field and the kernel, so this bake and the render-thread one compile the same program.
 
-
-
+## The device, its RID count and the kernels' lifetime — one class, shared with `StoichonCloudGpu`. A
+## preload as well as a `class_name`, because the global class cache needs an `--import` after a new
+## declaration and the suite does not run one.
+const Compute := preload("res://addons/stoichon/system/model/compute_device.gd")
 
 ## **Why a dispatch was refused, told apart.** One negative number for "the device is already working on the
 ## last one" and "the device or its kernel is broken" left two callers reading the same `-1` and acting
@@ -41,124 +43,60 @@ const BUSY := -1
 const FAILED := -2
 
 
-var _device: RenderingDevice
-## **How many RIDs this device has created and not freed** — the same instrument its cloud twin carries, and for
-## the same reason. A whole-map bake creates a texture and a uniform set and frees both; the shader and pipeline
-## live until [method close]. A number that is not zero at teardown is a leak, and the allocator exhaustion that
-## cost this project two flights was found in a pass that was reading someone else's error.
-##
-## **Counted only once the RID exists**, so a failed create cannot leave a phantom and make `close()` cry wolf.
-var _rids_live := 0
+var _compute := Compute.new("StoichonSurfaceGpu")
 ## Dispatches waiting to be collected: request id -> its RIDs and sizes. **A request in here holds three
 ## live RIDs**, so it must be collected (or the device closed) before teardown.
 var _pending: Dictionary = {}
 var _next_request := 0
-var _shader: RID
-var _pipeline: RID
-## **The heights pipeline**, compiled from the same field with a different kernel — see [method heights]. Separate
-## shader and pipeline because a compute source is one program, and this one reads a buffer rather than an image.
-var _heights_shader: RID
+## The bake's pipeline, and the heights pipeline below it — separate because a compute source is one program,
+## and this one reads a buffer rather than an image. Both live until [method close].
+var _bake_pipeline: RID
 var _heights_pipeline: RID
-var _error := ""
-var _tried := false
 ## Where the last bake's time went, in microseconds: `create`, `dispatch`, `readback`. Split before anything
 ## is optimised — the cloud port's read-back was 10% of its bake and looked like the problem.
 var last_microseconds: Dictionary = {}
 
 
-## Compile the kernel and keep the device. Safe to call repeatedly; a failure is remembered, so a scene with
-## no GPU does not retry the compile every frame.
+## Compile the bake's kernel and keep the device. Safe to call repeatedly; a failure is remembered, so a
+## scene with no GPU does not retry the compile every frame.
+##
+## **A successful open clears the error**, so a stale message cannot outlive the fault it described.
 func open() -> bool:
-	if _pipeline.is_valid():
-		return true
-	if _tried:
+	if not _compute.open():
 		return false
-	_tried = true
-	var device := RenderingServer.create_local_rendering_device()
-	if device == null:
-		_error = "no local RenderingDevice (headless, or not a Vulkan/Forward+ run)"
-		return false
-	var source := RDShaderSource.new()
-	source.language = RenderingDevice.SHADER_LANGUAGE_GLSL
-	source.source_compute = _source()
-	var spirv := device.shader_compile_spirv_from_source(source)
-	# `get_stage_compile_error()` returns the message STRING, not an `Error` — empty means it compiled.
-	var message := spirv.get_stage_compile_error(RenderingDevice.SHADER_STAGE_COMPUTE)
-	if not message.is_empty():
-		_error = "the compute shader did not compile: " + message
-		# **The device is freed on every failure path too.** A local `RenderingDevice` left alive segfaults
-		# the process at teardown, and a shader that will not compile is exactly when that happens — the
-		# probe that found this exited 139 with the compile error above the crash.
-		device.free()
-		return false
-	_shader = device.shader_create_from_spirv(spirv)
-	if not _shader.is_valid():
-		_error = "shader_create_from_spirv() gave an invalid RID"
-		device.free()
-		return false
-	_pipeline = device.compute_pipeline_create(_shader)
-	if not _pipeline.is_valid():
-		_error = "compute_pipeline_create() gave an invalid RID"
-		device.free()
-		return false
-	_device = device
-	_rids_live += 2  ## the shader and the pipeline, both checked valid above
-	_error = ""
-	return true
+	if not _bake_pipeline.is_valid():
+		_bake_pipeline = _compute.compile(_source(), "the compute shader")
+	if _bake_pipeline.is_valid():
+		_compute.set_error("")
+	return _bake_pipeline.is_valid()
 
 
 ## Release the device and everything on it.
 ##
-## **The device is freed, not merely dropped.** A local `RenderingDevice` left alive to be destroyed at
-## process teardown **segfaults on exit** (measured 2026-10-17 on the cloud port: exit 139 with no output,
-## from a probe that had done its work and printed the result). It is an `Object`, so `free()` works.
+## **A dispatch never collected is a SUBMITTED frame** — one `submit()` with no `sync()` after it. Freeing its
+## RIDs, and then `free()`ing the device, with that frame still in flight is a segfault at the moment the
+## process goes away, and it is the same class this project has already paid for twice. Sync first: one submit,
+## one sync, which is exactly what a local device allows.
 func close() -> void:
-	# **A dispatch never collected is a SUBMITTED frame** — one `submit()` with no `sync()` after it. Freeing
-	# its RIDs, and then `free()`ing the device, with that frame still in flight is a segfault at the moment
-	# the process goes away, and it is the same class this project has already paid for twice. Sync first:
-	# one submit, one sync, which is exactly what a local device allows.
-	if _device != null and not _pending.is_empty():
-		_device.sync()
+	if not _pending.is_empty():
+		_compute.wait()
 	# And now the RIDs are safe to give back. The "zero live" check at teardown is what would notice a leak.
-	if _device != null:
-		for request in _pending:
-			var entry: Dictionary = _pending[request]
-			_device.free_rid(entry["set"])
-			_device.free_rid(entry["in"])
-			_device.free_rid(entry["out"])
-			_rids_live -= 3
+	for request in _pending:
+		var entry: Dictionary = _pending[request]
+		_compute.release(entry["set"])
+		_compute.release(entry["in"])
+		_compute.release(entry["out"])
 	_pending.clear()
-	if _device != null and _heights_pipeline.is_valid():
-		_device.free_rid(_heights_pipeline)
-		_rids_live -= 1
-	if _device != null and _heights_shader.is_valid():
-		_device.free_rid(_heights_shader)
-		_rids_live -= 1
-	if _device != null and _pipeline.is_valid():
-		_device.free_rid(_pipeline)
-		_rids_live -= 1
-	if _device != null and _shader.is_valid():
-		_device.free_rid(_shader)
-		_rids_live -= 1
-	if _rids_live != 0:
-		printerr(
-			"ERROR: StoichonSurfaceGpu: %d RID(s) created and never freed — a bake's texture and uniform set "
-			% _rids_live
-			+ "must come back, or the device's allocator fills"
-		)
-	_pipeline = RID()
-	_shader = RID()
+	_compute.close()
+	# **The handles go with the device**, so a later `open()` compiles rather than dispatching a pipeline from
+	# a device that has been freed.
+	_bake_pipeline = RID()
 	_heights_pipeline = RID()
-	_heights_shader = RID()
-	if _device != null:
-		_device.free()
-		_device = null
-	_tried = false
 
 
 ## Why [method open] did not work, or an empty string.
 func error() -> String:
-	return _error
+	return _compute.error()
 
 
 ## **The field's height at each of a list of DIRECTIONS**, on the device that already bakes it.
@@ -242,16 +180,12 @@ func dispatch_heights(
 	var padded := ceili(count / 64.0) * 64
 
 	var marker := Time.get_ticks_usec()
-	var in_buffer := _device.storage_buffer_create(input_bytes.size(), input_bytes)
-	var out_buffer := _device.storage_buffer_create(padded * 4)
+	var in_buffer := _compute.storage_buffer(input_bytes)
+	var out_buffer := _compute.storage_buffer(PackedByteArray(), padded * 4)
 	if not in_buffer.is_valid() or not out_buffer.is_valid():
-		_error = "storage_buffer_create() gave an invalid RID"
-		if in_buffer.is_valid():
-			_device.free_rid(in_buffer)
-		if out_buffer.is_valid():
-			_device.free_rid(out_buffer)
+		_compute.release(in_buffer)
+		_compute.release(out_buffer)
 		return FAILED
-	_rids_live += 2
 	last_microseconds["create"] = Time.get_ticks_usec() - marker
 
 	var sets := []
@@ -261,27 +195,17 @@ func dispatch_heights(
 		uniform.binding = binding
 		uniform.add_id(in_buffer if binding == 0 else out_buffer)
 		sets.append(uniform)
-	var uniform_set := _device.uniform_set_create(sets, _heights_shader, 0)
+	var uniform_set := _compute.uniform_set(sets, _heights_pipeline)
 	if not uniform_set.is_valid():
-		_error = "uniform_set_create() gave an invalid RID"
-		_device.free_rid(in_buffer)
-		_device.free_rid(out_buffer)
-		_rids_live -= 2
+		_compute.release(in_buffer)
+		_compute.release(out_buffer)
 		return FAILED
-	_rids_live += 1
 
 	# **The plan's block, at the size it declares** — 112 bytes, and the driver rejects anything else. `size` and the
 	# two `vec2`s are the bake's; a heights dispatch passes zeros and never reads them.
 	var params := StoichonSurfaceField.push_constants(plan_data, 0, 0)
-	var list := _device.compute_list_begin()
-	_device.compute_list_bind_compute_pipeline(list, _heights_pipeline)
-	_device.compute_list_bind_uniform_set(list, uniform_set, 0)
-	_device.compute_list_set_push_constant(list, params, params.size())
-	_device.compute_list_dispatch(list, padded / 64, 1, 1)
-	_device.compute_list_end()
-
 	marker = Time.get_ticks_usec()
-	_device.submit()
+	_compute.dispatch(_heights_pipeline, uniform_set, params, padded / 64, 1, 1)
 	last_microseconds["dispatch"] = Time.get_ticks_usec() - marker
 
 	_next_request += 1
@@ -318,17 +242,16 @@ func collect_heights(request: int) -> PackedFloat32Array:
 	var out_buffer: RID = entry["out"]
 
 	var marker := Time.get_ticks_usec()
-	_device.sync()
-	var data := _device.buffer_get_data(out_buffer)
+	_compute.wait()
+	var data := _compute.read_buffer(out_buffer)
 	last_microseconds["readback"] = Time.get_ticks_usec() - marker
 
-	_device.free_rid(entry["set"])
-	_device.free_rid(entry["in"])
-	_device.free_rid(entry["out"])
-	_rids_live -= 3
+	_compute.release(entry["set"])
+	_compute.release(entry["in"])
+	_compute.release(entry["out"])
 
 	if data.size() != padded * 4:
-		_error = "read back %d bytes for %d heights" % [data.size(), padded]
+		_compute.set_error("read back %d bytes for %d heights" % [data.size(), padded])
 		return PackedFloat32Array()
 	var heights := data.to_float32_array()
 	heights.resize(count)
@@ -349,7 +272,7 @@ func bake(
 	# **A bake is one submit too**, so it takes its turn rather than asking the device for a second one: with a
 	# dispatch in flight the driver refuses the submit and the bake reads back whatever the previous frame left.
 	if busy():
-		_error = "a heights dispatch is still in flight; a local device runs one submit at a time"
+		_compute.set_error("a heights dispatch is still in flight; a local device runs one submit at a time")
 		return null
 	var w := maxi(width, 1)
 	var h := maxi(height, 1)
@@ -367,49 +290,34 @@ func bake(
 		| RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
 	)
 	var marker := Time.get_ticks_usec()
-	var texture := _device.texture_create(format, RDTextureView.new())
+	var texture := _compute.texture(format)
 	last_microseconds["create"] = Time.get_ticks_usec() - marker
 	if not texture.is_valid():
-		_error = "texture_create() gave an invalid RID"
 		return null
-	_rids_live += 1
 
 	var image_uniform := RDUniform.new()
 	image_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
 	image_uniform.binding = 0
 	image_uniform.add_id(texture)
-	var uniform_set := _device.uniform_set_create([image_uniform], _shader, 0)
+	var uniform_set := _compute.uniform_set([image_uniform], _bake_pipeline)
 	if not uniform_set.is_valid():
-		_error = "uniform_set_create() gave an invalid RID"
-		_device.free_rid(texture)
-		_rids_live -= 1
+		_compute.release(texture)
 		return null
-	_rids_live += 1
 
 	var params := StoichonSurfaceField.push_constants(plan_data, w, h, uv_origin, uv_size)
-	# Every `compute_list_*` call takes the list handle FIRST, and it is an `int`.
-	var list := _device.compute_list_begin()
-	_device.compute_list_bind_compute_pipeline(list, _pipeline)
-	_device.compute_list_bind_uniform_set(list, uniform_set, 0)
-	_device.compute_list_set_push_constant(list, params, params.size())
-	_device.compute_list_dispatch(list, ceili(w / 8.0), ceili(h / 8.0), 1)
-	_device.compute_list_end()
-
-	# A local device processes nothing until it is told to, and reads back only after a synchronisation.
 	marker = Time.get_ticks_usec()
-	_device.submit()
-	_device.sync()
+	_compute.dispatch(_bake_pipeline, uniform_set, params, ceili(w / 8.0), ceili(h / 8.0), 1)
+	_compute.wait()
 	last_microseconds["dispatch"] = Time.get_ticks_usec() - marker
 	marker = Time.get_ticks_usec()
-	var data := _device.texture_get_data(texture, 0)
+	var data := _compute.read_texture(texture)
 	last_microseconds["readback"] = Time.get_ticks_usec() - marker
 
-	_device.free_rid(uniform_set)
-	_device.free_rid(texture)
-	_rids_live -= 2
+	_compute.release(uniform_set)
+	_compute.release(texture)
 
 	if data.size() != w * h * 2:
-		_error = "read back %d bytes for a %dx%d half-float map" % [data.size(), w, h]
+		_compute.set_error("read back %d bytes for a %dx%d half-float map" % [data.size(), w, h])
 		return null
 	var image := Image.create_from_data(w, h, false, Image.FORMAT_RH, data)
 	image.set_meta("stoichon_bake", "gpu")
@@ -433,27 +341,11 @@ func _open_heights() -> bool:
 		return true
 	if not open():
 		return false
-	var source := RDShaderSource.new()
-	source.language = RenderingDevice.SHADER_LANGUAGE_GLSL
-	source.source_compute = StoichonSurfaceField.source_for_heights()
-	var spirv := _device.shader_compile_spirv_from_source(source)
-	var message := spirv.get_stage_compile_error(RenderingDevice.SHADER_STAGE_COMPUTE)
-	if not message.is_empty():
-		_error = "the heights kernel did not compile: " + message
-		return false
-	_heights_shader = _device.shader_create_from_spirv(spirv)
-	if not _heights_shader.is_valid():
-		_error = "heights: shader_create_from_spirv() gave an invalid RID"
-		return false
-	_heights_pipeline = _device.compute_pipeline_create(_heights_shader)
-	if not _heights_pipeline.is_valid():
-		_error = "heights: compute_pipeline_create() gave an invalid RID"
-		return false
-	_rids_live += 2
-	return true
+	_heights_pipeline = _compute.compile(StoichonSurfaceField.source_for_heights(), "the heights kernel")
+	return _heights_pipeline.is_valid()
 
 
 ## How many RIDs the device holds right now. **Zero between bakes**, and the GPU suite asserts it: an
 ## instrument is only worth having if something fails when it moves.
 func live_rids() -> int:
-	return _rids_live
+	return _compute.live_rids()

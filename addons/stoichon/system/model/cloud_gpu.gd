@@ -23,14 +23,17 @@ extends RefCounted
 ## small map through both and compares them. **The GPU path is an optimisation until that test says
 ## otherwise**, and the CPU path also stays because it is the only one that runs headless.
 ##
-## ## A LOCAL rendering device, deliberately
+## ## The device is `StoichonComputeDevice`'s
 ##
-## Not `RenderingServer.get_rendering_device()`. A local device is ours: we submit and synchronise
-## explicitly, it cannot disturb the frame, and the class reference documents it as usable **on a separate
-## thread**, which is where the refinements already run. The cost is that it needs a real rendering driver —
-## **in headless mode `create_local_rendering_device()` returns `null`**, so a headless run falls back to
-## the CPU path by construction rather than by a flag. That is what keeps `tests/run.sh` honest and makes
-## the GPU path an addition rather than a replacement.
+## The lifetime, the RID count, the compile and the submit/sync/read-back belong to one class, shared with
+## `StoichonSurfaceGpu` — see `StoichonComputeDevice` for why a *local* device rather than the frame's, and for
+## the three engine traps both bakes depend on. What is left here is this bake: the two kernels, the length of
+## the eddy stack, the push block and the timings.
+##
+## The cost of a local device is that it needs a real rendering driver — **in headless mode
+## `create_local_rendering_device()` returns `null`** — so a headless run falls back to the CPU path by
+## construction rather than by a flag. That is what keeps `tests/run.sh` honest and makes the GPU path an
+## addition rather than a replacement.
 ##
 ## ## What is copied back, and why that is still the right shape
 ##
@@ -240,96 +243,36 @@ void main() {
 ## required to provide. Layout is in [constant KERNEL]; the offsets are written out in [method _params].
 const PARAMS_SIZE := 96
 
-var _device: RenderingDevice
-## **How many RIDs this device has created and not freed.** Every bake creates three and frees three, and the
-## shader and pipeline live until `close()` — so a number that is not zero at teardown is a leak, and this is
-## an instrument rather than a guard.
-##
-## **Counted only once the RID exists**, which is the whole of its accuracy: three of the five increments used to
-## sit before the `is_valid()` test, so a create that failed left a phantom on the counter and `close()` reported
-## a leak that had not happened. An instrument that cries wolf is worse than none, because the next real leak
-## reads as noise.
-##
-## The same class of bug — a per-frame allocation that is never freed — exhausted the frame device's allocator
-## twice in this project, and both times it was found by a flight, in a pass that was looking at someone else's
-## error.
-var _rids_live := 0
-var _shader: RID
-var _pipeline: RID
-## The flow kernel: the same field and stack, writing the carried direction instead of the coverage.
-var _flow_shader: RID
+## The device, its RID count and the kernels' lifetime — one class, shared with `StoichonSurfaceGpu`. A
+## preload as well as a `class_name`, because the global class cache needs an `--import` after a new
+## declaration and the suite does not run one.
+const Compute := preload("res://addons/stoichon/system/model/compute_device.gd")
+
+var _compute := Compute.new("StoichonCloudGpu")
+## The field's pipeline, and below it the flow's: the same field and stack, writing the carried direction
+## instead of the coverage. Both live until [method close].
+var _field_pipeline: RID
 var _flow_pipeline: RID
-var _error := ""
-var _tried := false
 ## Where the last bake's time went, in microseconds, for the probe and for whoever asks next whether the
 ## read-back is the bottleneck: `create`, `dispatch`, `readback`.
 var last_microseconds: Dictionary = {}
 
 
-## Compile the kernel and keep the device. Safe to call repeatedly; a failure is remembered, so a scene
+## Compile both kernels and keep the device. Safe to call repeatedly; a failure is remembered, so a scene
 ## with no GPU does not retry the compile every frame.
 func open() -> bool:
-	if _pipeline.is_valid():
-		return true
-	if _tried:
+	if not _compute.open():
 		return false
-	_tried = true
-	var device := RenderingServer.create_local_rendering_device()
-	if device == null:
-		_error = "no local RenderingDevice (headless, or not a Vulkan/Forward+ run)"
+	if not _field_pipeline.is_valid():
+		_field_pipeline = _compute.compile(_source(), "the compute shader")
+	if not _field_pipeline.is_valid():
 		return false
-	var source := RDShaderSource.new()
-	source.language = RenderingDevice.SHADER_LANGUAGE_GLSL
-	source.source_compute = _source()
-	var spirv := device.shader_compile_spirv_from_source(source)
-	# `get_stage_compile_error()` returns the message STRING, not an `Error` — an empty one means it
-	# compiled. Headless Godot would not have compiled it at all, which is why the check is here.
-	var message := spirv.get_stage_compile_error(RenderingDevice.SHADER_STAGE_COMPUTE)
-	if not message.is_empty():
-		_error = "the compute shader did not compile: " + message
-		# **The device is freed on every failure path too.** A local `RenderingDevice` left alive segfaults
-		# the process at teardown, and a shader that will not compile is exactly when that happens — the
-		# probe that found this exited 139 with the compile error above the crash.
-		device.free()
-		return false
-	_shader = device.shader_create_from_spirv(spirv)
-	if not _shader.is_valid():
-		_error = "shader_create_from_spirv() gave an invalid RID"
-		device.free()
-		return false
-	_rids_live += 1
-	_pipeline = device.compute_pipeline_create(_shader)
-	if not _pipeline.is_valid():
-		_error = "compute_pipeline_create() gave an invalid RID"
-		device.free()
-		return false
-	_rids_live += 1
 	# **The flow kernel, from the same include.** Its own pipeline because its output is a `vec4` direction in
 	# `rgba16f` rather than a single `r8` value — the flow needs three channels and better than 8-bit precision
 	# (`10` bits of mantissa is about 0.06° of direction, which is far below a vortex's reach).
-	var flow_source := RDShaderSource.new()
-	flow_source.language = RenderingDevice.SHADER_LANGUAGE_GLSL
-	flow_source.source_compute = _flow_source()
-	var flow_spirv := device.shader_compile_spirv_from_source(flow_source)
-	var flow_message := flow_spirv.get_stage_compile_error(RenderingDevice.SHADER_STAGE_COMPUTE)
-	if not flow_message.is_empty():
-		_error = "the flow shader did not compile: " + flow_message
-		device.free()
-		return false
-	_flow_shader = device.shader_create_from_spirv(flow_spirv)
-	if not _flow_shader.is_valid():
-		_error = "shader_create_from_spirv() gave an invalid flow RID"
-		device.free()
-		return false
-	_rids_live += 1
-	_flow_pipeline = device.compute_pipeline_create(_flow_shader)
 	if not _flow_pipeline.is_valid():
-		_error = "compute_pipeline_create() gave an invalid flow RID"
-		device.free()
-		return false
-	_rids_live += 1
-	_device = device
-	return true
+		_flow_pipeline = _compute.compile(_flow_source(), "the flow shader")
+	return _flow_pipeline.is_valid()
 
 
 func close() -> void:
@@ -337,67 +280,23 @@ func close() -> void:
 	# refuses one — `ERROR: sync can only be called after a submit` (Evert's exit log, 2026-12-03). Every bake in
 	# this file submits and syncs in the same call, so there is never an uncollected frame to wait for; the
 	# `StoichonSurfaceGpu` sync exists because ITS dispatch is collected a frame later.
-	if _device != null and _flow_pipeline.is_valid():
-		_device.free_rid(_flow_pipeline)
-		_rids_live -= 1
-	if _device != null and _flow_shader.is_valid():
-		_device.free_rid(_flow_shader)
-		_rids_live -= 1
-	if _device != null and _pipeline.is_valid():
-		_device.free_rid(_pipeline)
-		_rids_live -= 1
-	if _device != null and _shader.is_valid():
-		_device.free_rid(_shader)
-		_rids_live -= 1
-	if _rids_live != 0:
-		printerr(
-			"ERROR: StoichonCloudGpu: %d RID(s) created and never freed — every bake's texture, buffer and "
-			% _rids_live
-			+ "uniform set must come back, or the device's allocator fills"
-		)
-	_pipeline = RID()
-	_shader = RID()
-	# **The device is freed, not merely dropped.** A local `RenderingDevice` left alive to be destroyed at
-	# process teardown **segfaults on exit** (measured 2026-10-17: exit 139 with no output, from a probe
-	# that had done its work and printed the result). `RenderingDevice` has no `free_rid()` for itself and
-	# the class reference names no teardown method, but it is an `Object`, so `free()` works — and the same
-	# process that segfaulted then exits 0.
-	if _device != null:
-		_device.free()
-		_device = null
-	_tried = false
+	_compute.close()
+	# **The handles go with the device**, so a later `open()` compiles rather than dispatching a pipeline from
+	# a device that has been freed.
+	_field_pipeline = RID()
+	_flow_pipeline = RID()
 
 
 ## How many RIDs the device holds right now. **Zero between bakes**, and the GPU suite asserts it: the
 ## instrument is only worth having if something fails when it moves.
 func live_rids() -> int:
-	return _rids_live
-
-
-## **Take ownership of a RID the device just created, and count it only if it is real.** The count is the
-## instrument that says a bake leaks, so it must not be able to describe something that is not there — and it
-## could: every site incremented first and asked questions second, so one failed `uniform_set_create` left it at 1
-## with nothing live, and `close()` then reported a leak that did not exist.
-func _take(rid: RID) -> bool:
-	if not rid.is_valid():
-		return false
-	_rids_live += 1
-	return true
-
-
-## Give one back: free it and uncount it, or do nothing. Both halves in one place, so the count cannot move
-## without the device moving with it.
-func _release(rid: RID) -> void:
-	if not rid.is_valid():
-		return
-	_device.free_rid(rid)
-	_rids_live -= 1
+	return _compute.live_rids()
 
 
 ## Why `open()` did not work, or an empty string. Reported rather than thrown: a bake that cannot run on
 ## the GPU is a bake that runs on the CPU.
 func error() -> String:
-	return _error
+	return _compute.error()
 
 
 ## **Bake the FLOW: the advected direction over the whole sphere, once per body.**
@@ -416,72 +315,16 @@ func bake_flow(
 ) -> Image:
 	if not open():
 		return null
+	var w := maxi(width, 1)
+	var h := maxi(height, 1)
 	var planned := StoichonCloudField.plan(seed, morphology)
-	if planned.stack.centres.size() > StoichonCloudField.VORTEX_BUDGET:
-		_error = "the eddy stack has %d vortices against a shader budget of %d" % [
-			planned.stack.centres.size(), StoichonCloudField.VORTEX_BUDGET
-		]
+	if not _within_budget(planned):
 		return null
-	var format := RDTextureFormat.new()
-	format.format = RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT
-	format.width = width
-	format.height = height
-	format.texture_type = RenderingDevice.TEXTURE_TYPE_2D
-	format.usage_bits = (
-		RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
-		| RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
+	# Four half-float channels — a direction and the `w` beside it.
+	return _run(
+		_flow_pipeline, planned.stack, _format(RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT, w, h),
+		Image.FORMAT_RGBAH, w * h * 8, _params(w, h, planned, uv_origin, uv_size)
 	)
-	var texture := _device.texture_create(format, RDTextureView.new())
-	if not _take(texture):
-		_error = "texture_create() gave an invalid RID"
-		return null
-
-	var vortex_bytes := _vortex_bytes(planned.stack)
-	var buffer := _device.storage_buffer_create(vortex_bytes.size(), vortex_bytes)
-	if not _take(buffer):
-		_error = "storage_buffer_create() gave an invalid RID"
-		_release(texture)
-		return null
-
-	var image_uniform := RDUniform.new()
-	image_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	image_uniform.binding = 0
-	image_uniform.add_id(texture)
-	var buffer_uniform := RDUniform.new()
-	buffer_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
-	buffer_uniform.binding = 1
-	buffer_uniform.add_id(buffer)
-	var uniform_set := _device.uniform_set_create([image_uniform, buffer_uniform], _flow_shader, 0)
-	if not _take(uniform_set):
-		_error = "uniform_set_create() gave an invalid flow RID"
-		_release(buffer)
-		_release(texture)
-		return null
-
-	# The flow kernel reads only `size`, the window and the vortex count; the rest of the push block is the field's and
-	# is unused here. One `_params()` so the two kernels cannot describe different windows.
-	var params := _params(width, height, planned, uv_origin, uv_size)
-	var list := _device.compute_list_begin()
-	_device.compute_list_bind_compute_pipeline(list, _flow_pipeline)
-	_device.compute_list_bind_uniform_set(list, uniform_set, 0)
-	_device.compute_list_set_push_constant(list, params, params.size())
-	_device.compute_list_dispatch(list, ceili(width / 8.0), ceili(height / 8.0), 1)
-	_device.compute_list_end()
-	_device.submit()
-	_device.sync()
-	var data := _device.texture_get_data(texture, 0)
-	_release(uniform_set)
-	_release(buffer)
-	_release(texture)
-	if data.is_empty():
-		_error = "texture_get_data() returned nothing for the flow"
-		return null
-	var image := Image.create_from_data(
-		width, height, false, Image.FORMAT_RGBAH, data
-	)
-	if image == null:
-		_error = "the flow read-back would not build an image"
-	return image
 
 
 ## **One layer's coverage map, from the GPU.** The same arguments as [method StoichonCloudField.bake] and
@@ -497,14 +340,80 @@ func bake(
 	var planned := StoichonCloudField.plan(seed, morphology)
 	# **The same band limit the CPU bake applies**, so the two paths describe one field.
 	StoichonCloudField.limit_to_raster(planned, w)
-	if planned.stack.centres.size() > StoichonCloudField.VORTEX_BUDGET:
-		_error = "the eddy stack has %d vortices against a shader budget of %d" % [
-			planned.stack.centres.size(), StoichonCloudField.VORTEX_BUDGET
-		]
+	if not _within_budget(planned):
 		return null
+	var image := _run(
+		_field_pipeline, planned.stack, _format(RenderingDevice.DATA_FORMAT_R8_UNORM, w, h),
+		Image.FORMAT_L8, w * h, _params(w, h, planned, uv_origin, uv_size)
+	)
+	if image != null:
+		image.set_meta("stoichon_bake", "gpu")
+	return image
 
+
+## **One bake, for both kernels.** They differ in three things only — the format the texture is written in,
+## the pipeline that writes it, and the image the bytes become — and they were the same body twice, which
+## meant the field bake and the flow bake had to be changed together, with no test that would have noticed
+## them diverging.
+##
+## `expected` is the read-back's size in bytes, checked here rather than left to `Image.create_from_data()`
+## because a blank map satisfies every size check downstream: the failure a storage-image dispatch has when
+## its uniform set is bound wrong is a read-back of the wrong length, not a null.
+func _run(
+	pipeline: RID, stack: StoichonCloudField.Vortices, format: RDTextureFormat, image_format: int,
+	expected: int, params: PackedByteArray
+) -> Image:
+	var w := format.width
+	var h := format.height
+	var marker := Time.get_ticks_usec()
+	var texture := _compute.texture(format)
+	last_microseconds["create"] = Time.get_ticks_usec() - marker
+	if not texture.is_valid():
+		return null
+	var buffer := _compute.storage_buffer(_vortex_bytes(stack))
+	if not buffer.is_valid():
+		_compute.release(texture)
+		return null
+	var image_uniform := RDUniform.new()
+	image_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
+	image_uniform.binding = 0
+	image_uniform.add_id(texture)
+	var buffer_uniform := RDUniform.new()
+	buffer_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
+	buffer_uniform.binding = 1
+	buffer_uniform.add_id(buffer)
+	var uniform_set := _compute.uniform_set([image_uniform, buffer_uniform], pipeline)
+	if not uniform_set.is_valid():
+		_compute.release(buffer)
+		_compute.release(texture)
+		return null
+	_compute.dispatch(pipeline, uniform_set, params, ceili(w / 8.0), ceili(h / 8.0), 1)
+	marker = Time.get_ticks_usec()
+	_compute.wait()
+	last_microseconds["dispatch"] = Time.get_ticks_usec() - marker
+	marker = Time.get_ticks_usec()
+	var data := _compute.read_texture(texture)
+	last_microseconds["readback"] = Time.get_ticks_usec() - marker
+	_compute.release(uniform_set)
+	_compute.release(buffer)
+	_compute.release(texture)
+	if data.size() != expected:
+		_compute.set_error("read back %d bytes for a %dx%d map" % [data.size(), w, h])
+		return null
+	var image := Image.create_from_data(w, h, false, image_format, data)
+	if image == null:
+		_compute.set_error("the read-back would not build an image")
+	return image
+
+
+## The texture a kernel writes, at the size it writes.
+##
+## **The size fields are explicit even though the defaults agree** — `RD::TextureFormat` starts at depth 1,
+## one array layer and one mipmap — because this is the one place a bake's texture shape is described, and a
+## reader changing it should not have to know what a default happens to be.
+func _format(data_format: int, w: int, h: int) -> RDTextureFormat:
 	var format := RDTextureFormat.new()
-	format.format = RenderingDevice.DATA_FORMAT_R8_UNORM
+	format.format = data_format
 	format.width = w
 	format.height = h
 	format.depth = 1
@@ -515,63 +424,18 @@ func bake(
 		RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
 		| RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
 	)
-	var marker := Time.get_ticks_usec()
-	var texture := _device.texture_create(format, RDTextureView.new())
-	last_microseconds["create"] = Time.get_ticks_usec() - marker
-	if not _take(texture):
-		_error = "texture_create() gave an invalid RID"
-		return null
+	return format
 
-	var vortex_bytes := _vortex_bytes(planned.stack)
-	var buffer := _device.storage_buffer_create(vortex_bytes.size(), vortex_bytes)
-	if not _take(buffer):
-		_error = "storage_buffer_create() gave an invalid RID"
-		_release(texture)
-		return null
 
-	var image_uniform := RDUniform.new()
-	image_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	image_uniform.binding = 0
-	image_uniform.add_id(texture)
-	var buffer_uniform := RDUniform.new()
-	buffer_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
-	buffer_uniform.binding = 1
-	buffer_uniform.add_id(buffer)
-	var uniform_set := _device.uniform_set_create([image_uniform, buffer_uniform], _shader, 0)
-	if not _take(uniform_set):
-		_error = "uniform_set_create() gave an invalid RID"
-		_release(buffer)
-		_release(texture)
-		return null
-
-	var params := _params(w, h, planned, uv_origin, uv_size)
-	# Every `compute_list_*` call takes the list handle FIRST, and it is an `int`.
-	var list := _device.compute_list_begin()
-	_device.compute_list_bind_compute_pipeline(list, _pipeline)
-	_device.compute_list_bind_uniform_set(list, uniform_set, 0)
-	_device.compute_list_set_push_constant(list, params, params.size())
-	_device.compute_list_dispatch(list, ceili(w / 8.0), ceili(h / 8.0), 1)
-	_device.compute_list_end()
-
-	# A local device processes nothing until it is told to, and reads back only after a synchronisation.
-	marker = Time.get_ticks_usec()
-	_device.submit()
-	_device.sync()
-	last_microseconds["dispatch"] = Time.get_ticks_usec() - marker
-	marker = Time.get_ticks_usec()
-	var data := _device.texture_get_data(texture, 0)
-	last_microseconds["readback"] = Time.get_ticks_usec() - marker
-
-	_release(uniform_set)
-	_release(texture)
-	_release(buffer)
-
-	if data.size() != w * h:
-		_error = "read back %d bytes for a %dx%d map" % [data.size(), w, h]
-		return null
-	var image := Image.create_from_data(w, h, false, Image.FORMAT_L8, data)
-	image.set_meta("stoichon_bake", "gpu")
-	return image
+## **The stack budget is enforced, not assumed**: `cloud_field.gdshaderinc`'s `CLOUD_VORTEX_MAX` is what the
+## kernel can hold, and a stack past it is a dispatch that writes nothing while reporting success.
+func _within_budget(planned: StoichonCloudField.Plan) -> bool:
+	if planned.stack.centres.size() <= StoichonCloudField.VORTEX_BUDGET:
+		return true
+	_compute.set_error("the eddy stack has %d vortices against a shader budget of %d" % [
+		planned.stack.centres.size(), StoichonCloudField.VORTEX_BUDGET
+	])
+	return false
 
 
 ## The include, then the kernel, under one `#version`. Assembled rather than `#include`d because a source

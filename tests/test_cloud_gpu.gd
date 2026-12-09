@@ -26,6 +26,9 @@ extends RefCounted
 
 const SIZE := 64
 const HEIGHT := 32
+
+## The device both bakes share — the RID rule this suite pins is the class's now, not the cloud bake's.
+const Compute := preload("res://addons/stoichon/system/model/compute_device.gd")
 ## How far a texel may differ from the CPU's. See the class comment: one level is float32 against double.
 const TOLERANCE := 1
 ## And how much of the map may differ. Measured 0.4-1.9% when this was written; a real divergence is not
@@ -45,6 +48,7 @@ func run(h, _root: Node) -> void:
 		print("    (skipped the comparison: no rendering device — run tests/gpu_check.sh)")
 		return
 
+	_test_a_failed_compile_leaves_nothing(h)
 	_test_a_featureless_body_is_exact(h, gpu)
 	_test_a_baked_field_agrees(h, gpu)
 	_test_a_window_agrees(h, gpu)
@@ -54,20 +58,51 @@ func run(h, _root: Node) -> void:
 	_test_the_cache_bakes_on_the_gpu(h)
 
 
-## **The RID count is an instrument, so it must not be able to describe something that is not there.** Every site
-## in the bake created a texture, a buffer and a uniform set and incremented the count *first*: one failed
-## `uniform_set_create` then freed two of the three and left the count at 1 with nothing live, so `close()` reported
-## a leak that was an arithmetic error, and the zero-between-bakes assertion stopped meaning anything. Both halves
-## are one call each now, and this is the rule they keep — no device needed, which is why it runs before the open()
-## attempt.
+## **The RID count is an instrument, so it must not be able to describe something that is not there.** A site
+## that incremented the count *before* asking whether the RID existed left a phantom behind on a failed create,
+## and `close()` then reported a leak that was an arithmetic error — after which the zero-between-bakes
+## assertion meant nothing. [code]take[/code] asks first and [code]release[/code] does both halves, and this is
+## the rule they keep. No device needed, which is why it runs before the open() attempt.
 func _test_the_rid_count_only_counts_real_rids(h) -> void:
-	var gpu := StoichonCloudGpu.new()
-	h.check(not gpu._take(RID()), "an invalid RID is not taken")
-	h.check(gpu.live_rids() == 0, "so the count does not move for something the device never made")
-	gpu._release(RID())
-	h.check(gpu.live_rids() == 0, "and giving back nothing changes nothing")
-	gpu.close()
-	h.check(gpu.live_rids() == 0, "with nothing to report at teardown")
+	var compute := Compute.new("the count test")
+	h.check(not compute.take(RID()), "an invalid RID is not taken")
+	h.check(compute.live_rids() == 0, "so the count does not move for something the device never made")
+	compute.release(RID())
+	h.check(compute.live_rids() == 0, "and giving back nothing changes nothing")
+	compute.close()
+	h.check(compute.live_rids() == 0, "with nothing to report at teardown")
+
+
+## **A compile that fails takes the device's whole life with it.** `StoichonSurfaceGpu._open_heights` used to
+## raise its count only after both checks passed, so a shader whose `compute_pipeline_create` failed was
+## uncounted, freed by `close()`, and decremented — and the "zero live" instrument printed a leak of **-1**: a
+## leak that could not exist, which is worse than no instrument at all.
+##
+## A pipeline create cannot be made to fail on a working device, but the state a failure leaves can: this
+## compiles a real kernel, breaks the next one, and asks what the device still holds.
+func _test_a_failed_compile_leaves_nothing(h) -> void:
+	var compute := Compute.new("the compile test")
+	if not compute.open():
+		h.check(false, "a device opens for the failed-compile test (%s)" % compute.error())
+		return
+	h.check(compute.compile(StoichonSurfaceField.source(), "a good kernel").is_valid(),
+		"a real kernel compiles")
+	h.check(compute.live_rids() == 2,
+		"and its shader and its pipeline are both counted (%d live)" % compute.live_rids())
+	var broken := compute.compile("#version 450\nthis is not GLSL\n", "a broken kernel")
+	h.check(not broken.is_valid(), "a kernel that will not compile answers no pipeline")
+	# **Only the first line**, because the rest is glslang's own log and it is full of `ERROR:` lines — which
+	# `gpu_check.sh` refuses anywhere in the run, and it is right to: its job is to tell a failed run from a
+	# passing one, and a check message is not the place to argue with it.
+	h.check(not compute.error().is_empty(),
+		"and says why: %s" % compute.error().get_slice("\n", 0))
+	h.check(compute.live_rids() == 0,
+		"and the device takes the good kernel with it rather than leaving it counted (%d live)"
+			% compute.live_rids())
+	h.check(not compute.open(),
+		"and it does not reopen, so a scene never retries a compile that cannot start working")
+	compute.close()
+	h.check(compute.live_rids() == 0, "with nothing to report at teardown")
 
 
 ## **A uniform field has no arithmetic in it**, so there is nothing to round: both paths must agree to the

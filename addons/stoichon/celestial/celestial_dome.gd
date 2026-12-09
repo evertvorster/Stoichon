@@ -15,16 +15,20 @@ extends Node3D
 ## below one pixel of footprint, its light is its flux over the pixels it covers, and where it lands is
 ## arithmetic rather than an accident of which cell a pixel happened to look in.
 ##
-## ## The numbers come from the host, and there are only five of them
+## ## The camera comes from the frame, not from the host
 ##
-## Every layer is placed with a **direction**: `ndc = (dot(d, right), dot(d, up)) / (dot(d, fwd) * tan_half)`.
-## That needs the camera's three basis vectors, the field of view's two tangents, and the render target's size —
-## and nothing else. No projection matrix, no viewport built-in, no derivatives.
+## Every layer is placed with a **direction**, and the projection applied to it is the one the rasteriser is already
+## applying: `VIEW_MATRIX` and `PROJECTION_MATRIX` are built-ins of the frame being drawn, `VIEWPORT_SIZE` is the
+## buffer this pass writes into, and the field of view's tangents come out of `PROJECTION_MATRIX` itself. Nothing
+## here needs a derivative, a window size or a canvas rect.
 ##
-## **That is deliberate.** Stoichon's 3D buffer, its window and its canvas are three different sizes, and a
-## shader that guesses which one it has been handed gets a pixel size wrong by that ratio in *both* axes — which
-## looks like stars that are the right brightness and the wrong shape, and is very hard to see. The host knows the
-## render target (`Viewport.size`) and reads the field of view every frame, so the host is what says.
+## **That is deliberate, and it is the opposite of what the first version did.** Stoichon's 3D buffer, its window and
+## its canvas are three different sizes, and a shader that guesses which one it has been handed gets a pixel size
+## wrong by that ratio in *both* axes — which looks like stars that are the right brightness and the wrong shape, and
+## is very hard to see. Publishing the render target and the tangents from the host answered that, and brought back
+## something worse: a number read on the CPU is the **previous** frame's camera, so a moving eye would put every
+## layer a frame behind the geometry. The built-ins belong to the frame, so there is nothing to be behind.
+## **The host publishes the camera's position and nothing else** — see [method update].
 ##
 ## ## The frame's currency
 ##

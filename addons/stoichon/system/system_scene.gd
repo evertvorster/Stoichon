@@ -1079,7 +1079,10 @@ func _add_lighting() -> void:
 			container.add_child(celestial)
 			environment.sky = celestial.sky
 		else:
-			push_warning("the celestial background could not be built; the sky holds only its air")
+			# **"Empty", not "only its air"**: the far half of the atmosphere left the sky slot on 2026-11-02, and this
+			# warning went on naming it until 2026-12-09 — a message about a mechanism that was no longer there, in the
+			# one place a reader would look to find out why the background is black.
+			push_warning("the celestial background could not be built; the sky is empty")
 			celestial = null
 
 

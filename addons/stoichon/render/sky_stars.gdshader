@@ -19,6 +19,13 @@
 // turned off unconditionally every frame, and the only writer had no caller); it was deleted on 2026-12-09
 // rather than left as a second live-looking copy of a law that has one home.
 //
+// **Why the file still exists, and why it keeps existing.** The environment's `background_mode` is `BG_SKY` from the
+// moment the scene builds, so the slot holds something: this, until `StoichonCelestialDome` replaces it with its own
+// sky, and this if the dome could not be built at all. `BG_COLOR` black
+// would draw exactly the same picture wherever that happens, so deleting this shader would buy one file and cost a
+// test rewritten to describe a different fallback — not a trade worth making, and not a defect. **Kept deliberately on
+// 2026-12-09**, and this paragraph is here so the next lean pass does not file it again.
+//
 // LICENCE: GPL-3.0-or-later. The star DATA this module reads is CC BY-SA 4.0 — see `sky/PROVENANCE.md`.
 shader_type sky;
 

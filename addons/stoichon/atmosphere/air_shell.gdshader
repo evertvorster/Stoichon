@@ -42,18 +42,26 @@ shader_type spatial;
 // body centre sits at 1.5e11 m, so the host subtracts in double and hands over the small numbers.
 render_mode unshaded, cull_front, depth_test_disabled, depth_draw_never, blend_mix, fog_disabled;
 
+// **Every one of these has a writer before the first draw, so the default is the NEUTRAL value and never Earth's.**
+// `StoichonBodyRenderer.air_shell_material()` sets the optics and the band's two radii when it builds the material —
+// it is the only constructor, `AIR_SHELL_SHADER` is preloaded nowhere else — and `StoichonAir` sets the eye, the
+// star, the rotation and the gate every frame. What used to sit here was 8 500 m of Rayleigh scale height, 1 200 m
+// of Mie, the 0.758 anisotropy and Earth's two radii: six copies of numbers `StoichonAtmosphereModel` derives, each
+// able to disagree with the model and none of them able to be noticed, because nothing ever read them.
+// **Two exceptions, and both for a reason**: `u_sun_local` needs a unit direction because zero is not one, and
+// `u_to_local` needs the identity because a zero matrix normalises to NaN.
 uniform vec3 u_rayleigh = vec3(0.0);
-uniform float u_rayleigh_h = 8500.0;
+uniform float u_rayleigh_h = 0.0;
 uniform vec3 u_absorption = vec3(0.0);
 uniform float u_mie = 0.0;
-uniform float u_mie_h = 1200.0;
-uniform float u_mie_g = 0.758;
+uniform float u_mie_h = 0.0;
+uniform float u_mie_g = 0.0;
 uniform float u_sun_intensity = 0.0;
-uniform float u_planet_radius = 6371000.0;
+uniform float u_planet_radius = 0.0;
 // **The band this shell is.** `inner` is the surface it stands on — the ground's, or a deck's base once a
 // second shell exists — and `outer` is the next boundary outward.
-uniform float u_band_inner = 6371000.0;
-uniform float u_band_outer = 6471000.0;
+uniform float u_band_inner = 0.0;
+uniform float u_band_outer = 0.0;
 // The eye, offset from the body's centre; the star, as a unit direction; and the rotation from view space.
 uniform vec3 u_eye_local = vec3(0.0);
 uniform vec3 u_sun_local = vec3(0.0, 1.0, 0.0);

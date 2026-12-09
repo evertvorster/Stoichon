@@ -687,7 +687,7 @@ static func air_shell_material(
 	material.set_shader_parameter("u_absorption", air.get("absorption", Vector3.ZERO))
 	material.set_shader_parameter("u_mie", float(air.get("mie", 0.0)))
 	material.set_shader_parameter("u_mie_h", float(air.get("mie_scale_height", 1.0)))
-	material.set_shader_parameter("u_mie_g", float(air.get("mie_anisotropy", 0.758)))
+	material.set_shader_parameter("u_mie_g", float(air["mie_anisotropy"]))
 	material.set_shader_parameter("u_sun_intensity", float(air.get("sun_intensity", 0.0)))
 	material.set_shader_parameter("u_planet_radius", planet_radius)
 	# **Where the air starts**, which is the datum for a body with a surface and NOT for a gas giant. A giant's

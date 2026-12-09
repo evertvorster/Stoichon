@@ -7,12 +7,15 @@ extends RefCounted
 ## it, and it has failed before in both directions: a shell given air for the wrong body, and a shell given *no*
 ## air by a scene that could not find one. Both look exactly like a working shell drawing nothing.
 
+const AIR_SHELL_SHADER := preload("res://addons/stoichon/atmosphere/air_shell.gdshader")
+
 
 func run(h, _root: Node) -> void:
 	print("  air")
 	_test_the_nearest_body_with_air_is_named(h)
 	_test_a_star_is_never_the_subject(h)
 	_test_the_dictionary_carries_everything_the_march_reads(h)
+	_test_the_shader_carries_no_second_value(h)
 
 
 ## A body with no air is empty, so it is never named even when it is nearest.
@@ -80,3 +83,30 @@ func _test_the_dictionary_carries_everything_the_march_reads(h) -> void:
 			"mie_anisotropy", "sun_intensity"]:
 		h.check((found["air"] as Dictionary).has(key), "the air dictionary carries %s" % key)
 	h.check_near(float(found["planet_radius"]), 6.371e6, "the planet radius is the body's", 1.0)
+
+
+## **The shader carries no second copy of a number the derivation owns.** Every uniform in it has a writer before the
+## first draw — `StoichonBodyRenderer.air_shell_material()` builds the material with the optics and the band's radii,
+## and `StoichonAir` publishes the eye, the star, the rotation and the gate every frame — so a default that says
+## "Earth" is a value nothing corrects and nothing reads. Six of them were typed in there once: 8 500 m of Rayleigh
+## scale height, 1 200 m of Mie, the 0.758 anisotropy, and Earth's two radii. This is the check for that class.
+##
+## **Two exceptions, both forced**: `u_sun_local` needs a unit direction because zero is not one, and `u_to_local`
+## needs the identity because a zero matrix normalises to NaN.
+func _test_the_shader_carries_no_second_value(h) -> void:
+	var offenders := ""
+	for line in AIR_SHELL_SHADER.code.split("\n"):
+		var text := line.strip_edges()
+		if not text.begins_with("uniform ") or not text.contains(" = "):
+			continue
+		var parts := text.trim_suffix(";").split(" = ")
+		var head := parts[0].strip_edges().split(" ", false)
+		var name: String = head[head.size() - 1]
+		if name == "u_sun_local" or name == "u_to_local":
+			continue
+		var value := parts[1].strip_edges()
+		if value != "0.0" and value != "vec3(0.0)":
+			offenders += " %s = %s;" % [name, value]
+	h.check(offenders.is_empty(),
+		"every uniform in the air shell defaults to a neutral value, so none can disagree with the model"
+			+ (" — but:" + offenders if not offenders.is_empty() else ""))

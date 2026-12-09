@@ -85,27 +85,10 @@ layout(set = 0, binding = 1, std430) readonly buffer VortexStack {
 } vortices;
 
 layout(push_constant, std430) uniform Params {
-	ivec2 size;
-	vec2 uv_origin;
-	vec2 uv_size;
-	float mix_value;
-	float cells;
-	float ratio;
-	float feature;
-	float phase;
-	float meander;
-	int coarse_seed;
-	float coarse_frequency;
-	int fine_seed;
-	float fine_frequency;
-	int octaves;
-	float gain;
-	float lacunarity;
-	float bounding;
-	int vortex_count;
-	int uniform_field;
-	int has_coarse;
-	int has_fine;
+	ivec2 size;       // 0   the window this bake covers, in texels
+	vec2 uv_origin;   // 8
+	vec2 uv_size;     // 16
+	int vortex_count; // 24  how many entries of the stack to walk
 } params;
 
 const float PI = 3.141592653589793;
@@ -241,7 +224,14 @@ void main() {
 
 ## The push-constant block's size in bytes: 96, and it must stay under the 128 a Vulkan implementation is
 ## required to provide. Layout is in [constant KERNEL]; the offsets are written out in [method _params].
+##
+## **The flow kernel has its own, smaller block** — see [constant FLOW_PARAMS_SIZE]. The two are separate on purpose:
+## the flow reads the window and the stack's length and has no opinion about noise, bands or meander, so a change to
+## the field's parameters does not reach it. They were one block for as long as the flow carried twenty-two fields to
+## read four.
 const PARAMS_SIZE := 96
+## The flow kernel's block: the window and the vortex count. **28 bytes** — four fields, no tail padding.
+const FLOW_PARAMS_SIZE := 28
 
 ## The device, its RID count and the kernels' lifetime — one class, shared with `StoichonSurfaceGpu`. A
 ## preload as well as a `class_name`, because the global class cache needs an `--import` after a new
@@ -323,7 +313,7 @@ func bake_flow(
 	# Four half-float channels — a direction and the `w` beside it.
 	return _run(
 		_flow_pipeline, planned.stack, _format(RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT, w, h),
-		Image.FORMAT_RGBAH, w * h * 8, _params(w, h, planned, uv_origin, uv_size)
+		Image.FORMAT_RGBAH, w * h * 8, _flow_params(w, h, planned, uv_origin, uv_size)
 	)
 
 
@@ -474,6 +464,30 @@ func _vortex_bytes(stack: StoichonCloudField.Vortices) -> PackedByteArray:
 		bytes.encode_float(offset + 12, stack.reaches[index])
 		var twist_offset := StoichonCloudField.VORTEX_BUDGET * 16 + index * 16
 		bytes.encode_float(twist_offset, stack.twists[index])
+	return bytes
+
+
+## **The flow kernel's own push block**: the window and the stack's length, and nothing else.
+##
+## **28 bytes, and it must be exactly that.** A compute pipeline's push-constant size is reflected from its SPIR-V
+## block and the engine refuses any other size in a debug build: *"This compute pipeline requires (28) bytes of push
+## constant data, supplied: (32)"* is what a tail padding to the struct's 8-byte alignment cost — measured, not
+## reasoned, because reasoning said `std430` would round 28 up to 32 and the reflection says it does not.
+##
+## **Its own block rather than the field's**, which is what made the flow read twenty-two fields to use four: a change
+## to the field's noise, bands or meander cannot reach this any more.
+func _flow_params(
+	w: int, h: int, planned: StoichonCloudField.Plan, uv_origin: Vector2, uv_size: Vector2
+) -> PackedByteArray:
+	var bytes := PackedByteArray()
+	bytes.resize(FLOW_PARAMS_SIZE)
+	bytes.encode_s32(0, w)
+	bytes.encode_s32(4, h)
+	bytes.encode_float(8, uv_origin.x)
+	bytes.encode_float(12, uv_origin.y)
+	bytes.encode_float(16, uv_size.x)
+	bytes.encode_float(20, uv_size.y)
+	bytes.encode_s32(24, planned.stack.centres.size())
 	return bytes
 
 

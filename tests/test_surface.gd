@@ -552,7 +552,3 @@ func _test_snow_line(h, sol: StoichonSolarSystem, materials: StoichonMaterialTab
 	var mars := sol.body_by_id("planet:mars")
 	h.check_near(StoichonSurfaceModel.snow_line(mars, materials, luminosity, _star_distance(sol, mars)),
 		0.0, "and neither has a body with no surface volatile", 1.0e-9)
-
-	# The polar cap is the energy balance model's, and the seam answers "none" until it lands.
-	h.check_near(StoichonSurfaceModel.polar_ice_line(earth), 0.0,
-		"and the polar cap waits for the latitudinal energy balance", 1.0e-9)

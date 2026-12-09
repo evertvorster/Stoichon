@@ -94,6 +94,10 @@ static func bond_albedo(
 ## 0.149 (Stephens et al. 2015, CERES EAFB), and before the air was counted at all this model's was
 ## cloud 0.270 against a clear 0.032 — the total right and both halves wrong, which is why calibrating
 ## against the total never caught it.
+##
+## **No engine caller yet** — the derivation *is* the product, and `tests/test_surface.gd` and
+## `tests/test_clouds.gd` hold it, so the split stays checked against the published numbers until something
+## reads it.
 static func reflectance_terms(
 	body: StoichonSystemBody, materials: StoichonMaterialTable
 ) -> Dictionary:
@@ -188,6 +192,8 @@ static func color(body: StoichonSystemBody, materials: StoichonMaterialTable) ->
 ## `reflectance_terms()["cloud_fraction"]` reports. It used to read the content shorthand `clouds.fraction`, which a
 ## multi-layer body may not set and which says nothing about the layers below the top — a flat convenience beside the
 ## stack it was superseded by. `clouds.fraction` now has no reader in the engine.
+##
+## **No engine caller yet** — `tests/test_surface.gd` and `tests/test_clouds.gd` are what hold it.
 static func cloud_fraction(body: StoichonSystemBody) -> float:
 	if body.clouds == null:
 		return 0.0
@@ -290,6 +296,10 @@ static func phase_of(material: StoichonSpecies, temperature: float, pressure: fl
 
 ## What a body's surface is. **The one word a renderer branches on**, so that a gas giant cannot be handed
 ## a sea level and an airless rock cannot be given an ocean's specular.
+##
+## **No engine caller yet**: no renderer asks, and `tests/test_surface.gd` is what holds the rules below until one
+## does. That is deliberate — the word has to exist before a renderer can be written against it, and writing it as
+## a predicate here is what stops that renderer deriving it from the composition its own way.
 ##
 ## The rules are the composition's own: a body with no `surface` register but a deck is a **gas giant**
 ## (its visible surface *is* the deck); a body with any liquid coverage is an **ocean** world; a body whose
@@ -438,6 +448,9 @@ static func bands(
 ##
 ## Zero means no line: no air, no volatile on the surface, or a body already frozen everywhere — which is
 ## an `ICE` world and is what `surface_kind()` is for.
+##
+## **No engine caller yet**: `tests/test_surface.gd` holds it, and Earth's ~1.5 km is the assertion that says the
+## arithmetic is the dry adiabat's rather than a picture.
 static func snow_line(
 	body: StoichonSystemBody, materials: StoichonMaterialTable, luminosity: float, distance: float
 ) -> float:
@@ -456,22 +469,6 @@ static func snow_line(
 		return 0.0
 	var excess := float(bearing["temperature"]) - material.melting_temperature
 	return excess / lapse if excess > 0.0 else 0.0
-
-
-## **The latitude beyond which the surface is frozen, in radians from the pole** — zero, for now, and
-## deliberately.
-##
-## A polar cap is a *latitude*, and there is no horizontal temperature anywhere in the engine: the profile
-## is `T(h)`, and the cloud model's bands are a circulation scale with no temperature attached. What would
-## fill this is the latitudinal energy balance — a Budyko/Sellers one-dimensional model, whose insolation
-## and albedo the engine already derives and whose transport coefficient is the one calibrated number.
-## See vault `Stoichon/Surface` §4.
-##
-## **The seam exists now so that the shader never has to be re-plumbed for it**: a renderer asks this
-## question, gets "no cap", and draws none. An `ICE` world does not need it — it is frozen everywhere,
-## which `surface_kind()` already says.
-static func polar_ice_line(_body: StoichonSystemBody) -> float:
-	return 0.0
 
 
 ## The temperature and pressure a body's surface is at — **one helper, so the phase tests cannot be handed

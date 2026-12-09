@@ -354,6 +354,9 @@ static func _band_colour(edges: Array, value: float, fallback: Color) -> Color:
 ## surface register because its datum is a reference **pressure**, and a star's photosphere is drawn by its own
 ## shader. Naming the question that is actually being answered is what stopped the last version of this (`d57eb39`
 ## wrote it as "has a ground", which is false for a star and hid the Sun's disc behind a marker).
+##
+## **No engine caller yet**: `tests/test_cloud_decks.gd` asserts it, which is what keeps the table in
+## [[Stoichon/Levels of Detail|Levels of Detail]] §4 honest while nothing draws from it.
 static func draws_reference_sphere(content: StoichonSystemBody) -> bool:
 	return content != null and content.surface != null
 

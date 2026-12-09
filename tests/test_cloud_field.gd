@@ -45,7 +45,6 @@ func run(h, root: Node) -> void:
 	_test_it_is_continuous_where_the_seam_is(h, earth, "planet:earth")
 	_test_it_is_continuous_where_the_seam_is(h, jupiter, "planet:jupiter")
 	_test_the_values_are_sane(h, jupiter, earth, venus)
-	_test_what_a_bake_costs(h, earth)
 
 	scene.container.free()
 
@@ -316,27 +315,6 @@ func _sane(h, name: String, morphology: StoichonCloudModel.Morphology) -> void:
 
 
 ## The bake's cost, reported rather than asserted — it is what sizes the real one.
-func _test_what_a_bake_costs(h, earth: StoichonCloudModel.Morphology) -> void:
-	var seed := StoichonCloudField.seed_for("planet:earth", 0)
-	var per_pixel := 0.0
-	for size in [[128, 64], [256, 128], [512, 256]]:
-		var started := Time.get_ticks_usec()
-		StoichonCloudField.bake(seed, earth, size[0], size[1])
-		var elapsed := Time.get_ticks_usec() - started
-		var pixels: int = size[0] * size[1]
-		per_pixel = float(elapsed) / float(pixels)
-		print("    ---   bake %dx%d: %.1f ms for %d pixels (%.2f us a pixel)" % [
-			size[0], size[1], elapsed / 1000.0, pixels, per_pixel
-		])
-	# **This is what says how big a map GDScript can produce at all**, and the answer is not in the
-	# probe's numbers: 3.1 s was the engine's own generator, and this field's arithmetic is per pixel on
-	# top of it. An 8192x4096 map is 33.5 M pixels.
-	var eight_k := per_pixel * 8192.0 * 4096.0 / 1.0e6
-	print("    ---   which extrapolates to %.1f seconds for one 8192x4096 map" % eight_k)
-	# **No assertion here.** The number above is the point — it says what a map costs and therefore who bakes it —
-	# and a `check(true)` beside it would only inflate the count with something that cannot fail.
-
-
 ## The mean of each row — the latitude structure with the weather averaged out of it.
 func _row_means(image: Image) -> PackedFloat32Array:
 	var means := PackedFloat32Array()

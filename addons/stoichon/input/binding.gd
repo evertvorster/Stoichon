@@ -223,14 +223,6 @@ static func keycode_of(text: String) -> int:
 	return int(binding["keycode"])
 
 
-## The button a mouse binding uses, or `-1`.
-static func button_of(text: String) -> int:
-	var binding := parse(text)
-	if binding.is_empty() or String(binding["device"]) != "mouse":
-		return -1
-	return int(binding["button"])
-
-
 ## Whether this event is this binding. **Modifiers must match exactly**, so `W` does not fire while
 ## Alt is held — a binding is the whole chord, not a subset of one.
 ## `holds` is the set of non-key modifiers down right now — a held mouse button, by its binding text.

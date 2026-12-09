@@ -94,10 +94,12 @@ func _test_binding_text(h) -> void:
 		if Binding.to_text(Binding.parse(text)) != text:
 			broken_mouse.append(text)
 	h.check(broken_mouse.is_empty(), "mouse buttons round-trip too%s" % _detail(broken_mouse))
-	h.check(
-		Binding.button_of("Mouse:WheelUp") == MOUSE_BUTTON_WHEEL_UP,
-		"and the wheel is a button, not an axis"
-	)
+	# **The wheel is a button, not an axis**, asserted through `parse()`: it is the parse result the runtime and the
+	# settings screen both act on, and the accessor that used to answer this question had no other caller.
+	var wheel := Binding.parse("Mouse:WheelUp")
+	h.check(String(wheel.get("device", "")) == "mouse"
+			and int(wheel.get("button", -1)) == MOUSE_BUTTON_WHEEL_UP,
+		"and the wheel is a button, not an axis")
 	h.check(
 		Binding.to_text(Binding.parse("Shift+Mouse:Left")) == "Shift+Mouse:Left",
 		"a mouse button takes modifiers like a key"

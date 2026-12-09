@@ -1711,7 +1711,7 @@ optional modifier prefixes on either.
 | `parse(text) -> Dictionary` | `{"device": "keyboard", "keycode": int, "alt"/"ctrl"/"shift"/"meta": bool}`, `{"device": "mouse", "button": int, …}`, or `{"device": "joypad", "pad": name, "button"/"axis": int}`; `{}` when the text is not a binding |
 | `to_text(binding) -> String` | the inverse, so a round trip is identity |
 | `is_valid(text) -> bool` | |
-| `keycode_of(text) -> int`, `button_of(text) -> int` | for asking whether it is held |
+| `keycode_of(text) -> int` | for asking whether it is held. **There is no `button_of()`** — the one thing it answered (that `Mouse:WheelUp` is a *button*) is asserted through `parse()`, which is what every caller acts on |
 | `matches(event, text) -> bool` | exact on the whole chord, by **physical** keycode |
 
 **A modifier need not be a key.** A held **mouse button** goes where the key modifiers go —

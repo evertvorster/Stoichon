@@ -207,6 +207,14 @@ static func clear_caches() -> void:
 ## do not fold the body's radius in here, or a layer above the eye would drag every other layer's answer down to its own.
 static func cover_angle(distance: float, radius: float, layer_radius: float) -> float:
 	var top := layer_radius
+	# **The eye is inside the BODY, or exactly on its surface** — `radius` here is the body's, not the layer's. Nothing
+	# of the outside is visible from in there, and `acos` would be handed a ratio above 1; and 0 is the *limit* of the
+	# branch below as the eye reaches the surface, so the two sides agree and nothing pops at the boundary.
+	#
+	# **The case this is mistaken for — an eye inside a *deck's* shell — is the grazing ray below**, and it is what a
+	# layer is: a deck is a layer above the body, not another body. The 2026-12-06 note read this guard as the layer's
+	# radius and filed a row about a hole that was already answered; `tests/test_patches.gd` now checks the shell case
+	# against the geometry rather than against this formula (2 m up, a 1.4 km deck, 1.25° / 139 km).
 	if distance <= radius:
 		return 0.0
 	if distance > top:

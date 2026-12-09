@@ -122,7 +122,6 @@ func _test_the_missing_air_term(h, sol: StoichonSolarSystem, materials: Stoichon
 ## The headline it guards: **clouds dominate a planet's reflection.** Without the cloud deck Earth
 ## derives 0.081 against a measured 0.306, so this test fails loudly if the deck is dropped.
 
-const SOL_PATH := "res://systems/sol.tres"
 ## One astronomical unit, for a body the test places at Earth's distance.
 const ONE_AU := 1.495978707e11
 
@@ -144,7 +143,7 @@ const MEASURED := {
 
 func run(h, _root: Node) -> void:
 	print("  surface")
-	var sol: StoichonSolarSystem = load(SOL_PATH)
+	var sol: StoichonSolarSystem = h.sol()
 	h.check(sol != null, "Sol loads")
 	if sol == null:
 		return

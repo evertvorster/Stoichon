@@ -12,7 +12,6 @@ extends RefCounted
 ## `rendered` draws. A mode that quietly fell back to `flat` would still be the failure this guards against — which is
 ## why the check is on the `flat` uniform and not on the mesh being visible.
 
-const SOL_PATH := "res://systems/sol.tres"
 const FOV := 70.0
 const MODE_KEY := "render.mode"
 const TINT_KEY := "render.depth_tint"
@@ -42,7 +41,7 @@ func run(h, root: Node) -> void:
 	h.check(not shallow.is_equal_approx(deeper),
 		"two adjacent levels are different colours (%s against %s)" % [shallow.to_html(false), deeper.to_html(false)])
 
-	var sol: StoichonSolarSystem = load(SOL_PATH)
+	var sol: StoichonSolarSystem = h.sol()
 	var scene := StoichonSystemScene.from_content(sol)
 	if scene == null or sol == null:
 		h.check(false, "Sol loads for the platform half")

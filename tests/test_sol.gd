@@ -6,7 +6,6 @@ extends RefCounted
 ## plausible. The values are NASA/NSSDC fact-sheet and JPL J2000 figures; see the header of
 ## systems/sol.tres for the provenance.
 
-const SOL_PATH := "res://systems/sol.tres"
 const MATERIALS_PATH := "res://addons/stoichon/system/content/materials.tres"
 
 const AU := 1.495978707e11
@@ -14,7 +13,7 @@ const AU := 1.495978707e11
 
 func run(h, root: Node) -> void:
 	print("  Sol")
-	var sol: StoichonSolarSystem = load(SOL_PATH)
+	var sol: StoichonSolarSystem = h.sol()
 	h.check(sol != null, "the Sol system file loads")
 	if sol == null:
 		return

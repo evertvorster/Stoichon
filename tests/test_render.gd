@@ -10,12 +10,10 @@ extends RefCounted
 ## shader is handed must have come from the derivation, and a constant that should be derived must not
 ## be hiding in the shader.
 
-const SOL_PATH := "res://systems/sol.tres"
-
 
 func run(h, root: Node) -> void:
 	print("  render layers")
-	var sol: StoichonSolarSystem = load(SOL_PATH)
+	var sol: StoichonSolarSystem = h.sol()
 	h.check(sol != null, "Sol loads")
 	if sol == null:
 		return

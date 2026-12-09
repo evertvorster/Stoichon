@@ -11,14 +11,13 @@ extends RefCounted
 ## plan says so. What it can check is that the field has the structure the physics asks for, that it is
 ## reproducible, and that the expensive path is skipped when it should be.
 
-const SOL_PATH := "res://systems/sol.tres"
 const TEST_WIDTH := 256
 const TEST_HEIGHT := 128
 
 
 func run(h, root: Node) -> void:
 	print("  cloud field")
-	var sol: StoichonSolarSystem = load(SOL_PATH)
+	var sol: StoichonSolarSystem = h.sol()
 	h.check(sol != null, "Sol loads")
 	if sol == null:
 		return

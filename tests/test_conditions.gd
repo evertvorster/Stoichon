@@ -7,12 +7,10 @@ extends RefCounted
 ## pressure at sea level is a *derived* quantity here, not a literal, and one scale height up must divide
 ## it by e by construction.
 
-const SOL_PATH := "res://systems/sol.tres"
-
 
 func run(h, root: Node) -> void:
 	print("  conditions at the observer")
-	var sol: StoichonSolarSystem = load(SOL_PATH)
+	var sol: StoichonSolarSystem = h.sol()
 	h.check(sol != null, "Sol loads")
 	if sol == null:
 		return
@@ -113,7 +111,7 @@ func _test_airless(h, sol: StoichonSolarSystem, materials: StoichonMaterialTable
 ## **The scene answers for the body nearest the observer**, and its gravity is the EYE's — the whole reason
 ## this is not the surface figure.
 func _test_the_scene(h, root: Node) -> void:
-	var sol: StoichonSolarSystem = load(SOL_PATH)
+	var sol: StoichonSolarSystem = h.sol()
 	var scene := StoichonSystemScene.from_content(sol)
 	h.check(scene != null, "a scene wraps Sol")
 	if scene == null:

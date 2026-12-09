@@ -16,12 +16,10 @@ extends RefCounted
 ## numbers behind them are in the observed order — which is the same form the condensation-level check
 ## takes, and the same reason it was worth having.
 
-const SOL_PATH := "res://systems/sol.tres"
-
 
 func run(h, root: Node) -> void:
 	print("  clouds")
-	var sol: StoichonSolarSystem = load(SOL_PATH)
+	var sol: StoichonSolarSystem = h.sol()
 	h.check(sol != null, "Sol loads")
 	if sol == null:
 		return

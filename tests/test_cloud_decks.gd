@@ -11,8 +11,6 @@ extends RefCounted
 ## and Saturn are the only bodies in Sol where the pairing rule (layer → level, by species) can be seen
 ## working at all.
 
-const SOL_PATH := "res://systems/sol.tres"
-
 
 
 ## **The stack's order is the EYE's.** A deck draws later and writes depth, so the one drawn later hides the one
@@ -57,7 +55,7 @@ func _test_the_stack_is_ordered_from_the_eye(h, scene: StoichonSystemScene, root
 ## own surface. Evert, 2026-12-02: *"if we can derive the range dynamically it would be great"*, with the layers on
 ## every planet in mind.
 func _test_the_near_fade_is_derived(h, scene: StoichonSystemScene) -> void:
-	var sol: StoichonSolarSystem = load(SOL_PATH)
+	var sol: StoichonSolarSystem = h.sol()
 	# **The spread across the system, said once**: every deck's own numbers, so a body that comes out absurd is
 	# visible here rather than in a flight.
 	var said: Array[String] = []
@@ -142,7 +140,7 @@ func _test_the_cloud_is_sampled_a_step_deep(h, scene: StoichonSystemScene) -> vo
 
 func run(h, root: Node) -> void:
 	print("  cloud decks")
-	var sol: StoichonSolarSystem = load(SOL_PATH)
+	var sol: StoichonSolarSystem = h.sol()
 	h.check(sol != null, "Sol loads")
 	if sol == null:
 		return

@@ -8,6 +8,23 @@ extends RefCounted
 var checks: int = 0
 var failures: int = 0
 
+## The authored system the suite flies, from the one path that names it.
+##
+## **Not an assertion** — it returns `null` and lets the caller fail loudly, because a test that cannot load Sol is
+## a test whose checks would otherwise pass on nothing. What this removes is the path repeated in twelve files:
+## moving `systems/sol.tres` used to be a twelve-file edit that no compiler enforced.
+##
+## `load()` hands back the cached resource on every call, so a later caller pays a lookup and not a parse.
+const SOL_PATH := "res://systems/sol.tres"
+
+var _sol: StoichonSolarSystem
+
+
+func sol() -> StoichonSolarSystem:
+	if _sol == null:
+		_sol = load(SOL_PATH)
+	return _sol
+
 
 func check(condition: bool, what: String) -> void:
 	checks += 1

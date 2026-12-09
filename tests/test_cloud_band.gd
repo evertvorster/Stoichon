@@ -20,12 +20,10 @@ extends RefCounted
 ## What it deliberately cannot check: anything about the picture. Whether the result looks like a cloud is a
 ## flight, and Evert's eye is the verdict. This file's job is to make the *lid* impossible to ship quietly.
 
-const SOL_PATH := "res://systems/sol.tres"
-
 
 func run(h, root: Node) -> void:
 	print("  cloud band")
-	var sol: StoichonSolarSystem = load(SOL_PATH)
+	var sol: StoichonSolarSystem = h.sol()
 	h.check(sol != null, "Sol loads")
 	if sol == null:
 		return

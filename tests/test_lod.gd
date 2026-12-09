@@ -18,7 +18,6 @@ const RENDER_HEIGHT := 1080.0 ## The render target's height, which the law must 
 const FOV := 70.0 ## `camera.fov`'s default, and what the game runs at
 const EARTH_RADIUS := 6.371e6
 const AU := 1.495978707e11
-const SOL_PATH := "res://systems/sol.tres"
 const BUDGET := 4.0 ## `lod.error_budget`'s default, and what the headless suite sees
 const CENTRE_PIXEL_ANGLE := 1.2966806e-3 ## Radians subtended by the centre pixel of a 1080p 70-degree frame: 2*tan(35 deg)/1080
 
@@ -93,7 +92,7 @@ func _test_the_law(h) -> void:
 ## whether a **scaled unit mesh renders correctly under the double-precision vertex emulation** — that is
 ## a render, and it is the one thing this phase owes Evert's eyes.
 func _test_the_scene_applies_it(h, root: Node) -> void:
-	var sol: StoichonSolarSystem = load(SOL_PATH)
+	var sol: StoichonSolarSystem = h.sol()
 	h.check(sol != null, "Sol loads for the scene half")
 	if sol == null:
 		return

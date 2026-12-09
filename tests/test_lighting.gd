@@ -5,7 +5,6 @@ extends RefCounted
 ## on. Whether it *looks* right, and whether exposure pumps while flying, are not checkable and are
 ## not claimed to be.
 
-const SOL_PATH := "res://systems/sol.tres"
 const Settings := preload("res://addons/stoichon/settings/settings.gd")
 const AU := 1.495978707e11
 const SOLAR_CONSTANT := 1361.0 ## W/m² at 1 au, measured
@@ -81,7 +80,7 @@ func run(h, root: Node) -> void:
 	# The check above fails the suite when the setting is off, so there is nothing to assert here: a `check(true)`
 	# after a guard is a count that cannot fail.
 
-	var sol: StoichonSolarSystem = load(SOL_PATH)
+	var sol: StoichonSolarSystem = h.sol()
 	h.check(sol != null, "Sol loads")
 	if sol == null:
 		return

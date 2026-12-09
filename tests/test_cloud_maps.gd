@@ -7,7 +7,6 @@ extends RefCounted
 ## separately from the bake. A suite that triggered an 8k bake would take half a minute to drain, and a
 ## `clear()` that waits for it would look like a hang.
 
-const SOL_PATH := "res://systems/sol.tres"
 ## Far enough that Earth wants a 512-wide map and no wider: `2*pi*r/(pixel_angle*d)`.
 const FAR := 1.0e8
 ## Close enough that the law wants the maximum, used only against `required_width` and never baked.
@@ -17,7 +16,7 @@ const CLOSE := 1.0e6
 func run(h, root: Node) -> void:
 	print("  cloud maps")
 	_test_one_measurement(h)
-	var sol: StoichonSolarSystem = load(SOL_PATH)
+	var sol: StoichonSolarSystem = h.sol()
 	h.check(sol != null, "Sol loads")
 	if sol == null:
 		return

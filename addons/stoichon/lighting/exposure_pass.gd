@@ -282,16 +282,22 @@ void main() {
 		);
 	}
 	vec3 paint = params.palette.xyz * tint * state.value.x * params.screen.z;
-	// **THE VEIL MAY ONLY LIGHTEN.** `mix` toward a dim paint darkens everything brighter than it, and near the
-	// terminator almost everything is: the veil is the DIRECT sun's colour put through the air, while the screen is a
-	// twilight sky lit by the whole hemisphere — so the fog came out as a dim orange sheet replacing a bright sky.
-	// That is the darkening Evert flew on 2026-12-10 (*"still some darkening happening when going through clouds near
-	// the terminator"*), and a veil darker than what it covers is a shadow, which is the one thing a medium at the eye
-	// cannot be. The honest model is the SKY's illuminance rather than the sun's cosine — the open loop the vault
-	// carries as "the sky's own light on the ground (twilight)" — and until that exists this is a lift and nothing
-	// else. A cloud in full day is four times brighter than the ground it covers, so the lift still hides what is
-	// behind it; at night the paint is zero and the fog is simply absent.
-	vec3 veiled = mix(exposed, max(paint, exposed), params.screen.w);
+	// **THE VEIL MAY NOT BE DARKER THAN THE PICTURE IT COVERS, and its floor is the frame's own MEAN.** Near the
+	// terminator the veil is the DIRECT sun's colour through the air, while the screen is a twilight sky lit by the
+	// whole hemisphere — so it came out as a dim orange sheet over a bright sky (Evert, 2026-12-10: *"still some
+	// darkening happening when going through clouds near the terminator"*).
+	//
+	// **Per PIXEL is the wrong floor**, and flying it proved that: a bright sky then refuses the veil entirely and the
+	// fog disappears exactly where the cover is wanted (*"completely gone at the terminator"*). The frame's mean keeps
+	// the screen's own brightness, so a flat cover cannot darken the picture — and it is what a medium at the eye is:
+	// the light scattered in from the whole hemisphere, which is the mean's own quantity. `state.value.y` is the
+	// luminance the meter measured, in the units this pass works in, so `y * x` is the mean of `exposed`.
+	//
+	// **And it is what makes a cloud at night work**: there the paint is near zero, the floor is the night frame's own
+	// mean, and the cover is a dark flat field — detail gone, no glare, and no need to switch the fog off after
+	// sunset. Evert, 2026-12-10: *"clouds exist at night"*.
+	vec3 cover = max(paint, vec3(state.value.y * state.value.x));
+	vec3 veiled = mix(exposed, cover, params.screen.w);
 	imageStore(color_image, pos, vec4(veiled, c.a));
 }
 """

@@ -433,7 +433,14 @@ void fragment() {
 	// top), a back face from inside (the base). With `cull_disabled` both are drawn, so this is exactly the
 	// distinction that was missing — and it is the same one `cull_front` makes for the air's shell by drawing only
 	// one of them.
-	bool underside = !FRONT_FACING;
+	//
+	// TEST, Evert 2026-12-10 — **the same question asked geometrically, because `FRONT_FACING` is a RASTERISER
+	// sign.** It is the screen-space winding of the triangle, so at the limb — where a deck's triangles are seen
+	// exactly edge-on and their projected area goes to zero — it is degenerate: a whole chunk claims to be a base
+	// while its neighbours claim to be tops, which lights near-side cloud by the base's branch and its flipped
+	// normal. `p·(eye − p)` is `p·eye − 1`: positive only on the near side, continuous everywhere, and inside the
+	// band every fragment is negative, which is the answer this branch already documents for that case.
+	bool underside = dot(p, to_eye) < 0.0;
 	if (underside) {
 		float sun_path = deck_column_path(p, body_sun, planet_radius, true, deck_footprint);
 		float sun_through = sun_path < 0.0 ? 1.0 : exp(-max(deck_tau * sun_path, 0.0));

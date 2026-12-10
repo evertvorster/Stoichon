@@ -162,6 +162,7 @@ func run(h, root: Node) -> void:
 	_test_the_cloud_is_sampled_a_step_deep(h, scene)
 	_test_the_map_carries_a_pyramid(h)
 	_test_the_ramp_gain(h)
+	_test_the_fog_is_the_clouds_lit_radiance(h)
 
 	scene.container.free()
 
@@ -646,6 +647,34 @@ func _test_the_map_carries_a_pyramid(h) -> void:
 	var back := texture.get_image()
 	h.check(back != null and back.has_mipmaps(), "and the texture carries a mip pyramid")
 	h.check(not image.has_mipmaps(), "while the measured image keeps none, so its histograms stay level 0")
+
+
+## **The in-cloud veil is the cloud's LIT radiance, not its reflectance.** Evert, 2026-12-10: *"It seems to trigger
+## at the right points, but just darkens, rather than act like fog, which would de-saturate the screen, hide further
+## details, and have the average colour of the cloud you are in."* — the veil was `cloud_color · ramp_gain`, which
+## is a fraction of a light painted over a frame that is already lit, and the two currencies are not the same by a
+## factor of `GAIN`: a white Lambertian at `REFERENCE_LUX` is 2048 in the buffer and 1.0 on the screen, so 0.746 is
+## a **fifth of a thousandth** of a white surface, which is the darkening in one number.
+##
+## Checked against the project's own two conversions rather than against a number typed here: the veil must equal
+## `frame(E/π)` times the cloud's albedo, with `E` recovered from `sky_scale`'s own output — which is the π that the
+## sky's scale carries and a surface's reflectance does not.
+func _test_the_fog_is_the_clouds_lit_radiance(h) -> void:
+	var albedo := Vector3(0.95, 0.96, 1.0)
+	var gain := 0.746
+	var lux := 100_000.0
+	var sun_intensity := StoichonAtmosphereModel.sky_scale(lux)
+	var veil := StoichonDeckStack.fog_palette(albedo, gain, sun_intensity, 1.0)
+	var lit := albedo * gain * StoichonRadiance.frame(lux / PI)
+	h.check(veil.is_equal_approx(lit),
+		"the veil is the cloud's lit radiance: %.0f against a white surface's %.0f in the frame's currency"
+			% [veil.x, StoichonRadiance.frame(lux / PI)])
+	# **The night, and the starless body**, are the two ways for a veil to be lit by nothing — and the first is why
+	# `cos_elevation` is in the law at all: the cloud's noon radiance at midnight would be a white sheet.
+	h.check(StoichonDeckStack.fog_palette(albedo, gain, sun_intensity, 0.0) == Vector3.ZERO,
+		"a cloud with no sun on it veils nothing")
+	h.check(StoichonDeckStack.fog_palette(albedo, gain, 0.0, 1.0) == Vector3.ZERO,
+		"and neither does one with no star to light it")
 
 
 func _test_the_ramp_gain(h) -> void:

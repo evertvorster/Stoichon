@@ -246,6 +246,31 @@ func _cloud_palette(
 	return Color.WHITE
 
 
+## **The veil's colour: what the cloud at the eye actually REFLECTS, in the frame's own currency.**
+##
+## A reflectance is a FRACTION of a light, and the frame the veil is mixed into is already lit. `cloud_color ·
+## ramp_gain` — 0.419 mean, 0.746 at the tops — is at most three quarters of a sunlit surface and usually less, so
+## a veil painted with it can only **darken** what it covers. That is what Evert flew on 2026-12-10: *"It seems to
+## trigger at the right points, but just darkens, rather than act like fog, which would de-saturate the screen, hide
+## further details, and have the average colour of the cloud you are in."* It is also the lesson the *stripped* fog
+## left behind — "its colour from LIGHT (albedo × illuminance), not from the deck's albedo" — recorded on 2026-12-02
+## and not carried across into this rebuild.
+##
+## **A Lambertian surface of albedo `A` under illuminance `E` has radiance `A · E / π`**, and
+## `StoichonAtmosphereModel.sky_scale(E)` — `body.air["sun_intensity"]` — is **π times** that surface's value in the
+## frame's currency, because it converts an illuminance into the SKY's in-scatter radiance: a white Lambertian under
+## `E` has `E/π`, and the sky's own scale is `E·π/REFERENCE_LUX`. So the divisor carries the whole conversion, the
+## illuminance is derived from the body rather than authored, and no constant is introduced.
+##
+## `cos_elevation` is the star's flux on a horizontal patch at the eye — the same `NdotL` a deck's own faces are lit
+## by. **Without it the veil is the cloud's noon radiance at midnight**, which would paint the night side white; with
+## it the fog fades out through sunset and is absent where no sun reaches it.
+static func fog_palette(
+	albedo: Vector3, gain: float, sun_intensity: float, cos_elevation: float
+) -> Vector3:
+	return albedo * gain * (maxf(sun_intensity, 0.0) / PI) * clampf(cos_elevation, 0.0, 1.0)
+
+
 ## **The fog's numbers for this frame** — the paint, how much of the frame it covers, and the air it is seen
 ## through — or an empty dictionary when the eye is in clear air.
 ##
@@ -262,9 +287,8 @@ func _cloud_palette(
 ##     base .. middle   alpha = 1
 ##     middle .. top    alpha = (top - altitude) / (top - middle)
 ##
-## **The colour is the cloud's own bright radiance** — its palette and the gain the map was fitted to. Not its
-## albedo, and not multiplied by the air's transmittance either: a cloud is bright by definition, and a veil darker
-## than the thing it covers is a shadow.
+## **The colour is the cloud's own LIT radiance**, which is a different number from its reflectance and is the
+## whole of why the first rebuild only darkened the screen — see `fog_palette`, where the derivation is.
 ##
 ## `density_at_eye` is the deck's authored coverage for now; sampling the map's own texel at the eye is the next
 ## refinement, not this one.
@@ -302,13 +326,20 @@ func fog_for(body: StoichonSceneBody) -> Dictionary:
 		var softness := float(deck.material.get_shader_parameter("softness"))
 		var colour: Variant = deck.material.get_shader_parameter("cloud_color")
 		var gain: float = float(deck.material.get_shader_parameter("ramp_gain"))
-		var palette: Vector3 = (colour as Vector3) * gain if colour is Vector3 else Vector3.ONE
-		# **The light is NOT applied here.** The palette is the cloud's hue; the air's transmittance at the eye turns
-		# that hue into the lit colour, and it is computed by the composition pass's kernel from
-		# `air_optics.gdshaderinc` — the same law the deck, the shell and the surface compile. Evert, 2026-12-04:
-		# *"Seems silly that we can't just read what the shader already compiles."*
 		var sun: Variant = deck.material.get_shader_parameter("body_sun")
 		var up := (eye as Vector3).normalized()
+		# **The veil is the cloud's RADIANCE and not its reflectance** — `fog_palette` carries the derivation and
+		# the measurement that made it a bug.
+		#
+		# **The air's transmittance at the eye is still the KERNEL's**, from `air_optics.gdshaderinc`: the same law
+		# the deck, the shell and the surface compile, so the fog's colour and the sky over it cannot disagree.
+		# Evert, 2026-12-04: *"Seems silly that we can't just read what the shader already compiles?"*
+		var palette: Vector3 = fog_palette(
+			(colour as Vector3) if colour is Vector3 else Vector3.ONE,
+			gain,
+			float(body.air.get("sun_intensity", 0.0)),
+			up.dot(sun as Vector3) if sun is Vector3 else 0.0
+		)
 		return {
 			"palette": palette,
 			# **The density at the camera is the FIELD's, not the map's** — one evaluation of the function the map is a

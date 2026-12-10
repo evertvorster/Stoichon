@@ -594,6 +594,24 @@ static func face_deck(material: Material, eye_offset: Vector3) -> void:
 	deck.set_shader_parameter("eye_local", eye_offset)
 
 
+## **A body's night side's light**: the direction to its brightest child, and the illuminance that child delivers.
+##
+## One direction and one scalar written to **every material a body wears**, ground and decks alike, so a moonlit
+## cloud shell is exactly as bright as the moonlit ground beneath it by construction rather than by tuning. What the
+## shaders do with it is `EMISSION` in both of them, because the light loop multiplies `ALBEDO` by the *star's*
+## `NdotL` and this light comes from somewhere else entirely.
+##
+## `irradiance_lux` is an **illuminance at the body**, so it is lifted here as a white Lambertian's radiance (`E/π`) —
+## the number a reflectance is multiplied by to become the frame's radiance, the same relation `sky_reflection` uses
+## for the sky. `StoichonSystemScene._moonlight` derives the pair; this only writes it.
+static func face_moon(material: Material, direction_model: Vector3, irradiance_lux: float) -> void:
+	var surface := material as ShaderMaterial
+	if surface == null:
+		return
+	surface.set_shader_parameter("moon_direction", direction_model)
+	surface.set_shader_parameter("moon_light", StoichonRadiance.frame(irradiance_lux / PI))
+
+
 ## **The light a cloud base transmits, from the air's own numbers** — `Cloud Decks Plan` §D6.
 ##
 ## Everything here is derived. `beta * H` is the slab's optical depth for each species, and it is the closed form

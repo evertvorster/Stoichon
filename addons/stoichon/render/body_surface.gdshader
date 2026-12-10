@@ -83,12 +83,18 @@ uniform sampler2D colour_ramp : filter_linear, repeat_disable, hint_default_blac
 // With a bare `height` the land stood up to 1.56 km above that sphere, which was a flown fault on 2026-10-27.
 uniform float sea_level = 0.0;
 uniform float planet_radius = 1.0;
+// **The moon's own light**: the direction to it in this body's frame, and what it delivers — the frame's value of a white
+// Lambertian under that illuminance, because the ground's reflectance is what multiplies it. Written every frame by
+// `StoichonBodyRenderer.face_moon()`, and `moon_light = 0` on a body with no children — which is the ground at night on
+// a moonless planet, and exactly zero work.
 // **The angle one pixel of the render target spans at the centre of the frame** — `StoichonLod.pixel_angle`, the
 // same number the patch walk is given, published per frame because it follows the fov and the render resolution.
 //
 // **The default is an honest 1080-line 70-degree frame**, not zero: a material that missed its publish then draws
 // detail at a plausible resolution rather than an unbounded amount of it.
 uniform float pixel_angle = 0.0012966806;
+uniform vec3 moon_direction = vec3(0.0, 1.0, 0.0);
+uniform float moon_light = 0.0;
 
 // The land's shading. **A liquid is not this shader's business** — it has its own, and this one is rock,
 // vegetation and ice.
@@ -283,6 +289,9 @@ void fragment() {
 		// The colour, from the ramp the derivation built, indexed by the field's own value.
 		float ramp_position = clamp(height * 0.5 + 0.5, 0.0, 1.0);
 		ALBEDO = texture(colour_ramp, vec2(ramp_position, 0.5)).rgb;
+		// **The reflectance, kept**, because `ALBEDO` stops being one: the air's transmittance is multiplied into it further
+		// down (its hue there, its brightness in `AO`). The moon's light below is a radiance and multiplies a *reflectance*.
+		vec3 ground_albedo = ALBEDO;
 
 		// **The grain, faded in by how close the eye is.** The altitude is the camera's, in metres — the fragment's
 		// own direction is a unit vector, so its distance from the eye is the eye's radius less one, times the
@@ -374,5 +383,17 @@ void fragment() {
 
 		// **The debug tint**, the one place it can change the picture.
 		ALBEDO *= mix(vec3(1.0), patch_tint, tint_amount);
+
+		// **THE MOON'S LIGHT ON THE GROUND** — the same pair of uniforms the decks take, and `EMISSION` for the same
+		// reason: the light loop applies the *star's* `NdotL`, and at night the star's own contribution is zero, so a
+		// light from elsewhere has to be added past it. The moon has its own horizon and its own path through the air
+		// (`star_transmission` and `star_air_transmittance` on the moon's ray), and `up` is the geometric normal — the
+		// same one the star's occlusion uses, so the ground's night shadow is the moon's shape and not a tilted fiction.
+		if (moon_light > 0.0) {
+			EMISSION = ground_albedo * moon_light
+				* star_air_transmittance(up, moon_direction, air_altitude, planet_radius)
+				* star_transmission(up, moon_direction, footprint_angle, planet_radius)
+				* clamp(dot(up, moon_direction), 0.0, 1.0);
+		}
 	}
 }

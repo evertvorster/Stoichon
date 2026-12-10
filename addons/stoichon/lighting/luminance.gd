@@ -37,6 +37,43 @@ static func disc_luminance(illuminance: float, bond_albedo: float, phase_angle: 
 	return illuminance * bond_albedo * phase / PI
 
 
+## **A body's exact spherical-cap solid angle** from a point `distance` away — `2*pi*(1 - cos(alpha))` with
+## `sin(alpha) = radius / distance`.
+##
+## **The flat form `pi r^2 / d^2` is what a cheap version uses, and it is 0.3 % low at the Moon's distance**; the cap
+## costs one square root and it is what the recorded planetshine figures were computed with — **8.63e-4 sr for Earth
+## seen from Luna**, which `tests/test_lighting.gd` holds against the record.
+##
+## A point at or inside the body has no disc above it: 0, not `2*pi`, because this is a *light source's* size and an
+## observer inside it is not lit by a disc.
+static func disc_solid_angle(radius: float, distance: float) -> float:
+	if radius <= 0.0 or distance <= radius:
+		return 0.0
+	var sine := radius / distance
+	return 2.0 * PI * (1.0 - sqrt(maxf(1.0 - sine * sine, 0.0)))
+
+
+## **The illuminance a body delivers to a point**, in lux — its disc-averaged luminance times its own solid angle
+## from there.
+##
+## This is the whole of a night side's light, and the two figures it reproduces are why it is a law rather than a
+## guess: a full **Luna delivers ~0.22 lux to Earth** against a measured 0.25, and a full **Earth delivers 10.62 lux
+## to Luna** (which also lands on the literature figure for earthshine). Both are held by `tests/test_lighting.gd`.
+##
+## `illuminance_at_body` is the star's illuminance at the *illuminating* body — the caller's, because only it knows
+## the star's luminosity and that body's distance. The phase is taken **with the observer standing where it is**, not
+## at the star: a moon's phase as seen from its parent is what decides how much light the parent gets.
+static func irradiance(
+	illuminance_at_body: float, bond_albedo: float, radius: float,
+	body_position: Vector3, observer: Vector3, star_position: Vector3
+) -> float:
+	var luminance := disc_luminance(
+		illuminance_at_body, bond_albedo,
+		phase_angle(body_position, observer, star_position)
+	)
+	return luminance * disc_solid_angle(radius, observer.distance_to(body_position))
+
+
 ## The **phase angle** of a body as seen from an observer: the angle at the body between the observer
 ## and the star. `0` is a full disc, `pi` is new.
 ##

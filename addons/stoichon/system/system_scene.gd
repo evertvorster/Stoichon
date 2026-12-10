@@ -76,6 +76,9 @@ var wireframe := false
 var flat_shaded := true
 ## The frame the last `update_lod` ran in, so a change of frame can be seen and paid for.
 var _last_frame_id := ""
+## **A child's bond albedo, derived once and held** — it is a constant of the content, and the moonlight that reads it
+## is per frame. Keyed by body id; the standing policy is to hold what cannot change while playing.
+var _moon_albedo := {}
 ## The star depth the ambient was last summed to. The ambient is the star field's own illuminance, and
 ## summing it walks the whole catalogue, so it is recomputed when this changes rather than every frame.
 var _ambient_depth := -1.0
@@ -1568,9 +1571,58 @@ func _publish_body_frame(
 		deck.material.render_priority = (
 			StoichonBodyRenderer.DECK_PRIORITY_BASE - (body.decks.size() - 1 - rank)
 		)
+	# **The night side's own light, every frame** — the brightest child's direction and irradiance, on every material a
+	# body wears. `to_local *` because the shaders measure every direction in the body's own frame, exactly as
+	# `body_sun` is measured; the light itself is a scalar because the hue is the albedo's and the sunset's.
+	var moon := _moonlight(body)
+	if not moon.is_empty():
+		var moon_model: Vector3 = to_local * (moon["direction"] as Vector3)
+		for material in materials:
+			StoichonBodyRenderer.face_moon(material, moon_model, float(moon["light"]))
 	# **The air's own uniforms**, in the same frame as everything else here: the eye, the star and the
 	# rotation, all in the body's model space, plus the gate's strength.
 	air.frame(body, to_local * camera_basis, eye_model, sun_model, air_strength)
+
+
+## **The brightest thing lighting this body's night side** — its brightest child, as a direction in WORLD space and
+## an illuminance at the body.
+##
+## **Per frame, not at load, and that is what makes it different from the air.** A child's *phase* is a function of the
+## clock, so a moonlight frozen at the scene's epoch would be a full moon forever; the direction moves too. What is
+## derived per frame is a handful of dots and one square root, and the child's bond albedo is a constant and is held
+## after its first derivation (`_moon_albedo`) — the standing policy, not an optimisation.
+##
+## **The brightest child only.** Two moons' light is a *sum*, and a sum that is not modelled is better approximated by
+## the one that matters; `Night Side Light Plan` §6 names that as the limit rather than hiding it. A moon below the
+## horizon is not filtered here: that is the shader's `star_transmission` on the moon's own ray, which is the same law
+## the star's uses and therefore the same altitude dip.
+##
+## Empty for a body with no children — the star, a moon, a planet without moons.
+func _moonlight(body: StoichonSceneBody) -> Dictionary:
+	var star_body := star()
+	if star_body == null or body.content == null:
+		return {}
+	var materials := _materials()
+	var brightest := 0.0
+	var answer := {}
+	for child in bodies:
+		if child == body or child.content == null or child.parent_id != body.id:
+			continue
+		if not _moon_albedo.has(child.id):
+			_moon_albedo[child.id] = StoichonSurfaceModel.bond_albedo(child.content, materials)
+		var star_light := _light_at(child)
+		var lux := StoichonLuminance.irradiance(
+			StoichonStarLight.illuminance(star_light.x, star_light.y),
+			float(_moon_albedo[child.id]),
+			child.radius, child.position, body.position, star_body.position
+		)
+		if lux > brightest:
+			brightest = lux
+			answer = {
+				"direction": (child.position - body.position).normalized(),
+				"light": lux,
+			}
+	return answer
 
 
 

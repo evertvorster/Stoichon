@@ -88,8 +88,106 @@ func run(h, root: Node) -> void:
 
 	_test_the_star(h, star)
 	_test_the_star_light(h, sol, root)
+	_test_the_moonlight(h, sol, root)
 	_test_the_frame_exposure(h)
 	_test_the_shadow_law(h)
+
+
+## **The night side's light, held against the two figures the project already measured.** A full Luna delivers ~0.22 lux
+## to Earth (against a measured 0.25) and a full Earth delivers **10.62 lux** to Luna — that second is `Lighting Plan`'s
+## planetshine note, computed from this project's own content, and it lands on the literature figure. The number was
+## never the problem with moonlight; three *deliveries* were rolled back in 2026-11-03 and the law was right all along.
+##
+## The geometry here is stated rather than read from the content, because a moon's phase at the scene's epoch is a
+## coincidence and a test that depends on it fails on the day the orbits are re-authored. What is read from the content
+## is Luna's own bond albedo and radius, so a wrong one there fails here.
+func _test_the_moonlight(h, sol: StoichonSolarSystem, root: Node) -> void:
+	var materials := StoichonMaterialTable.engine_table()
+	var luna := sol.body_by_id("moon:luna")
+	h.check(luna != null, "Sol authors Luna")
+	if luna == null:
+		return
+
+	# **Earth seen from Luna, at full phase.** The record's own inputs: Earth's bond albedo 0.3022, 127,949 lux of
+	# daylight, and the exact cap's 8.63e-4 sr — which comes to 10.62 lux. The star is placed BEHIND the observer, or
+	# the phase reads new and the answer is zero for the wrong reason.
+	var earth_position := Vector3(3.844e8, 0.0, 0.0)
+	var origin := Vector3.ZERO
+	var behind := Vector3(-1.5e11, 0.0, 0.0)
+	h.check_near(
+		StoichonLuminance.disc_solid_angle(6.371e6, 3.844e8), 8.63e-4,
+		"Earth's exact spherical cap from Luna is the recorded 8.63e-4 sr", 1.0e-6
+	)
+	h.check_near(
+		StoichonLuminance.irradiance(127949.0, 0.3022, 6.371e6, earth_position, origin, behind),
+		10.62, "so a full Earth delivers the recorded 10.62 lux to Luna", 0.11
+	)
+	# **And Luna onto Earth**, with Luna's own albedo from the content. The band is wide on purpose: 0.22 lux on 0.25
+	# measured is the *record's* agreement and this law's is not the same arithmetic, so the claim is the magnitude.
+	var moon_lux := StoichonLuminance.irradiance(
+		128000.0, StoichonSurfaceModel.bond_albedo(luna, materials), luna.radius,
+		origin, earth_position, Vector3(1.5e11, 0.0, 0.0)
+	)
+	h.check(moon_lux > 0.1 and moon_lux < 0.5,
+		"and a full Luna delivers ~0.22 lux to Earth (%.3f lux, measured 0.25)" % moon_lux)
+	# **A new moon lights nothing** — and it is the same law, not a special case: the phase term is zero.
+	h.check_near(
+		StoichonLuminance.irradiance(
+			128000.0, StoichonSurfaceModel.bond_albedo(luna, materials), luna.radius,
+			origin, earth_position, Vector3(-1.5e11, 0.0, 0.0)
+		),
+		0.0, "while a new moon delivers nothing at all", 1.0e-12
+	)
+	# A point at or inside the body has no disc above it, and that guard is what keeps a division out of `acos`.
+	h.check(StoichonLuminance.disc_solid_angle(6.371e6, 6.0e6) == 0.0,
+		"and an observer inside a body is not lit by its disc")
+
+	# **The plumbing carries that answer**, and the arguments are what is checked: the scene's own positions, Luna's
+	# radius as the source and Earth as the observer — swap the last two and the phase inverts, so this cannot pass by
+	# calling the same law twice at random.
+	var scene := StoichonSystemScene.from_content(sol)
+	h.check(scene != null, "a scene wraps Sol")
+	if scene == null:
+		return
+	scene.build(root)
+	var earth := scene.body_by_id("planet:earth")
+	var moon := scene.body_by_id("moon:luna")
+	var star_position := scene.body_by_id("star:sol").position
+	var answer := scene._moonlight(earth)
+	var expected := StoichonLuminance.irradiance(
+		StoichonStarLight.illuminance(
+			StoichonStarModel.luminosity(sol.star()), moon.position.distance_to(star_position)
+		),
+		StoichonSurfaceModel.bond_albedo(luna, materials), moon.radius,
+		moon.position, earth.position, star_position
+	)
+	h.check_near(float(answer.get("light", 0.0)), expected,
+		"the scene's moonlight is the law's, at the scene's own positions", 1.0e-9)
+	if not answer.is_empty():
+		var direction: Vector3 = answer["direction"]
+		h.check(direction.is_normalized(), "and points at the moon")
+		h.check(direction.dot((moon.position - earth.position).normalized()) > 0.999,
+			"which is the direction to it from the body, in world space")
+	h.check(scene._moonlight(moon).is_empty(), "a moon has no children, so nothing lights it from below")
+
+	# **`face_moon` writes an ILLUMINANCE as the frame's radiance**, which is the one conversion between the derivation
+	# and the shaders: a white Lambertian under `E` has radiance `E/pi`, and that is what a reflectance is multiplied by.
+	StoichonBodyRenderer.face_moon(earth.mesh_material, Vector3.RIGHT, 0.5)
+	h.check_near(float(earth.mesh_material.get_shader_parameter("moon_light")),
+		StoichonRadiance.frame(0.5 / PI),
+		"and the material is handed the irradiance in the frame's currency", 1.0e-6)
+	h.check((earth.mesh_material.get_shader_parameter("moon_direction") as Vector3).is_equal_approx(Vector3.RIGHT),
+		"with the direction as it was given")
+
+	# **Both shaders must SPEND it**, and neither the compiler nor the uniform check can see that: a declared uniform
+	# nothing multiplies is a night side lit by nothing, which is the trap this project has paid for twice.
+	for path in ["res://addons/stoichon/atmosphere/body_deck.gdshader",
+			"res://addons/stoichon/render/body_surface.gdshader"]:
+		var code := FileAccess.get_file_as_string(path)
+		h.check(code.contains("moon_light") and code.contains("moon_direction")
+				and code.contains("star_transmission(up, moon_direction")
+				or code.contains("star_transmission(p, moon_direction"),
+			"%s spends the moon's light on the moon's own ray" % String(path).get_file())
 
 
 ## The frame-wide pass's two preconditions, both of which are traps that cost a measurement each.

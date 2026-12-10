@@ -207,6 +207,11 @@ uniform vec3 patch_origin = vec3(0.0);
 // cloud is lit by when the star's own beam is grazing or set, and the `EMISSION` term at the end of `fragment()` is
 // where it lands. Zero — the default — is an airless body, which has no sky to be lit by.
 uniform vec3 sky_light = vec3(0.0);
+// **The moon's own light**: the direction to it in this body's frame, and what it delivers — the frame's value of a
+// white Lambertian under that illuminance, because a deck's reflectance is what multiplies it. Both written every frame
+// by `StoichonBodyRenderer.face_moon()`, and `moon_light = 0` on a body with no children.
+uniform vec3 moon_direction = vec3(0.0, 1.0, 0.0);
+uniform float moon_light = 0.0;
 // **The star, and what the air leaves of it.** A cloud is a reflector like the ground: the light that wakes it
 // has crossed the air on the way in, and at the limb that path is thousands of kilometres long — so a cloud
 // on the far side of a lit planet is dim and orange, never a bright spot. Evert, 2026-10-25: *"you should
@@ -542,8 +547,25 @@ void fragment() {
 	// white sunlit surface's, so this is the blue shade on a cloud rather than a second sun. It is also not the night
 	// side's answer — a cloud at midnight is lit by 0.22 lux of full moon at best, which is parked in the lighting
 	// plan, and no term in this shader can substitute for it.
+	// **AND THE MOON'S**, which is what puts a shell back on the night side at all. A full moon delivers ~0.22 lux to
+	// Earth, and the sky's light above cannot substitute for it: that light is made BY the star, so it is gone when the
+	// star is. Its own horizon, its own air (the yellow of a moonrise is `star_air_transmittance` on the moon's ray, not
+	// a chosen tint) and a Lambert cosine on the shading normal.
+	//
+	// **The moon is taken as a point.** Its disc is 0.5 degrees from Earth against the deck's own penumbra of ~1.7, so a
+	// disc buys nothing a cosine does not already say — and the irradiance `StoichonLuminance.irradiance` hands over is
+	// the disc's total, which is the quantity a point source would emit.
+	//
+	// **Top face only**, for the reason the sky's light is: a base is lit by what is below it, and its own law is the
+	// slab's transmission.
 	if (!underside) {
 		EMISSION = cloud_color * ramp_gain * sky_light * star_visible;
+		if (moon_light > 0.0) {
+			EMISSION += cloud_color * ramp_gain * moon_light
+				* star_air_transmittance(p, moon_direction, air_altitude, planet_radius)
+				* star_transmission(p, moon_direction, deck_footprint, planet_radius)
+				* clamp(dot(p, moon_direction), 0.0, 1.0);
+		}
 	}
 	// **The normal flips at the sphere's surface, wherever that sphere is** — the top when it was the top, the
 	// base now. Evert, 2026-10-21: *"that flip needs to occur as we cross the upper bound, as I now see no clouds

@@ -202,6 +202,11 @@ uniform vec3 patch_origin = vec3(0.0);
 // the edge, and leave the body of a cloud untouched. The attempt is in the history (`6f758e3`) with its band-limit,
 // which is the part that was right.
 
+// **The sky's own radiance above this body, in the frame's currency** — `StoichonBodyRenderer.sky_reflection()`, the
+// closed form of the air's single-scatter loop, published by `apply_air()` to every material a body wears. It is what a
+// cloud is lit by when the star's own beam is grazing or set, and the `EMISSION` term at the end of `fragment()` is
+// where it lands. Zero — the default — is an airless body, which has no sky to be lit by.
+uniform vec3 sky_light = vec3(0.0);
 // **The star, and what the air leaves of it.** A cloud is a reflector like the ground: the light that wakes it
 // has crossed the air on the way in, and at the limb that path is thousands of kilometres long — so a cloud
 // on the far side of a lit planet is dim and orange, never a bright spot. Evert, 2026-10-25: *"you should
@@ -400,8 +405,8 @@ void fragment() {
 	// all, and what the air then took. Composed by multiplication — one is a geometric occlusion at the
 	// star's own angular width, the other a per-channel filter — and neither double-counts the other.
 	vec3 air_through = star_air_transmittance(p, body_sun, air_altitude, planet_radius);
-	vec3 radiance = cloud_color * ramp_gain * air_through
-		* star_transmission(p, body_sun, deck_footprint, planet_radius);
+	float star_visible = star_transmission(p, body_sun, deck_footprint, planet_radius);
+	vec3 radiance = cloud_color * ramp_gain * air_through * star_visible;
 
 	// ===== THE BASE SEES THE SLAB TRANSMITTED, NOT REFLECTED ==========================================
 	//
@@ -523,6 +528,23 @@ void fragment() {
 	ALBEDO = radiance;
 	ALPHA = alpha;
 	ROUGHNESS = 0.9;
+	// **THE SKY'S OWN LIGHT, AND IT IS `EMISSION` BECAUSE THE LIGHT LOOP CANNOT CARRY IT.** `ALBEDO` is multiplied by
+	// the star's own `NdotL`, which at the terminator is zero — so a cloud lit only by the sky through `ALBEDO` would go
+	// dark exactly where the sky is all the light there is. A cloud under a uniform sky of radiance `L` has radiance
+	// `albedo · L` (Lambertian, and the two π's cancel), so this is the deck's reflectance times the sky's radiance the
+	// host derived from `body.air` — the same closed form the sea reflects, blue for the Rayleigh reason and not from a
+	// chosen blue.
+	//
+	// **The TOP face only.** A base is lit by what is BELOW it, which is a dark ground, and its law is the slab's own
+	// transmission; adding the sky above it would light a surface that cannot see that sky.
+	//
+	// **It is small in daylight and that is the measurement, not a fault**: for Earth the sky's radiance is ~5 % of a
+	// white sunlit surface's, so this is the blue shade on a cloud rather than a second sun. It is also not the night
+	// side's answer — a cloud at midnight is lit by 0.22 lux of full moon at best, which is parked in the lighting
+	// plan, and no term in this shader can substitute for it.
+	if (!underside) {
+		EMISSION = cloud_color * ramp_gain * sky_light * star_visible;
+	}
 	// **The normal flips at the sphere's surface, wherever that sphere is** — the top when it was the top, the
 	// base now. Evert, 2026-10-21: *"that flip needs to occur as we cross the upper bound, as I now see no clouds
 	// from below at any altitude."* The rule is "inside the sphere means back faces", which is what the test

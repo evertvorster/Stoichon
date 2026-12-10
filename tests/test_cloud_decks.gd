@@ -156,6 +156,7 @@ func run(h, root: Node) -> void:
 	_test_a_deck_below_its_datum(h, scene)
 	_test_a_surface_less_body_has_a_floor(h, scene)
 	_test_the_deck_goes_live(h, scene, root)
+	_test_the_deck_is_lit_by_its_sky(h, scene)
 	_test_the_deck_casts_a_shadow(h, scene)
 	_test_the_stack_is_ordered_from_the_eye(h, scene, root)
 	_test_the_near_fade_is_derived(h, scene)
@@ -676,6 +677,41 @@ func _test_the_fog_is_the_clouds_lit_radiance(h) -> void:
 	# kernel's: an illuminance of zero is a cloud with no light to scatter at all.
 	h.check(StoichonDeckStack.fog_palette(albedo, gain, 0.0) == Vector3.ZERO,
 		"a body with no star to light it veils nothing")
+
+
+## **The deck is lit by its sky as well as by its star**, and `EMISSION` is the only slot that can carry it: `ALBEDO` is
+## multiplied by the star's own `NdotL`, which is zero at the terminator, so a cloud lit by the sky through `ALBEDO` would
+## go dark exactly where the sky is the only light there is.
+##
+## Evert, 2026-12-10: *"the cirrus cloud shell stops at the terminator... they don't stop existing just because there is
+## no light"*. The sky's light is the part of that this shader can answer; the deep night side is a lighting question
+## (0.22 lux of full moon at best) and not a cloud one.
+func _test_the_deck_is_lit_by_its_sky(h, scene: StoichonSystemScene) -> void:
+	var earth := scene.body_by_id("planet:earth")
+	if earth == null or earth.decks.is_empty():
+		h.check(false, "Earth has a deck to light")
+		return
+	var sky: Variant = earth.decks[0].material.get_shader_parameter("sky_light")
+	h.check(sky is Vector3 and (sky as Vector3).length() > 0.0,
+		"the sky's radiance reaches the deck's material")
+	if not (sky is Vector3):
+		return
+	# **Blue in the Rayleigh order, because the colour is the coefficients' and not a chosen blue** — the same number
+	# the sea reflects, from `StoichonBodyRenderer.sky_reflection`.
+	h.check(sky.z > sky.y and sky.y > sky.x,
+		"and it is blue in the Rayleigh order (%.3f, %.3f, %.3f)" % [sky.x, sky.y, sky.z])
+	# **The magnitude is the measurement and not a fault**: the clear sky's radiance is a few percent of a white sunlit
+	# surface, so this is the blue shade on a cloud rather than a second sun. A white Lambertian under the same star is
+	# `sun_intensity / pi` in the frame's currency — `sky_scale` carries a factor of pi that a surface's reflectance does
+	# not — so anything comparable to it would be a cloud lit as hard by the sky as by the star.
+	var white := float(earth.air.get("sun_intensity", 0.0)) / PI
+	h.check(white > 0.0 and sky.x < 0.1 * white,
+		"and it is a few percent of a white sunlit surface (%.1f against %.1f)" % [sky.x, white])
+	# **A uniform nothing spends is a cloud lit by nothing**, and the compiler cannot see that — so the reader is
+	# checked. This file has already paid for that mistake once, with `tau_full`.
+	h.check(FileAccess.get_file_as_string("res://addons/stoichon/atmosphere/body_deck.gdshader").contains(
+		"EMISSION = cloud_color * ramp_gain * sky_light * star_visible"),
+		"and the shader spends it on `EMISSION`, where the light loop cannot zero it")
 
 
 func _test_the_ramp_gain(h) -> void:

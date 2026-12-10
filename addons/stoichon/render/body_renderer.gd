@@ -670,6 +670,10 @@ static func apply_air(material: Material, air: Dictionary, altitude: float) -> v
 	surface.set_shader_parameter("air_mie", float(air.get("mie", 0.0)))
 	surface.set_shader_parameter("air_mie_height", float(air.get("mie_scale_height", 0.0)))
 	surface.set_shader_parameter("air_altitude", altitude)
+	# **The sky's own light on anything a body wears** — `sky_reflection`'s, which is the closed form of the air's
+	# single-scatter loop in the frame's own currency, so a deck's `EMISSION` and the sea's sheen are one number from one
+	# law. Only `body_deck.gdshader` reads it today and the others ignore the uniform.
+	surface.set_shader_parameter("sky_light", sky_reflection(air))
 
 
 ## **The air's shell: one band of one body's atmosphere.**

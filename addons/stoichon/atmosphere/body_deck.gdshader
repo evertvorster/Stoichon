@@ -253,6 +253,16 @@ void fragment() {
 	// **The deck's sphere is the only boundary this surface has**, since the node is scaled to its BASE — and which
 	// side of it a fragment is on is `FRONT_FACING`, not the eye's radius. See the underside branch below.
 	vec3 to_eye = normalize(eye_local - p);
+	// TEST, Evert 2026-12-10 — **the far side of the shell is not drawn from outside it.** The walk's cap is the
+	// union of every layer's horizon (widened by the air's top, `StoichonScenePatches.cover_angle`), so a deck's
+	// triangles exist out to 10.3 deg while the deck's own visible cap is 4.5 — and `cull_disabled` rasterises
+	// their back faces. The ground hides them by DEPTH, and depth stops at the ground's silhouette, so past it
+	// a sightline leaves the planet and lands on the far side's base, lit by its own position where the sun is up.
+	// `dot(p, to_eye)` is `p · eye − 1`: positive only on the near side. The eye test keeps the view from below,
+	// where every fragment is a back face. Remove this block, or make it the fix, once the flight has answered.
+	if (dot(p, to_eye) < 0.0 && dot(eye_local, eye_local) > 1.0) {
+		discard;
+	}
 
 	// **ONE SAMPLE, ON ONE SPHERE, ALWAYS** — and since 2026-10-21 that sphere is at the deck's BASE. Evert:
 	// *"rather than put the split and render on the top part of the cloud shell, we put it at the bottom."* A

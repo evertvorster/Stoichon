@@ -251,15 +251,16 @@ void fragment() {
 	// the `vertex()` stage is where that has to happen. Normalising a vector of length ~1 is exact.
 	vec3 p = normalize(local_position);
 	// **The deck's sphere is the only boundary this surface has**, since the node is scaled to its BASE — and which
-	// side of it a fragment is on is `FRONT_FACING`, not the eye's radius. See the underside branch below.
+	// side of it a fragment is on is `dot(p, to_eye)`, not the eye's radius. See the underside branch below.
 	vec3 to_eye = normalize(eye_local - p);
-	// TEST, Evert 2026-12-10 — **the far side of the shell is not drawn from outside it.** The walk's cap is the
-	// union of every layer's horizon (widened by the air's top, `StoichonScenePatches.cover_angle`), so a deck's
-	// triangles exist out to 10.3 deg while the deck's own visible cap is 4.5 — and `cull_disabled` rasterises
-	// their back faces. The ground hides them by DEPTH, and depth stops at the ground's silhouette, so past it
-	// a sightline leaves the planet and lands on the far side's base, lit by its own position where the sun is up.
-	// `dot(p, to_eye)` is `p · eye − 1`: positive only on the near side. The eye test keeps the view from below,
-	// where every fragment is a back face. Remove this block, or make it the fix, once the flight has answered.
+	// **The far side of the shell is not drawn from outside it.** The walk's cap is the union of every layer's
+	// horizon, widened by the air's top (`StoichonScenePatches.cover_angle`), so a deck's triangles exist out to
+	// 10.3 deg while the deck's own visible cap is 4.5 — and `cull_disabled`, which the view from below requires,
+	// rasterises their back faces. The ground hides them by DEPTH, and depth stops at the ground's silhouette; past
+	// it a sightline leaves the planet and lands on the far side's base, lit by its own position where the sun is
+	// up. Filling in the planet's own back half does not help — flown 2026-12-10, the picture did not change.
+	// **`dot(p, to_eye)` is `p · eye − 1`**, positive only on the near side; the eye test is what keeps the view
+	// from below, where every fragment is a back face and the whole band is worth drawing.
 	if (dot(p, to_eye) < 0.0 && dot(eye_local, eye_local) > 1.0) {
 		discard;
 	}
@@ -429,17 +430,16 @@ void fragment() {
 	// clouds — whose undersides are what you actually see — got a top face's light, which is the engine's `NdotL`
 	// against a normal pointing away from the star. Black.
 	//
-	// `FRONT_FACING` is the honest test and the geometry already carries it: a front face is seen from outside (the
-	// top), a back face from inside (the base). With `cull_disabled` both are drawn, so this is exactly the
-	// distinction that was missing — and it is the same one `cull_front` makes for the air's shell by drawing only
-	// one of them.
+	// **Which face this is, asked GEOMETRICALLY rather than of the rasteriser** — and per FRAGMENT, not per eye: with
+	// `cull_disabled` both faces are drawn at once, and this is the same distinction `cull_front` makes for the air's
+	// shell by drawing only one of them. `p·(eye − p)` is `p·eye − 1`, positive only on the near side, continuous
+	// everywhere, and negative for every fragment of a band seen from inside — the answer this branch documents.
 	//
-	// TEST, Evert 2026-12-10 — **the same question asked geometrically, because `FRONT_FACING` is a RASTERISER
-	// sign.** It is the screen-space winding of the triangle, so at the limb — where a deck's triangles are seen
-	// exactly edge-on and their projected area goes to zero — it is degenerate: a whole chunk claims to be a base
-	// while its neighbours claim to be tops, which lights near-side cloud by the base's branch and its flipped
-	// normal. `p·(eye − p)` is `p·eye − 1`: positive only on the near side, continuous everywhere, and inside the
-	// band every fragment is negative, which is the answer this branch already documents for that case.
+	// **`!FRONT_FACING` was this test until 2026-12-10, and it is the RASTERISER's sign**: the screen-space winding of
+	// the triangle, which degenerates exactly where a deck's own geometry does — at the limb, where the triangles are
+	// seen edge-on and their projected area goes to zero. A whole chunk then claimed to be a base while its
+	// neighbours claimed to be tops, took this branch, and its flipped normal faced a sun that had set: NdotL above
+	// zero, drawn at full strength, a patch of light at the horizon that no depth could hide (Evert, 2026-12-10).
 	bool underside = dot(p, to_eye) < 0.0;
 	if (underside) {
 		float sun_path = deck_column_path(p, body_sun, planet_radius, true, deck_footprint);

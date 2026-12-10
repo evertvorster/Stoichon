@@ -281,7 +281,17 @@ void main() {
 			params.misc.y, params.misc.z
 		);
 	}
-	vec3 veiled = mix(exposed, params.palette.xyz * tint * state.value.x * params.screen.z, params.screen.w);
+	vec3 paint = params.palette.xyz * tint * state.value.x * params.screen.z;
+	// **THE VEIL MAY ONLY LIGHTEN.** `mix` toward a dim paint darkens everything brighter than it, and near the
+	// terminator almost everything is: the veil is the DIRECT sun's colour put through the air, while the screen is a
+	// twilight sky lit by the whole hemisphere — so the fog came out as a dim orange sheet replacing a bright sky.
+	// That is the darkening Evert flew on 2026-12-10 (*"still some darkening happening when going through clouds near
+	// the terminator"*), and a veil darker than what it covers is a shadow, which is the one thing a medium at the eye
+	// cannot be. The honest model is the SKY's illuminance rather than the sun's cosine — the open loop the vault
+	// carries as "the sky's own light on the ground (twilight)" — and until that exists this is a lift and nothing
+	// else. A cloud in full day is four times brighter than the ground it covers, so the lift still hides what is
+	// behind it; at night the paint is zero and the fog is simply absent.
+	vec3 veiled = mix(exposed, max(paint, exposed), params.screen.w);
 	imageStore(color_image, pos, vec4(veiled, c.a));
 }
 """

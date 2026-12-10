@@ -262,13 +262,12 @@ func _cloud_palette(
 ## `E` has `E/π`, and the sky's own scale is `E·π/REFERENCE_LUX`. So the divisor carries the whole conversion, the
 ## illuminance is derived from the body rather than authored, and no constant is introduced.
 ##
-## `cos_elevation` is the star's flux on a horizontal patch at the eye — the same `NdotL` a deck's own faces are lit
-## by. **Without it the veil is the cloud's noon radiance at midnight**, which would paint the night side white; with
-## it the fog fades out through sunset and is absent where no sun reaches it.
-static func fog_palette(
-	albedo: Vector3, gain: float, sun_intensity: float, cos_elevation: float
-) -> Vector3:
-	return albedo * gain * (maxf(sun_intensity, 0.0) / PI) * clampf(cos_elevation, 0.0, 1.0)
+## `cos_elevation` is NOT here and that is deliberate: it would scale the HUE away, and the eye's cosine is the
+## kernel's own (`params.palette.w`) where it can scale the *brightness* and leave the colour. Evert, 2026-12-10,
+## flying the version that did scale it: *"The cumulus clouds at the terminator are orange, but when I fly through them
+## the fog is white/grey."*
+static func fog_palette(albedo: Vector3, gain: float, sun_intensity: float) -> Vector3:
+	return albedo * gain * (maxf(sun_intensity, 0.0) / PI)
 
 
 ## **The fog's numbers for this frame** — the paint, how much of the frame it covers, and the air it is seen
@@ -337,8 +336,7 @@ func fog_for(body: StoichonSceneBody) -> Dictionary:
 		var palette: Vector3 = fog_palette(
 			(colour as Vector3) if colour is Vector3 else Vector3.ONE,
 			gain,
-			float(body.air.get("sun_intensity", 0.0)),
-			up.dot(sun as Vector3) if sun is Vector3 else 0.0
+			float(body.air.get("sun_intensity", 0.0))
 		)
 		return {
 			"palette": palette,

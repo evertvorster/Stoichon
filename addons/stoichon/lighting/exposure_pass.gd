@@ -281,23 +281,28 @@ void main() {
 			params.misc.y, params.misc.z
 		);
 	}
-	vec3 paint = params.palette.xyz * tint * state.value.x * params.screen.z;
-	// **THE VEIL MAY NOT BE DARKER THAN THE PICTURE IT COVERS, and its floor is the frame's own MEAN.** Near the
-	// terminator the veil is the DIRECT sun's colour through the air, while the screen is a twilight sky lit by the
-	// whole hemisphere — so it came out as a dim orange sheet over a bright sky (Evert, 2026-12-10: *"still some
-	// darkening happening when going through clouds near the terminator"*).
+	// **THE VEIL IS THE CLOUD'S HUE AT THE CLOUD'S OWN LIT BRIGHTNESS, FLOORED AT THE SCREEN'S OWN MEAN.**
 	//
-	// **Per PIXEL is the wrong floor**, and flying it proved that: a bright sky then refuses the veil entirely and the
-	// fog disappears exactly where the cover is wanted (*"completely gone at the terminator"*). The frame's mean keeps
-	// the screen's own brightness, so a flat cover cannot darken the picture — and it is what a medium at the eye is:
-	// the light scattered in from the whole hemisphere, which is the mean's own quantity. `state.value.y` is the
-	// luminance the meter measured, in the units this pass works in, so `y * x` is the mean of `exposed`.
+	// Three faults have been flown on this block and each one is why a line is here:
 	//
-	// **And it is what makes a cloud at night work**: there the paint is near zero, the floor is the night frame's own
-	// mean, and the cover is a dark flat field — detail gone, no glare, and no need to switch the fog off after
-	// sunset. Evert, 2026-12-10: *"clouds exist at night"*.
-	vec3 cover = max(paint, vec3(state.value.y * state.value.x));
-	vec3 veiled = mix(exposed, cover, params.screen.w);
+	//   * a palette with no light in it is a REFLECTANCE — a fraction of a light mixed into a frame that is already
+	//     lit — and it darkened the screen;
+	//   * a floor per PIXEL makes a bright sky impossible to veil, and the fog vanished at the terminator;
+	//   * and the floor was NEUTRAL, so at the terminator — where the cloud is orange and the sky is brighter than the
+	//     veil — the cover came out white-grey while the clouds it was covering were orange. Evert, 2026-12-10:
+	//     *"The cumulus clouds at the terminator are orange, but when I fly through them the fog is white/grey."*
+	//
+	// So the brightness is `max(lit, mean)` and the HUE is carried through both. A `max` per channel takes the brighter
+	// of the two colours, which is the grey one — the hue has to be the multiplicand and the brightness the scalar.
+	//
+	// `state.value.y` is the luminance the meter measured, in reference units and before the multiplier, and
+	// `params.palette.w` is the star's cosine at the eye. A cloud with no sun on it keeps its colour and takes the night
+	// frame's own brightness: the cover exists, and it is dark. Evert, 2026-12-10: *"clouds exist at night"*.
+	vec3 hue = params.palette.xyz * tint * params.screen.z;
+	float hue_luma = dot(hue, vec3(0.2126, 0.7152, 0.0722));
+	float lit = hue_luma * params.palette.w;
+	vec3 cover = hue * (max(lit, state.value.y) / max(hue_luma, 1.0e-6));
+	vec3 veiled = mix(exposed, cover * state.value.x, params.screen.w);
 	imageStore(color_image, pos, vec4(veiled, c.a));
 }
 """

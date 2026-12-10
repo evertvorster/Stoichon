@@ -659,22 +659,23 @@ func _test_the_map_carries_a_pyramid(h) -> void:
 ## Checked against the project's own two conversions rather than against a number typed here: the veil must equal
 ## `frame(E/π)` times the cloud's albedo, with `E` recovered from `sky_scale`'s own output — which is the π that the
 ## sky's scale carries and a surface's reflectance does not.
+##
+## **The eye's cosine is NOT in here**, and a check pins that: it scales the hue as well as the brightness, so the fog
+## came out white-grey inside orange clouds at the terminator. The kernel applies it to the brightness alone.
 func _test_the_fog_is_the_clouds_lit_radiance(h) -> void:
 	var albedo := Vector3(0.95, 0.96, 1.0)
 	var gain := 0.746
 	var lux := 100_000.0
 	var sun_intensity := StoichonAtmosphereModel.sky_scale(lux)
-	var veil := StoichonDeckStack.fog_palette(albedo, gain, sun_intensity, 1.0)
+	var veil := StoichonDeckStack.fog_palette(albedo, gain, sun_intensity)
 	var lit := albedo * gain * StoichonRadiance.frame(lux / PI)
 	h.check(veil.is_equal_approx(lit),
 		"the veil is the cloud's lit radiance: %.0f against a white surface's %.0f in the frame's currency"
 			% [veil.x, StoichonRadiance.frame(lux / PI)])
-	# **The night, and the starless body**, are the two ways for a veil to be lit by nothing — and the first is why
-	# `cos_elevation` is in the law at all: the cloud's noon radiance at midnight would be a white sheet.
-	h.check(StoichonDeckStack.fog_palette(albedo, gain, sun_intensity, 0.0) == Vector3.ZERO,
-		"a cloud with no sun on it veils nothing")
-	h.check(StoichonDeckStack.fog_palette(albedo, gain, 0.0, 1.0) == Vector3.ZERO,
-		"and neither does one with no star to light it")
+	# **A starless body is the only way left for a veil to be lit by nothing**, now that the sun's elevation is the
+	# kernel's: an illuminance of zero is a cloud with no light to scatter at all.
+	h.check(StoichonDeckStack.fog_palette(albedo, gain, 0.0) == Vector3.ZERO,
+		"a body with no star to light it veils nothing")
 
 
 func _test_the_ramp_gain(h) -> void:

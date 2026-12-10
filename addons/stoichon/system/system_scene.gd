@@ -1574,11 +1574,15 @@ func _publish_body_frame(
 	# **The night side's own light, every frame** — the brightest child's direction and irradiance, on every material a
 	# body wears. `to_local *` because the shaders measure every direction in the body's own frame, exactly as
 	# `body_sun` is measured; the light itself is a scalar because the hue is the albedo's and the sunset's.
+	#
+	# **Written even when there is no moon**, with a zero: a body whose last child has set would otherwise keep the
+	# previous frame's value in a uniform nothing rewrites, and a stale light is the fault this project has paid for at
+	# every publish it has (`tau_full` took the whole deck with it). `_moonlight` returns an empty dictionary for a body
+	# with no children *and* for one whose only child is new, and both mean the same thing here.
 	var moon := _moonlight(body)
-	if not moon.is_empty():
-		var moon_model: Vector3 = to_local * (moon["direction"] as Vector3)
-		for material in materials:
-			StoichonBodyRenderer.face_moon(material, moon_model, float(moon["light"]))
+	var moon_model: Vector3 = to_local * (moon.get("direction", Vector3.UP) as Vector3)
+	for material in materials:
+		StoichonBodyRenderer.face_moon(material, moon_model, float(moon.get("light", 0.0)))
 	# **The air's own uniforms**, in the same frame as everything else here: the eye, the star and the
 	# rotation, all in the body's model space, plus the gate's strength.
 	air.frame(body, to_local * camera_basis, eye_model, sun_model, air_strength)

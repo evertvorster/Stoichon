@@ -401,7 +401,7 @@ void fragment() {
 	// star's own angular width, the other a per-channel filter — and neither double-counts the other.
 	vec3 air_through = star_air_transmittance(p, body_sun, air_altitude, planet_radius);
 	vec3 radiance = cloud_color * ramp_gain * air_through
-		* star_transmission(p, body_sun, deck_footprint);
+		* star_transmission(p, body_sun, deck_footprint, planet_radius);
 
 	// ===== THE BASE SEES THE SLAB TRANSMITTED, NOT REFLECTED ==========================================
 	//

@@ -1115,6 +1115,18 @@ func _test_the_air_takes_its_share_of_the_starlight(h, scene: StoichonSystemScen
 	).contains("star_air_transmittance(p, body_sun, air_altitude, planet_radius)"),
 		"and so does a cloud — the limb spots were a cloud drawn in top-of-atmosphere sunlight")
 
+	# **The dip is ONE home, and the light's colour and its occlusion both read it.** With it only in the
+	# transmittance, the sunset light kept arriving for two degrees of arc after the occlusion had multiplied it by
+	# zero, so Earth's ice sheet at 7 700 m went from near-white to dark without ever passing through its colour
+	# (Evert, 2026-12-10: *"the cirrus clouds never seem to change colors near the terminator"*). The compiler catches
+	# a caller that stops passing the radius; what it cannot catch is the dip leaving the occlusion, which is this.
+	h.check(code.contains("float cloud_air_dip(") and code.contains("float dip = cloud_air_dip(altitude, solid_radius);"),
+		"the dip is one function, and the transmittance reads it rather than computing its own")
+	h.check(FileAccess.get_file_as_string(
+		"res://addons/stoichon/render/star_transmission.gdshaderinc"
+	).contains("+ cloud_air_dip(air_altitude, solid_radius)"),
+		"and it is added to the elevation there, not re-derived")
+
 	# **And on the two surfaces with a specular lobe, the transmittance is SPLIT**: its brightness goes into
 	# `AO`, which the engine applies to the whole light contribution, and only its hue stays on `ALBEDO`. Scaling
 	# the albedo alone left the sun's path across the water blazing at top-of-atmosphere brightness while the sea

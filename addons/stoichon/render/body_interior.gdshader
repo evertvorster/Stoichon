@@ -40,5 +40,5 @@ void fragment() {
 	// drawn as the step it averages to rather than sampled.
 	float footprint = length(fwidth(local_position));
 	vec3 air_through = star_air_transmittance(p, body_sun, air_altitude, planet_radius);
-	ALBEDO = interior_color * air_through * star_transmission(p, body_sun, footprint);
+	ALBEDO = interior_color * air_through * star_transmission(p, body_sun, footprint, planet_radius);
 }

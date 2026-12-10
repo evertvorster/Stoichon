@@ -283,7 +283,7 @@ void fragment() {
 	vec3 air_through = star_air_transmittance(up, body_sun, air_altitude, planet_radius);
 	float air_brightness = dot(air_through, vec3(0.2126, 0.7152, 0.0722));
 	ALBEDO *= air_through / max(air_brightness, 1.0e-3);
-	AO = star_transmission(up, body_sun, footprint_angle) * air_brightness;
+	AO = star_transmission(up, body_sun, footprint_angle, planet_radius) * air_brightness;
 	AO_LIGHT_AFFECT = 1.0;
 	AO *= shadow;
 }

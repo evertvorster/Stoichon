@@ -106,17 +106,25 @@ vec3 star_air_transmittance(vec3 up, vec3 star_direction, float altitude, float 
 
 
 // The fraction of the star's disk above the horizon at a point whose unit normal is `up`, given the star's
-// direction in the same frame and the angle one pixel spans there. Both callers already carry that angle
-// for their own detail ladders — `length(dFdx(up))` — so this adds no measurement of its own.
+// direction in the same frame, the angle one pixel spans there, and the body's solid radius. Both callers already
+// carry that angle for their own detail ladders — `length(dFdx(up))` — so this adds no measurement of its own.
+//
+// **The horizon is the point's OWN, and that is the altitude's, not the ground's.** The elevation gains
+// `cloud_air_dip(air_altitude, solid_radius)` — the same dip the light's colour is computed with — so the occlusion
+// and the transmittance cannot disagree about where the sun set. Without it the transmittance handed out sunset light
+// for two degrees of arc after this function had zeroed it, which is why a high cirrus sheet never showed its colour
+// at the terminator (Evert, 2026-12-10). An airless body's altitude 0 makes it exactly 0, so the ground and the sea
+// are unchanged.
 //
 // **The circular segment, exactly**: with the star's centre at elevation `e` and its disk of radius `h`, the
 // fraction is `(acos(t) − t·sqrt(1 − t²)) / π` at `t = −e / h`. It is 0.5 at the horizon and saturates half
 // a width either side, so it can never overshoot 1 or go negative — which is what makes it safe to use as a
 // light occlusion rather than a shading suggestion.
-float star_transmission(vec3 up, vec3 star_direction, float pixel_angle) {
+float star_transmission(vec3 up, vec3 star_direction, float pixel_angle, float solid_radius) {
 	// **An angle, because the half-width is one.** A raw `dot` is a sine, and comparing a sine against a
 	// radian is a 1e-5 relative error at α = 0.005 and a wrong answer once the pixel is the wider term.
-	float elevation = asin(clamp(dot(up, star_direction), -1.0, 1.0));
+	float elevation = asin(clamp(dot(up, star_direction), -1.0, 1.0))
+		+ cloud_air_dip(air_altitude, solid_radius);
 	float half_width = max(star_angle, pixel_angle * 0.5);
 	float t = clamp(-elevation / max(half_width, STAR_MIN_HALF_WIDTH), -1.0, 1.0);
 	return (acos(t) - t * sqrt(max(1.0 - t * t, 0.0))) / PI;

@@ -326,7 +326,7 @@ void fragment() {
 		// the whole point of splitting the transmittance into hue on `ALBEDO` and brightness here — and a plain
 		// `=` threw that away, leaving the sun's glint exactly as undimmed as before the split was introduced
 		// (Evert, 2026-10-25). `body_ocean.gdshader` always had it right: `star_transmission(...) * air_brightness`.
-		AO *= star_transmission(up, body_sun, footprint_angle);
+		AO *= star_transmission(up, body_sun, footprint_angle, planet_radius);
 		AO_LIGHT_AFFECT = 1.0;
 		// **A cloud's shadow multiplies the star's rather than replacing it** — a deck cannot make the sun rise.
 		// **This point's own height above the datum**, which is what tells the shadow whether this ground is under

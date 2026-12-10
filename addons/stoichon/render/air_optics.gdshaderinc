@@ -33,13 +33,28 @@ float cloud_air_mass(float mu, float scale_height, float solid_radius) {
 }
 
 
+// **How far BELOW the vertical horizon the star reaches a point at `altitude`** — the tangent clears the ground for a
+// point above it, which is why a cloud stays lit a degree or so after the ground beneath it has gone dark, and 2.8
+// degrees at Earth's ice sheet. `sqrt(1 - (R/(R+h))^2)`, which is `sqrt(2h/R)` to better than a percent at any
+// altitude this project draws.
+//
+// **One home, and that is not tidiness.** The light's COLOUR (`cloud_air_sun_transmittance`) and the light's OCCLUSION
+// (`star_transmission`) have to agree about where the horizon is: with the dip only in the colour, the transmittance
+// kept handing out sunset light for two degrees of arc after the occlusion had multiplied it by zero, so a high cloud
+// that should keep its warm light past the ground's sunset simply went dark. Evert, 2026-12-10: *"the cirrus clouds
+// never seem to change colors near the terminator"* — its colour lives in that missing band.
+float cloud_air_dip(float altitude, float solid_radius) {
+	float ratio = solid_radius / max(solid_radius + max(altitude, 0.0), 1.0e-3);
+	return sqrt(max(1.0 - ratio * ratio, 0.0));
+}
+
+
 // **What survives the trip down to a point at `altitude`, per channel**, given the cosine of the star's elevation
 // there. Per channel and not a scalar, because that difference *is* the sunset: on Earth at the horizon the blue is
 // cut by ~140x and the red by ~7x, so the light that arrives is orange and dim rather than white.
 //
-// `dip` is how far below the vertical horizon the star reaches a point at this altitude — the tangent clears the
-// ground for a point above it, which is why a cloud stays lit a degree or so after the ground beneath it has gone
-// dark. It is computed here rather than passed, so a caller with an altitude and a radius cannot get it wrong.
+// `dip` is how far below the vertical horizon the star reaches a point at this altitude — see `cloud_air_dip`, which
+// both halves of the light read.
 //
 // Above the local horizon the path is the vertical column, `H * exp(-h/H)`, times the air mass through the
 // elevation, and it grows without bound as the star sets — so the light dies continuously into the sunset rather
@@ -49,8 +64,7 @@ vec3 cloud_air_sun_transmittance(
 	float cos_elevation, float altitude, float solid_radius
 ) {
 	float height = max(altitude, 0.0);
-	float ratio = solid_radius / max(solid_radius + height, 1.0e-3);
-	float dip = sqrt(max(1.0 - ratio * ratio, 0.0));
+	float dip = cloud_air_dip(altitude, solid_radius);
 	float mu = clamp(cos_elevation + dip, 0.0, 1.0);
 	float rayleigh_path = rayleigh_height * exp(-height / max(rayleigh_height, 1.0e-3))
 		* cloud_air_mass(mu, rayleigh_height, solid_radius);

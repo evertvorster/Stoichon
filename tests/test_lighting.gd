@@ -88,7 +88,7 @@ func run(h, root: Node) -> void:
 
 	_test_the_star(h, star)
 	_test_the_star_light(h, sol, root)
-	_test_the_moonlight(h, sol, root)
+	_test_the_planetshine(h, sol, root)
 	_test_the_frame_exposure(h)
 	_test_the_shadow_law(h)
 
@@ -101,7 +101,7 @@ func run(h, root: Node) -> void:
 ## The geometry here is stated rather than read from the content, because a moon's phase at the scene's epoch is a
 ## coincidence and a test that depends on it fails on the day the orbits are re-authored. What is read from the content
 ## is Luna's own bond albedo and radius, so a wrong one there fails here.
-func _test_the_moonlight(h, sol: StoichonSolarSystem, root: Node) -> void:
+func _test_the_planetshine(h, sol: StoichonSolarSystem, root: Node) -> void:
 	var materials := StoichonMaterialTable.engine_table()
 	var luna := sol.body_by_id("moon:luna")
 	h.check(luna != null, "Sol authors Luna")
@@ -153,7 +153,7 @@ func _test_the_moonlight(h, sol: StoichonSolarSystem, root: Node) -> void:
 	var earth := scene.body_by_id("planet:earth")
 	var moon := scene.body_by_id("moon:luna")
 	var star_position := scene.body_by_id("star:sol").position
-	var answer := scene._moonlight(earth)
+	var answer := scene._planetshine(earth)
 	var expected := StoichonLuminance.irradiance(
 		StoichonStarLight.illuminance(
 			StoichonStarModel.luminosity(sol.star()), moon.position.distance_to(star_position)
@@ -172,7 +172,7 @@ func _test_the_moonlight(h, sol: StoichonSolarSystem, root: Node) -> void:
 	# **The other direction of the same law**: a moon's night side is lit by its planet, which is `earthshine` — 10.62 lux
 	# from a full Earth, the figure the record already has. Asserted against the law with the roles swapped, so this cannot
 	# pass by calling the same expression twice at random: the illuminator is Earth, the observer is Luna.
-	var luna_answer := scene._moonlight(moon)
+	var luna_answer := scene._planetshine(moon)
 	var earth_on_luna := StoichonLuminance.irradiance(
 		StoichonStarLight.illuminance(
 			StoichonStarModel.luminosity(sol.star()), earth.position.distance_to(star_position)
@@ -203,16 +203,16 @@ func _test_the_moonlight(h, sol: StoichonSolarSystem, root: Node) -> void:
 		"while a neighbouring planet at its closest delivers %s of a moon's light, so the search stops at children and "
 			% [String.num(neighbour, 6)] + "the parent")
 
-	# **A star is lit by nothing** — it emits — so the one body `_moonlight` answers nothing for is the star itself.
-	h.check(scene._moonlight(scene.body_by_id("star:sol")).is_empty(),
+	# **A star is lit by nothing** — it emits — so the one body `_planetshine` answers nothing for is the star itself.
+	h.check(scene._planetshine(scene.body_by_id("star:sol")).is_empty(),
 		"and the star is lit by nothing, so its planets are not published as its moonshine")
 
 	# **A body whose light is zero is PUBLISHED as zero**, not left at whatever the last frame wrote — the stale-uniform
 	# fault this project has already paid for once, with `tau_full`. The publish is unconditionally called, which is a
 	# source check because no compiler can see it, and the end-to-end check below is what proves the write lands.
 	var scene_code := FileAccess.get_file_as_string("res://addons/stoichon/system/system_scene.gd")
-	h.check(scene_code.contains("if _moon_published.get(body.id) != pair:")
-			and scene_code.contains("StoichonBodyRenderer.face_moon(material, moon_model, moon_light)"),
+	h.check(scene_code.contains("if _planetshine_published.get(body.id) != pair:")
+			and scene_code.contains("StoichonBodyRenderer.face_planetshine(material, shine_model, planetshine_light)"),
 		"the per-body publish writes the moon's light when it CHANGES, a zero included")
 
 	# **END TO END, through a real frame.** The materials are published from `_publish_body_frame`, which runs *after* a
@@ -231,34 +231,34 @@ func _test_the_moonlight(h, sol: StoichonSolarSystem, root: Node) -> void:
 	var wants := {"the ground": earth.mesh_material}
 	if not earth.decks.is_empty():
 		wants["a deck"] = earth.decks[0].material
-	var from_scene := float(scene._moonlight(earth).get("light", 0.0))
+	var from_scene := float(scene._planetshine(earth).get("light", 0.0))
 	var expected_uniform := StoichonRadiance.frame(from_scene / PI)
 	for named in wants:
 		var material: ShaderMaterial = wants[named]
-		var published: Variant = material.get_shader_parameter("moon_light")
+		var published: Variant = material.get_shader_parameter("planetshine_light")
 		h.check(published != null and float(published) > 0.0,
 			"%s is handed the moon's light by a real frame" % named)
 		h.check_near(float(published if published != null else -1.0), expected_uniform,
 			"which is the scene's own derivation, in the frame's currency", 1.0e-9)
 	camera.queue_free()
 
-	# **`face_moon` writes an ILLUMINANCE as the frame's radiance**, which is the one conversion between the derivation
+	# **`face_planetshine` writes an ILLUMINANCE as the frame's radiance**, which is the one conversion between the derivation
 	# and the shaders: a white Lambertian under `E` has radiance `E/pi`, and that is what a reflectance is multiplied by.
-	StoichonBodyRenderer.face_moon(earth.mesh_material, Vector3.RIGHT, 0.5)
-	h.check_near(float(earth.mesh_material.get_shader_parameter("moon_light")),
+	StoichonBodyRenderer.face_planetshine(earth.mesh_material, Vector3.RIGHT, 0.5)
+	h.check_near(float(earth.mesh_material.get_shader_parameter("planetshine_light")),
 		StoichonRadiance.frame(0.5 / PI),
 		"and the material is handed the irradiance in the frame's currency", 1.0e-6)
-	h.check((earth.mesh_material.get_shader_parameter("moon_direction") as Vector3).is_equal_approx(Vector3.RIGHT),
+	h.check((earth.mesh_material.get_shader_parameter("planetshine_direction") as Vector3).is_equal_approx(Vector3.RIGHT),
 		"with the direction as it was given")
 
 	# **The law has ONE home and both surfaces spend it** — a uniform nothing multiplies is a night side lit by nothing,
 	# which this project has paid for twice, and two copies of the same expression drift the moment one is edited.
 	var lens := FileAccess.get_file_as_string("res://addons/stoichon/render/star_transmission.gdshaderinc")
-	h.check(lens.contains("vec3 moonlit_radiance(") and lens.contains("star_transmission(up, moon_direction"),
+	h.check(lens.contains("vec3 planetshine_radiance(") and lens.contains("star_transmission(up, planetshine_direction"),
 		"the moon's light has one home, with the moon's own horizon and its own air in it")
 	for path in ["res://addons/stoichon/atmosphere/body_deck.gdshader",
 			"res://addons/stoichon/render/body_surface.gdshader"]:
-		h.check(FileAccess.get_file_as_string(path).contains("moonlit_radiance("),
+		h.check(FileAccess.get_file_as_string(path).contains("planetshine_radiance("),
 			"%s spends it, from that one place" % String(path).get_file())
 
 

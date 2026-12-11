@@ -85,7 +85,7 @@ uniform float sea_level = 0.0;
 uniform float planet_radius = 1.0;
 // **The moon's own light**: the direction to it in this body's frame, and what it delivers — the frame's value of a white
 // Lambertian under that illuminance, because the ground's reflectance is what multiplies it. Written every frame by
-// `StoichonBodyRenderer.face_moon()`, and `moon_light = 0` on a body with no children — which is the ground at night on
+// `StoichonBodyRenderer.face_planetshine()`, and `planetshine_light = 0` on a body with no children — which is the ground at night on
 // a moonless planet, and exactly zero work.
 // **The angle one pixel of the render target spans at the centre of the frame** — `StoichonLod.pixel_angle`, the
 // same number the patch walk is given, published per frame because it follows the fov and the render resolution.
@@ -382,13 +382,13 @@ void fragment() {
 		// **The debug tint**, the one place it can change the picture.
 		ALBEDO *= mix(vec3(1.0), patch_tint, tint_amount);
 
-		// **THE MOON'S LIGHT ON THE GROUND** — `moonlit_radiance`, which is the deck's own call, so the two cannot come
-		// to disagree about the same moon. `up` is the geometric normal, the same one the star's occlusion uses, so the
+		// **PLANETSHINE ON THE GROUND** — `planetshine_radiance`, which is the deck's own call, so the two cannot come
+		// to disagree about the same moon or the same planet. `up` is the geometric normal, the same one the star's occlusion uses, so the
 		// ground's night side is the moon's shape rather than a tilted fiction. `EMISSION` because the light loop applies
 		// the *star's* `NdotL`, which is zero for the whole hemisphere this is meant to light.
 		//
 		// **It casts no cloud shadow**, deliberately: the deck's `deck_shadow_factor` is on the star's ray only, so at
 		// night a moonlit sea shows no shadow from the cloud above it. Named as a limit in `Night Side Light Plan` §5.
-		EMISSION = moonlit_radiance(ground_albedo, up, planet_radius, footprint_angle);
+		EMISSION = planetshine_radiance(ground_albedo, up, planet_radius, footprint_angle);
 	}
 }

@@ -78,12 +78,12 @@ var flat_shaded := true
 var _last_frame_id := ""
 ## **A child's bond albedo, derived once and held** — it is a constant of the content, and the moonlight that reads it
 ## is per frame. Keyed by body id; the standing policy is to hold what cannot change while playing.
-var _moon_albedo := {}
+var _planetshine_albedo := {}
 ## **The moon's pair as it was last published**, per body — `(direction.xyz, light)`. **This is what keeps the per-frame
 ## derivation cheap**: the orbital positions do not move today, so the pair is constant and the uniform writes are
 ## skipped; and the comparison is what makes it publish again by itself the day the clock starts placing bodies, which is
 ## why this is a cache of the VALUE and not a "published once" flag.
-var _moon_published := {}
+var _planetshine_published := {}
 ## The star depth the ambient was last summed to. The ambient is the star field's own illuminance, and
 ## summing it walks the whole catalogue, so it is recomputed when this changes rather than every frame.
 var _ambient_depth := -1.0
@@ -1582,20 +1582,20 @@ func _publish_body_frame(
 	#
 	# **Written even when there is no moon**, with a zero: a body whose last child has set would otherwise keep the
 	# previous frame's value in a uniform nothing rewrites, and a stale light is the fault this project has paid for at
-	# every publish it has (`tau_full` took the whole deck with it). `_moonlight` returns an empty dictionary for a body
+	# every publish it has (`tau_full` took the whole deck with it). `_planetshine` returns an empty dictionary for a body
 	# with no children *and* for one whose only child is new, and both mean the same thing here.
-	var moon := _moonlight(body)
-	var moon_model: Vector3 = to_local * (moon.get("direction", Vector3.UP) as Vector3)
-	var moon_light := float(moon.get("light", 0.0))
+	var moon := _planetshine(body)
+	var shine_model: Vector3 = to_local * (moon.get("direction", Vector3.UP) as Vector3)
+	var planetshine_light := float(moon.get("light", 0.0))
 	# **Written when it CHANGES, not every frame** — the rule the deck's maps and the air's own uniforms already follow,
 	# and here it is worth about 480 `set_shader_parameter` calls a frame in Sol. A body's rotation still enters through
 	# `to_local`, so a spinning planet republishes; and a body with no moon publishes its zero once rather than never,
 	# which is what keeps the uniform from going stale.
-	var pair := Vector4(moon_model.x, moon_model.y, moon_model.z, moon_light)
-	if _moon_published.get(body.id) != pair:
-		_moon_published[body.id] = pair
+	var pair := Vector4(shine_model.x, shine_model.y, shine_model.z, planetshine_light)
+	if _planetshine_published.get(body.id) != pair:
+		_planetshine_published[body.id] = pair
 		for material in materials:
-			StoichonBodyRenderer.face_moon(material, moon_model, moon_light)
+			StoichonBodyRenderer.face_planetshine(material, shine_model, planetshine_light)
 	# **The air's own uniforms**, in the same frame as everything else here: the eye, the star and the
 	# rotation, all in the body's model space, plus the gate's strength.
 	air.frame(body, to_local * camera_basis, eye_model, sun_model, air_strength)
@@ -1619,7 +1619,7 @@ func _publish_body_frame(
 ## answer here is the scene's own epoch and is the same on every frame. It is derived per frame so that it is already
 ## right the day the orbits are propagated — and because the body's own rotation does move, through `to_local` — at the
 ## cost of a handful of dots and one square root. The child's bond albedo is a constant of the content and is held after
-## its first derivation (`_moon_albedo`): the standing policy, not an optimisation.
+## its first derivation (`_planetshine_albedo`): the standing policy, not an optimisation.
 ##
 ## **The brightest child only.** Two moons' light is a *sum*, and a sum that is not modelled is better approximated by
 ## the one that matters; `Night Side Light Plan` §6 names that as the limit rather than hiding it. A moon below the
@@ -1627,7 +1627,7 @@ func _publish_body_frame(
 ## the star's uses and therefore the same altitude dip.
 ##
 ## Empty for a body with no children — the star, a moon, a planet without moons.
-func _moonlight(body: StoichonSceneBody) -> Dictionary:
+func _planetshine(body: StoichonSceneBody) -> Dictionary:
 	var star_body := star()
 	if star_body == null or body.content == null or body.kind == "star":
 		return {}
@@ -1643,12 +1643,12 @@ func _moonlight(body: StoichonSceneBody) -> Dictionary:
 			or (body.parent_id == other.id and other.kind != "star")
 		if not lights_me:
 			continue
-		if not _moon_albedo.has(other.id):
-			_moon_albedo[other.id] = StoichonSurfaceModel.bond_albedo(other.content, materials)
+		if not _planetshine_albedo.has(other.id):
+			_planetshine_albedo[other.id] = StoichonSurfaceModel.bond_albedo(other.content, materials)
 		var star_light := _light_at(other)
 		var lux := StoichonLuminance.irradiance(
 			StoichonStarLight.illuminance(star_light.x, star_light.y),
-			float(_moon_albedo[other.id]),
+			float(_planetshine_albedo[other.id]),
 			other.radius, other.position, body.position, star_body.position
 		)
 		if lux > brightest:

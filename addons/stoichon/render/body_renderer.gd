@@ -595,7 +595,7 @@ static func face_deck(material: Material, eye_offset: Vector3) -> void:
 
 
 ## **A body's night side's light**: the direction to the body that provides it and the illuminance it delivers — a moon
-## for its planet, or the planet for its moon. `StoichonSystemScene._moonlight` decides which.
+## for its planet, or the planet for its moon. `StoichonSystemScene._planetshine` decides which.
 ##
 ## One direction and one scalar written to **every material a body wears**, ground and decks alike, so a moonlit
 ## cloud shell is exactly as bright as the moonlit ground beneath it by construction rather than by tuning. What the
@@ -604,13 +604,13 @@ static func face_deck(material: Material, eye_offset: Vector3) -> void:
 ##
 ## `irradiance_lux` is an **illuminance at the body**, so it is lifted here as a white Lambertian's radiance (`E/π`) —
 ## the number a reflectance is multiplied by to become the frame's radiance, the same relation `sky_reflection` uses
-## for the sky. `StoichonSystemScene._moonlight` derives the pair; this only writes it.
-static func face_moon(material: Material, direction_model: Vector3, irradiance_lux: float) -> void:
+## for the sky. `StoichonSystemScene._planetshine` derives the pair; this only writes it.
+static func face_planetshine(material: Material, direction_model: Vector3, irradiance_lux: float) -> void:
 	var surface := material as ShaderMaterial
 	if surface == null:
 		return
-	surface.set_shader_parameter("moon_direction", direction_model)
-	surface.set_shader_parameter("moon_light", StoichonRadiance.frame(irradiance_lux / PI))
+	surface.set_shader_parameter("planetshine_direction", direction_model)
+	surface.set_shader_parameter("planetshine_light", StoichonRadiance.frame(irradiance_lux / PI))
 
 
 ## **The light a cloud base transmits, from the air's own numbers** — `Cloud Decks Plan` §D6.

@@ -130,44 +130,48 @@ float star_transmission(vec3 up, vec3 star_direction, float pixel_angle, float s
 	return (acos(t) - t * sqrt(max(1.0 - t * t, 0.0))) / PI;
 }
 
-// ===== THE MOON, WHICH IS THE SAME TWO LAWS ON ANOTHER DIRECTION =====================
+// ===== PLANETSHINE — THE SAME TWO LAWS ON ANOTHER DIRECTION ===========================
 //
-// **A body's night side is lit by whatever else is up there**, and one body's light is the star's laws applied to a
-// second direction: its own horizon (`star_transmission`), its own path through the air (`star_air_transmittance`, which
-// is why a moonrise is yellow), and a Lambert cosine. `StoichonSystemScene._moonlight` derives the pair every frame and
-// `StoichonBodyRenderer.face_moon` writes it to every material a body wears.
+// **A body's night side is lit by its neighbour** — a moon for its planet, or the planet for its moon, the two directions
+// of one law (`StoichonSystemScene._planetshine` chooses which). And one body's light on another is the star's own laws
+// applied to a second direction: its own horizon (`star_transmission`), its own path through the air
+// (`star_air_transmittance`, which is why a moonrise is yellow), and a Lambert cosine. `StoichonSystemScene._planetshine` derives the pair every frame and
+// `StoichonBodyRenderer.face_planetshine` writes it to every material a body wears.
 //
-// **`moon_light` is the frame's value of a white Lambertian's radiance** under the moon's illuminance at the body —
-// `StoichonRadiance.frame(E/π)` — so `albedo · moon_light · cos` is the surface's radiance and the two π's cancel.
+// **`planetshine_light` is the frame's value of a white Lambertian's radiance** under the illuminator's illuminance at the body —
+// `StoichonRadiance.frame(E/π)` — so `albedo · planetshine_light · cos` is the surface's radiance and the two π's cancel.
 // **Zero is a body with no children**, which makes every function here a multiply by nothing.
-uniform vec3 moon_direction = vec3(0.0, 1.0, 0.0);
-uniform float moon_light = 0.0;
+uniform vec3 planetshine_direction = vec3(0.0, 1.0, 0.0);
+uniform float planetshine_light = 0.0;
 
 
-// **The moon's light on a surface, in the frame's currency** — the one place the ground and a cloud deck get it, so the
-// two cannot disagree about the same moon.
+// **A neighbouring body's light on a surface, in the frame's currency** — the one place the ground and a cloud deck get
+// it, so the two cannot disagree about the same moon or the same planet.
 //
 // `up` is the surface's normal **in the body's own frame**, which is the frame every direction here is measured in, and
 // `pixel_angle` is the same footprint the star's own occlusion is filtered by. `solid_radius` is passed rather than
 // read, because this file may not declare `planet_radius` — the land and the sea already do, and a uniform declared
 // twice in one program is a redefinition error.
 //
-// **The moon is a POINT.** Its disc is 0.5 degrees from Earth against a deck's own penumbra of ~1.7, so a disc buys
-// nothing a cosine does not already say, and `StoichonLuminance.irradiance` hands over the disc's total — the quantity a
-// point source of that brightness would emit.
+// **The illuminator is taken as a POINT, and what that costs is the EDGE, not the amount.** `StoichonLuminance.irradiance`
+// hands over the disc's whole flux over its own solid angle, which is exactly what a point source of that brightness would
+// emit — so the brightness is right for any disc. What a point cannot reproduce is the **penumbra**: a moon's half-degree
+// disc makes a terminator of half a degree, and **Saturn's 5.4 degrees from Titan** makes one of 5.4, where this gives
+// both a hard edge. Named rather than fixed: a disc needs the segment law `star_transmission` already holds, on the
+// illuminator's angular radius, and that is a slice of its own.
 //
 // **It belongs in `EMISSION`** and not in `ALBEDO`: the light loop multiplies `ALBEDO` by the *star's* `NdotL`, and at
 // night that is zero for the whole hemisphere this is meant to light.
-vec3 moonlit_radiance(vec3 albedo, vec3 up, float solid_radius, float pixel_angle) {
-	if (moon_light <= 0.0) {
+vec3 planetshine_radiance(vec3 albedo, vec3 up, float solid_radius, float pixel_angle) {
+	if (planetshine_light <= 0.0) {
 		return vec3(0.0);
 	}
-	float cosine = clamp(dot(up, moon_direction), 0.0, 1.0);
+	float cosine = clamp(dot(up, planetshine_direction), 0.0, 1.0);
 	if (cosine <= 0.0) {
 		return vec3(0.0);
 	}
-	return albedo * moon_light
-		* star_air_transmittance(up, moon_direction, air_altitude, solid_radius)
-		* star_transmission(up, moon_direction, pixel_angle, solid_radius)
+	return albedo * planetshine_light
+		* star_air_transmittance(up, planetshine_direction, air_altitude, solid_radius)
+		* star_transmission(up, planetshine_direction, pixel_angle, solid_radius)
 		* cosine;
 }

@@ -207,10 +207,10 @@ uniform vec3 patch_origin = vec3(0.0);
 // cloud is lit by when the star's own beam is grazing or set, and the `EMISSION` term at the end of `fragment()` is
 // where it lands. Zero — the default — is an airless body, which has no sky to be lit by.
 uniform vec3 sky_light = vec3(0.0);
-// **The moon's own light**: the direction to it in this body's frame, and what it delivers — the frame's value of a
-// white Lambertian under that illuminance, because a deck's reflectance is what multiplies it. Both written every frame
-// by `StoichonBodyRenderer.face_moon()`, and `moon_light = 0` on a body with no children. **The uniforms and the law are
-// `star_transmission.gdshaderinc`'s**, so this file and the ground cannot come to disagree about the same moon.
+// **The planetshine**: the direction to the body that lights this one's night side, and what it delivers — the frame's
+// value of a white Lambertian under that illuminance, because a deck's reflectance is what multiplies it. Both written by
+// `StoichonBodyRenderer.face_planetshine()`, when they change, and zero on a body with no neighbour. **The uniforms and the
+// law are `star_transmission.gdshaderinc`'s**, so this file and the ground cannot come to disagree about the same moon.
 // **The star, and what the air leaves of it.** A cloud is a reflector like the ground: the light that wakes it
 // has crossed the air on the way in, and at the limb that path is thousands of kilometres long — so a cloud
 // on the far side of a lit planet is dim and orange, never a bright spot. Evert, 2026-10-25: *"you should
@@ -555,16 +555,16 @@ void fragment() {
 	// **It is small in daylight and that is the measurement, not a fault**: for Earth the sky's radiance is ~5 % of a
 	// white sunlit surface's, so this is the blue shade on a cloud rather than a second sun.
 	//
-	// **AND THE MOON'S**, which is what puts a shell back on the night side at all: the sky's light above cannot
+	// **AND THE PLANETSHINE**, which is what puts a shell back on the night side at all: the sky's light above cannot
 	// substitute for it, because that light is made BY the star and is gone when the star is. The law, the point-source
-	// argument and the why of `EMISSION` are `moonlit_radiance`'s in `star_transmission.gdshaderinc` — **one home**, so
-	// this shader and the ground cannot disagree about the same moon.
+	// argument and the why of `EMISSION` are `planetshine_radiance`'s in `star_transmission.gdshaderinc` — **one home**, so
+	// this shader and the ground cannot disagree about the same moon or the same planet.
 	//
 	// **Both on the TOP face only.** A base is lit by what is BELOW it, a dark ground, and its own law is the slab's
 	// transmission; adding the sky or the moon above it would light a surface that cannot see either.
 	if (!underside) {
 		EMISSION = cloud_color * ramp_gain * sky_light * star_visible;
-		EMISSION += moonlit_radiance(cloud_color * ramp_gain, p, planet_radius, deck_footprint);
+		EMISSION += planetshine_radiance(cloud_color * ramp_gain, p, planet_radius, deck_footprint);
 	}
 	// **The normal flips at the sphere's surface, wherever that sphere is** — the top when it was the top, the
 	// base now. Evert, 2026-10-21: *"that flip needs to occur as we cross the upper bound, as I now see no clouds

@@ -1591,10 +1591,12 @@ func _publish_body_frame(
 ## **The brightest thing lighting this body's night side** — its brightest child, as a direction in WORLD space and
 ## an illuminance at the body.
 ##
-## **Per frame, not at load, and that is what makes it different from the air.** A child's *phase* is a function of the
-## clock, so a moonlight frozen at the scene's epoch would be a full moon forever; the direction moves too. What is
-## derived per frame is a handful of dots and one square root, and the child's bond albedo is a constant and is held
-## after its first derivation (`_moon_albedo`) — the standing policy, not an optimisation.
+## **Per frame, and today that changes nothing — deliberately.** A child's phase IS a function of the clock, but nothing
+## places a body after the scene is built: `StoichonSession.advance()` moves the two clocks and not the positions, so the
+## answer here is the scene's own epoch and is the same on every frame. It is derived per frame so that it is already
+## right the day the orbits are propagated — and because the body's own rotation does move, through `to_local` — at the
+## cost of a handful of dots and one square root. The child's bond albedo is a constant of the content and is held after
+## its first derivation (`_moon_albedo`): the standing policy, not an optimisation.
 ##
 ## **The brightest child only.** Two moons' light is a *sum*, and a sum that is not modelled is better approximated by
 ## the one that matters; `Night Side Light Plan` §6 names that as the limit rather than hiding it. A moon below the

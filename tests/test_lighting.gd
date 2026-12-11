@@ -171,13 +171,38 @@ func _test_the_moonlight(h, sol: StoichonSolarSystem, root: Node) -> void:
 	h.check(scene._moonlight(moon).is_empty(), "a moon has no children, so nothing lights it from below")
 
 	# **A body whose light is zero is PUBLISHED as zero**, not left at whatever the last frame wrote — the stale-uniform
-	# fault this project has already paid for once, with `tau_full`. Two halves, and each is checked where it can fail:
-	# `face_moon` writes what it is given (immediately below), and the per-body publish calls it unconditionally. The
-	# second is a source check because no compiler can see it — a uniform nothing rewrites looks exactly like one that
-	# is right.
+	# fault this project has already paid for once, with `tau_full`. The publish is unconditionally called, which is a
+	# source check because no compiler can see it, and the end-to-end check below is what proves the write lands.
 	h.check(FileAccess.get_file_as_string("res://addons/stoichon/system/system_scene.gd").contains(
 		"StoichonBodyRenderer.face_moon(material, moon_model, float(moon.get(\"light\", 0.0)))"),
 		"the per-body publish writes the moon's light every frame, a zero included")
+
+	# **END TO END, through a real frame.** The materials are published from `_publish_body_frame`, which runs *after* a
+	# body has a mesh — so a check that reads a material on a freshly built scene reads `null` and asserts nothing. The
+	# wait is the scene's own join (`await_patch_builds`), not a guessed number of frames; and the camera's basis is
+	# assigned directly because `look_at` fails silently at the origin.
+	var camera := Camera3D.new()
+	root.add_child(camera)
+	camera.global_position = earth.node.global_position + Vector3(0.0, 0.0, earth.radius * 3.0)
+	camera.basis = Basis.looking_at(
+		(earth.node.global_position - camera.global_position).normalized(), Vector3.UP
+	)
+	camera.current = true
+	scene.update_lod(camera)
+	scene.await_patch_builds()
+	var wants := {"the ground": earth.mesh_material}
+	if not earth.decks.is_empty():
+		wants["a deck"] = earth.decks[0].material
+	var from_scene := float(scene._moonlight(earth).get("light", 0.0))
+	var expected_uniform := StoichonRadiance.frame(from_scene / PI)
+	for named in wants:
+		var material: ShaderMaterial = wants[named]
+		var published: Variant = material.get_shader_parameter("moon_light")
+		h.check(published != null and float(published) > 0.0,
+			"%s is handed the moon's light by a real frame" % named)
+		h.check_near(float(published if published != null else -1.0), expected_uniform,
+			"which is the scene's own derivation, in the frame's currency", 1.0e-9)
+	camera.queue_free()
 
 	# **`face_moon` writes an ILLUMINANCE as the frame's radiance**, which is the one conversion between the derivation
 	# and the shaders: a white Lambertian under `E` has radiance `E/pi`, and that is what a reflectance is multiplied by.

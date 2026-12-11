@@ -453,8 +453,18 @@ void fragment() {
 	bool underside = dot(p, to_eye) < 0.0;
 	if (underside) {
 		float sun_path = deck_column_path(p, body_sun, planet_radius, true, deck_footprint);
-		float sun_through = sun_path < 0.0 ? 1.0 : exp(-max(deck_tau * sun_path, 0.0));
-		radiance = cloud_color * ramp_gain * air_through * (sun_through + UNDERSIDE_FLOOR);
+		// **A star at or below this point's horizon casts NO shadow, and that is not the same as casting none.**
+		// `deck_column_path` returns −1 for a ray that leaves below the horizontal — "there is no ray through the slab" —
+		// and reading that as "so nothing attenuates it" gave the base `sun_through = 1` exactly where there was no sun
+		// to transmit at all: a full column of noon sunlight on the night side, which is what Evert flew on 2026-12-11,
+		// looking up from under the deck: *"they are incredibly bright, and not red"*.
+		float sun_through = sun_path < 0.0 ? 0.0 : exp(-max(deck_tau * sun_path, 0.0));
+		// **And the star's own occlusion, which this branch never applied at all.** A base cannot see a star below its
+		// horizon, so the whole expression is multiplied by the same `star_transmission` the top face uses — with the
+		// deck's own altitude dip in it, so a base above the ground stays lit a degree or two past the ground's sunset
+		// and not longer. The day side is unchanged: `star_transmission` is 1 for the whole lit hemisphere.
+		radiance = cloud_color * ramp_gain * air_through * (sun_through + UNDERSIDE_FLOOR)
+			* star_transmission(p, body_sun, deck_footprint, planet_radius);
 	}
 
 	// ===== THE CLOUD IS A MEDIUM, ONE STEP DEEP ========================================

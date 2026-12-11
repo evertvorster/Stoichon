@@ -1629,13 +1629,16 @@ func _publish_body_frame(
 ## Empty for a body with no children — the star, a moon, a planet without moons.
 func _planetshine(body: StoichonSceneBody) -> Dictionary:
 	var star_body := star()
-	if star_body == null or body.content == null or body.kind == "star":
+	# **An id-less body names nothing and is named by nothing** — and `"" == ""` is a match, so two of them would light each
+	# other as parent and child. `StoichonSolarSystem.validate()` reports a missing id but nothing enforces it at load, which
+	# makes this the procedural-content case: an id forgotten in generated content is a stranger lighting a stranger.
+	if star_body == null or body.content == null or body.kind == "star" or body.id.is_empty():
 		return {}
 	var materials := _materials()
 	var brightest := 0.0
 	var answer := {}
 	for other in bodies:
-		if other == body or other.content == null:
+		if other == body or other.content == null or other.id.is_empty():
 			continue
 		# **A child lights its parent, and a parent lights its moon** — the two directions of one law. The star is
 		# excluded as a parent because it is the direct light, not a reflection, and it is already in `body_sun`.

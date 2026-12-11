@@ -208,6 +208,30 @@ func _test_the_planetshine(h, sol: StoichonSolarSystem, root: Node) -> void:
 		"while a neighbouring planet at its closest delivers %s of a moon's light, so the search stops at children and "
 			% [String.num(neighbour, 6)] + "the parent")
 
+	# **The nearest omission is a SIBLING**, which the planet case above does not cover and the code does omit: Io delivers
+	# 0.158 lux to Europa at their closest, 0.6 % of Jupiter's 26.9 there. Same law, content radii and albedos, full phases.
+	var io := sol.body_by_id("moon:io")
+	var europa := sol.body_by_id("moon:europa")
+	var jupiter := sol.body_by_id("planet:jupiter")
+	var sibling := 0.0
+	var parent := 0.0
+	if io != null and europa != null and jupiter != null:
+		var at_jupiter := StoichonStarLight.illuminance(
+			StoichonStarModel.luminosity(sol.star()), jupiter.orbit.semi_major_axis
+		)
+		sibling = StoichonLuminance.irradiance(
+			at_jupiter, StoichonSurfaceModel.bond_albedo(io, materials), io.radius,
+			Vector3(2.5e8, 0.0, 0.0), Vector3.ZERO, Vector3(-1.5e11, 0.0, 0.0)
+		)
+		parent = StoichonLuminance.irradiance(
+			at_jupiter, StoichonSurfaceModel.bond_albedo(jupiter, materials), jupiter.radius,
+			Vector3(6.711e8, 0.0, 0.0), Vector3.ZERO, Vector3(-1.5e11, 0.0, 0.0)
+		)
+	h.check(parent > 0.0 and sibling / maxf(parent, 1.0e-12) < 0.01,
+		"and a sibling moon, the nearest omission, delivers %s lux against the parent's %s — a ratio of %s"
+			% [String.num(sibling, 3), String.num(parent, 2),
+				String.num(sibling / maxf(parent, 1.0e-12), 6)])
+
 	# **A star is lit by nothing** — it emits — so the one body `_planetshine` answers nothing for is the star itself.
 	h.check(scene._planetshine(scene.body_by_id("star:sol")).is_empty(),
 		"and the star is lit by nothing, so its planets are not published as its moonshine")

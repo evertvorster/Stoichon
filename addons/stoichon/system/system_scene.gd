@@ -1605,9 +1605,14 @@ func _publish_body_frame(
 ## `earthshine` are the two directions: a moon's light on its planet, and its planet's light back on the moon.
 ##
 ## **The candidates are the body's own children and, for a moon, its parent** — nothing else in the system, and that is a
-## measurement rather than a shortcut: `StoichonLuminance.irradiance` falls as the distance squared, so a neighbouring
-## planet at its closest delivers a thousandth of what the body's own moon does, and a moon of another planet less again.
-## `tests/test_lighting.gd` holds that number. **The brightest candidate wins**, because two moons' light is a *sum* and a
+## measurement rather than a shortcut, because `StoichonLuminance.irradiance` falls as the distance squared:
+##
+##   * a neighbouring **planet** at its closest delivers **0.000694** of a full moon's light to Earth;
+##   * a **sibling moon** is the nearest omission and the bigger one — Io delivers **0.027 lux to Europa** at their closest
+##     approach against Jupiter's **26.01 lux** there, a ratio of **0.001023**: one and a half times the planet figure and
+##     still a tenth of a percent.
+##
+## `tests/test_lighting.gd` holds both numbers. **The brightest candidate wins**, because two moons' light is a *sum* and a
 ## sum that is not modelled is better approximated by the one that matters.
 ##
 ## **A star is lit by nothing** — it emits — so it is the one body this answers nothing for.

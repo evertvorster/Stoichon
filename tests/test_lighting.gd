@@ -163,11 +163,15 @@ func _test_the_planetshine(h, sol: StoichonSolarSystem, root: Node) -> void:
 	)
 	h.check_near(float(answer.get("light", 0.0)), expected,
 		"the scene's moonlight is the law's, at the scene's own positions", 1.0e-9)
-	if not answer.is_empty():
-		var direction: Vector3 = answer["direction"]
-		h.check(direction.is_normalized(), "and points at the moon")
-		h.check(direction.dot((moon.position - earth.position).normalized()) > 0.999,
-			"which is the direction to it from the body, in world space")
+	# **Unconditional, deliberately.** These were guarded on the epoch giving a lit moon, which means a silent skip the day
+	# the orbits are re-authored — the "test that cannot fail" shape. An empty answer now fails the first check loudly
+	# (a zero-length direction is not normalised), which is the report worth having.
+	h.check(not answer.is_empty() and float(answer.get("light", 0.0)) > 0.0,
+		"the scene's epoch gives Earth a lit moon, so the direction below has something to point with")
+	var direction: Vector3 = answer.get("direction", Vector3.ZERO)
+	h.check(direction.is_normalized(), "and points at the moon")
+	h.check(direction.dot((moon.position - earth.position).normalized()) > 0.999,
+		"which is the direction to it from the body, in world space")
 
 	# **The other direction of the same law**: a moon's night side is lit by its planet, which is `earthshine` — 10.62 lux
 	# from a full Earth, the figure the record already has. Asserted against the law with the roles swapped, so this cannot
@@ -182,10 +186,11 @@ func _test_the_planetshine(h, sol: StoichonSolarSystem, root: Node) -> void:
 	)
 	h.check_near(float(luna_answer.get("light", 0.0)), earth_on_luna,
 		"and a moon's own night side is lit by its planet, which is the same law with the roles swapped", 1.0e-9)
-	if not luna_answer.is_empty():
-		h.check((luna_answer["direction"] as Vector3).dot(
-			(earth.position - moon.position).normalized()
-		) > 0.999, "pointing at the planet it orbits")
+	h.check(not luna_answer.is_empty() and float(luna_answer.get("light", 0.0)) > 0.0,
+		"and the epoch gives Luna a lit planet, for the same reason")
+	h.check((luna_answer.get("direction", Vector3.ZERO) as Vector3).dot(
+		(earth.position - moon.position).normalized()
+	) > 0.999, "pointing at the planet it orbits")
 
 	# **Nothing else in the system, and that is measured rather than assumed.** Mars at its closest approach is the
 	# brightest neighbour the inner system has, and a full moon is what it is being compared with.

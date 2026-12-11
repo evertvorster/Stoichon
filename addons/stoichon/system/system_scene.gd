@@ -79,6 +79,11 @@ var _last_frame_id := ""
 ## **A child's bond albedo, derived once and held** — it is a constant of the content, and the moonlight that reads it
 ## is per frame. Keyed by body id; the standing policy is to hold what cannot change while playing.
 var _moon_albedo := {}
+## **The moon's pair as it was last published**, per body — `(direction.xyz, light)`. **This is what keeps the per-frame
+## derivation cheap**: the orbital positions do not move today, so the pair is constant and the uniform writes are
+## skipped; and the comparison is what makes it publish again by itself the day the clock starts placing bodies, which is
+## why this is a cache of the VALUE and not a "published once" flag.
+var _moon_published := {}
 ## The star depth the ambient was last summed to. The ambient is the star field's own illuminance, and
 ## summing it walks the whole catalogue, so it is recomputed when this changes rather than every frame.
 var _ambient_depth := -1.0
@@ -1581,8 +1586,16 @@ func _publish_body_frame(
 	# with no children *and* for one whose only child is new, and both mean the same thing here.
 	var moon := _moonlight(body)
 	var moon_model: Vector3 = to_local * (moon.get("direction", Vector3.UP) as Vector3)
-	for material in materials:
-		StoichonBodyRenderer.face_moon(material, moon_model, float(moon.get("light", 0.0)))
+	var moon_light := float(moon.get("light", 0.0))
+	# **Written when it CHANGES, not every frame** — the rule the deck's maps and the air's own uniforms already follow,
+	# and here it is worth about 480 `set_shader_parameter` calls a frame in Sol. A body's rotation still enters through
+	# `to_local`, so a spinning planet republishes; and a body with no moon publishes its zero once rather than never,
+	# which is what keeps the uniform from going stale.
+	var pair := Vector4(moon_model.x, moon_model.y, moon_model.z, moon_light)
+	if _moon_published.get(body.id) != pair:
+		_moon_published[body.id] = pair
+		for material in materials:
+			StoichonBodyRenderer.face_moon(material, moon_model, moon_light)
 	# **The air's own uniforms**, in the same frame as everything else here: the eye, the star and the
 	# rotation, all in the body's model space, plus the gate's strength.
 	air.frame(body, to_local * camera_basis, eye_model, sun_model, air_strength)

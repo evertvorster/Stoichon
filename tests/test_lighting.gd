@@ -173,9 +173,10 @@ func _test_the_moonlight(h, sol: StoichonSolarSystem, root: Node) -> void:
 	# **A body whose light is zero is PUBLISHED as zero**, not left at whatever the last frame wrote — the stale-uniform
 	# fault this project has already paid for once, with `tau_full`. The publish is unconditionally called, which is a
 	# source check because no compiler can see it, and the end-to-end check below is what proves the write lands.
-	h.check(FileAccess.get_file_as_string("res://addons/stoichon/system/system_scene.gd").contains(
-		"StoichonBodyRenderer.face_moon(material, moon_model, float(moon.get(\"light\", 0.0)))"),
-		"the per-body publish writes the moon's light every frame, a zero included")
+	var scene_code := FileAccess.get_file_as_string("res://addons/stoichon/system/system_scene.gd")
+	h.check(scene_code.contains("if _moon_published.get(body.id) != pair:")
+			and scene_code.contains("StoichonBodyRenderer.face_moon(material, moon_model, moon_light)"),
+		"the per-body publish writes the moon's light when it CHANGES, a zero included")
 
 	# **END TO END, through a real frame.** The materials are published from `_publish_body_frame`, which runs *after* a
 	# body has a mesh — so a check that reads a material on a freshly built scene reads `null` and asserts nothing. The

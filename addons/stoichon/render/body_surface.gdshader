@@ -93,8 +93,6 @@ uniform float planet_radius = 1.0;
 // **The default is an honest 1080-line 70-degree frame**, not zero: a material that missed its publish then draws
 // detail at a plausible resolution rather than an unbounded amount of it.
 uniform float pixel_angle = 0.0012966806;
-uniform vec3 moon_direction = vec3(0.0, 1.0, 0.0);
-uniform float moon_light = 0.0;
 
 // The land's shading. **A liquid is not this shader's business** — it has its own, and this one is rock,
 // vegetation and ice.
@@ -384,16 +382,13 @@ void fragment() {
 		// **The debug tint**, the one place it can change the picture.
 		ALBEDO *= mix(vec3(1.0), patch_tint, tint_amount);
 
-		// **THE MOON'S LIGHT ON THE GROUND** — the same pair of uniforms the decks take, and `EMISSION` for the same
-		// reason: the light loop applies the *star's* `NdotL`, and at night the star's own contribution is zero, so a
-		// light from elsewhere has to be added past it. The moon has its own horizon and its own path through the air
-		// (`star_transmission` and `star_air_transmittance` on the moon's ray), and `up` is the geometric normal — the
-		// same one the star's occlusion uses, so the ground's night shadow is the moon's shape and not a tilted fiction.
-		if (moon_light > 0.0) {
-			EMISSION = ground_albedo * moon_light
-				* star_air_transmittance(up, moon_direction, air_altitude, planet_radius)
-				* star_transmission(up, moon_direction, footprint_angle, planet_radius)
-				* clamp(dot(up, moon_direction), 0.0, 1.0);
-		}
+		// **THE MOON'S LIGHT ON THE GROUND** — `moonlit_radiance`, which is the deck's own call, so the two cannot come
+		// to disagree about the same moon. `up` is the geometric normal, the same one the star's occlusion uses, so the
+		// ground's night side is the moon's shape rather than a tilted fiction. `EMISSION` because the light loop applies
+		// the *star's* `NdotL`, which is zero for the whole hemisphere this is meant to light.
+		//
+		// **It casts no cloud shadow**, deliberately: the deck's `deck_shadow_factor` is on the star's ray only, so at
+		// night a moonlit sea shows no shadow from the cloud above it. Named as a limit in `Night Side Light Plan` §5.
+		EMISSION = moonlit_radiance(ground_albedo, up, planet_radius, footprint_angle);
 	}
 }

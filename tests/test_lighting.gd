@@ -213,15 +213,15 @@ func _test_the_moonlight(h, sol: StoichonSolarSystem, root: Node) -> void:
 	h.check((earth.mesh_material.get_shader_parameter("moon_direction") as Vector3).is_equal_approx(Vector3.RIGHT),
 		"with the direction as it was given")
 
-	# **Both shaders must SPEND it**, and neither the compiler nor the uniform check can see that: a declared uniform
-	# nothing multiplies is a night side lit by nothing, which is the trap this project has paid for twice.
+	# **The law has ONE home and both surfaces spend it** — a uniform nothing multiplies is a night side lit by nothing,
+	# which this project has paid for twice, and two copies of the same expression drift the moment one is edited.
+	var lens := FileAccess.get_file_as_string("res://addons/stoichon/render/star_transmission.gdshaderinc")
+	h.check(lens.contains("vec3 moonlit_radiance(") and lens.contains("star_transmission(up, moon_direction"),
+		"the moon's light has one home, with the moon's own horizon and its own air in it")
 	for path in ["res://addons/stoichon/atmosphere/body_deck.gdshader",
 			"res://addons/stoichon/render/body_surface.gdshader"]:
-		var code := FileAccess.get_file_as_string(path)
-		h.check(code.contains("moon_light") and code.contains("moon_direction")
-				and code.contains("star_transmission(up, moon_direction")
-				or code.contains("star_transmission(p, moon_direction"),
-			"%s spends the moon's light on the moon's own ray" % String(path).get_file())
+		h.check(FileAccess.get_file_as_string(path).contains("moonlit_radiance("),
+			"%s spends it, from that one place" % String(path).get_file())
 
 
 ## The frame-wide pass's two preconditions, both of which are traps that cost a measurement each.

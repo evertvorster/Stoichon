@@ -157,6 +157,7 @@ func run(h, root: Node) -> void:
 	_test_a_surface_less_body_has_a_floor(h, scene)
 	_test_the_deck_goes_live(h, scene, root)
 	_test_the_deck_is_lit_by_its_sky(h, scene)
+	_test_a_base_is_not_lit_by_a_star_that_has_set(h)
 	_test_the_deck_casts_a_shadow(h, scene)
 	_test_the_stack_is_ordered_from_the_eye(h, scene, root)
 	_test_the_near_fade_is_derived(h, scene)
@@ -712,6 +713,22 @@ func _test_the_deck_is_lit_by_its_sky(h, scene: StoichonSystemScene) -> void:
 	h.check(FileAccess.get_file_as_string("res://addons/stoichon/atmosphere/body_deck.gdshader").contains(
 		"EMISSION = cloud_color * ramp_gain * sky_light * star_visible"),
 		"and the shader spends it on `EMISSION`, where the light loop cannot zero it")
+
+
+## **A cloud's base is not lit by a star that has set.** `deck_column_path` returns −1 for a ray that leaves below the
+## point's horizontal — "no ray through the slab" — and reading that as "nothing attenuates it" gave the base a full
+## column of noon sunlight on the night side. Evert flew it, 2026-12-11, looking up from under the clouds: *"they are
+## incredibly bright, and not red"*.
+##
+## **Checked as source, because a shader branch is silent when it regresses**: the day side looks identical either way,
+## so nothing else in this suite could notice. Both halves are asserted — the star transmits nothing below the horizon,
+## and the base takes the same occlusion the top face does.
+func _test_a_base_is_not_lit_by_a_star_that_has_set(h) -> void:
+	var code := FileAccess.get_file_as_string("res://addons/stoichon/atmosphere/body_deck.gdshader")
+	h.check(code.contains("sun_path < 0.0 ? 0.0"),
+		"a star below the point's horizontal transmits nothing through the slab")
+	h.check(code.contains("* star_transmission(p, body_sun, deck_footprint, planet_radius);"),
+		"and the base takes the same occlusion the top face does")
 
 
 func _test_the_ramp_gain(h) -> void:

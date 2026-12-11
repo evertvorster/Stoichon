@@ -168,7 +168,44 @@ func _test_the_moonlight(h, sol: StoichonSolarSystem, root: Node) -> void:
 		h.check(direction.is_normalized(), "and points at the moon")
 		h.check(direction.dot((moon.position - earth.position).normalized()) > 0.999,
 			"which is the direction to it from the body, in world space")
-	h.check(scene._moonlight(moon).is_empty(), "a moon has no children, so nothing lights it from below")
+
+	# **The other direction of the same law**: a moon's night side is lit by its planet, which is `earthshine` — 10.62 lux
+	# from a full Earth, the figure the record already has. Asserted against the law with the roles swapped, so this cannot
+	# pass by calling the same expression twice at random: the illuminator is Earth, the observer is Luna.
+	var luna_answer := scene._moonlight(moon)
+	var earth_on_luna := StoichonLuminance.irradiance(
+		StoichonStarLight.illuminance(
+			StoichonStarModel.luminosity(sol.star()), earth.position.distance_to(star_position)
+		),
+		StoichonSurfaceModel.bond_albedo(earth.content, materials), earth.radius,
+		earth.position, moon.position, star_position
+	)
+	h.check_near(float(luna_answer.get("light", 0.0)), earth_on_luna,
+		"and a moon's own night side is lit by its planet, which is the same law with the roles swapped", 1.0e-9)
+	if not luna_answer.is_empty():
+		h.check((luna_answer["direction"] as Vector3).dot(
+			(earth.position - moon.position).normalized()
+		) > 0.999, "pointing at the planet it orbits")
+
+	# **Nothing else in the system, and that is measured rather than assumed.** Mars at its closest approach is the
+	# brightest neighbour the inner system has, and a full moon is what it is being compared with.
+	var mars := scene.body_by_id("planet:mars")
+	var mars_lux := 0.0
+	if mars != null and mars.content != null:
+		mars_lux = StoichonLuminance.irradiance(
+			StoichonStarLight.illuminance(StoichonStarModel.luminosity(sol.star()), 0.524 * 1.495978707e11),
+			StoichonSurfaceModel.bond_albedo(mars.content, materials), mars.radius,
+			Vector3(7.84e10, 0.0, 0.0), Vector3.ZERO, Vector3(-1.5e11, 0.0, 0.0)
+		)
+	# **No `%e` in this suite** — GDScript has no such format character, and the third time it bit it was a `%.4g`.
+	var neighbour := mars_lux / maxf(moon_lux, 1.0e-12)
+	h.check(moon_lux > 0.0 and neighbour < 0.01,
+		"while a neighbouring planet at its closest delivers %s of a moon's light, so the search stops at children and "
+			% [String.num(neighbour, 6)] + "the parent")
+
+	# **A star is lit by nothing** — it emits — so the one body `_moonlight` answers nothing for is the star itself.
+	h.check(scene._moonlight(scene.body_by_id("star:sol")).is_empty(),
+		"and the star is lit by nothing, so its planets are not published as its moonshine")
 
 	# **A body whose light is zero is PUBLISHED as zero**, not left at whatever the last frame wrote — the stale-uniform
 	# fault this project has already paid for once, with `tau_full`. The publish is unconditionally called, which is a

@@ -1601,8 +1601,18 @@ func _publish_body_frame(
 	air.frame(body, to_local * camera_basis, eye_model, sun_model, air_strength)
 
 
-## **The brightest thing lighting this body's night side** — its brightest child, as a direction in WORLD space and
-## an illuminance at the body.
+## **The light another body puts on this one's night side** — `planetshine`, of which the record's `moonlight` and
+## `earthshine` are the two directions: a moon's light on its planet, and its planet's light back on the moon.
+##
+## **The candidates are the body's own children and, for a moon, its parent** — nothing else in the system, and that is a
+## measurement rather than a shortcut: `StoichonLuminance.irradiance` falls as the distance squared, so a neighbouring
+## planet at its closest delivers a thousandth of what the body's own moon does, and a moon of another planet less again.
+## `tests/test_lighting.gd` holds that number. **The brightest candidate wins**, because two moons' light is a *sum* and a
+## sum that is not modelled is better approximated by the one that matters.
+##
+## **A star is lit by nothing** — it emits — so it is the one body this answers nothing for.
+##
+## The answer is a direction in WORLD space and an illuminance at the body.
 ##
 ## **Per frame, and today that changes nothing — deliberately.** A child's phase IS a function of the clock, but nothing
 ## places a body after the scene is built: `StoichonSession.advance()` moves the two clocks and not the positions, so the
@@ -1619,26 +1629,32 @@ func _publish_body_frame(
 ## Empty for a body with no children — the star, a moon, a planet without moons.
 func _moonlight(body: StoichonSceneBody) -> Dictionary:
 	var star_body := star()
-	if star_body == null or body.content == null:
+	if star_body == null or body.content == null or body.kind == "star":
 		return {}
 	var materials := _materials()
 	var brightest := 0.0
 	var answer := {}
-	for child in bodies:
-		if child == body or child.content == null or child.parent_id != body.id:
+	for other in bodies:
+		if other == body or other.content == null:
 			continue
-		if not _moon_albedo.has(child.id):
-			_moon_albedo[child.id] = StoichonSurfaceModel.bond_albedo(child.content, materials)
-		var star_light := _light_at(child)
+		# **A child lights its parent, and a parent lights its moon** — the two directions of one law. The star is
+		# excluded as a parent because it is the direct light, not a reflection, and it is already in `body_sun`.
+		var lights_me := other.parent_id == body.id \
+			or (body.parent_id == other.id and other.kind != "star")
+		if not lights_me:
+			continue
+		if not _moon_albedo.has(other.id):
+			_moon_albedo[other.id] = StoichonSurfaceModel.bond_albedo(other.content, materials)
+		var star_light := _light_at(other)
 		var lux := StoichonLuminance.irradiance(
 			StoichonStarLight.illuminance(star_light.x, star_light.y),
-			float(_moon_albedo[child.id]),
-			child.radius, child.position, body.position, star_body.position
+			float(_moon_albedo[other.id]),
+			other.radius, other.position, body.position, star_body.position
 		)
 		if lux > brightest:
 			brightest = lux
 			answer = {
-				"direction": (child.position - body.position).normalized(),
+				"direction": (other.position - body.position).normalized(),
 				"light": lux,
 			}
 	return answer

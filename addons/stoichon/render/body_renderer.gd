@@ -594,7 +594,8 @@ static func face_deck(material: Material, eye_offset: Vector3) -> void:
 	deck.set_shader_parameter("eye_local", eye_offset)
 
 
-## **A body's night side's light**: the direction to its brightest child, and the illuminance that child delivers.
+## **A body's night side's light**: the direction to the body that provides it and the illuminance it delivers — a moon
+## for its planet, or the planet for its moon. `StoichonSystemScene._moonlight` decides which.
 ##
 ## One direction and one scalar written to **every material a body wears**, ground and decks alike, so a moonlit
 ## cloud shell is exactly as bright as the moonlit ground beneath it by construction rather than by tuning. What the

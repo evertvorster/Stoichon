@@ -728,6 +728,35 @@ code lights every distance; nothing is hand-tuned per location.
 **Requires `rendering/lights_and_shadows/use_physical_light_units = true`** in `project.godot`. With
 it off, Godot ignores `light_intensity_lux` entirely and every number below is correct and invisible.
 
+### `StoichonRadiance` — `RefCounted` (static)
+
+`render/radiance.gd`, with its shader half in `render/radiance.gdshaderinc` (one constant, and a test that the two
+agree). **The frame's currency**: every value written into the 3D buffer is lifted by `GAIN = 2048`, because the buffer is
+`R16G16B16A16_SFLOAT` and a space scene uses the bottom of it — a magnitude-8 star wrote five levels and everything past
+magnitude 8.4 wrote **zero**, which no exposure can lift. `StoichonExposurePass` divides the same constant back out of
+both the metre and the apply, so the picture is unchanged and the float has mantissa. A power of two, so the multiply is
+exact; the ceiling binds it (the star's disc is `24 × white`, and `24 × 2048 = 49,152` inside the format's `65,504`).
+
+| | |
+|---|---|
+| `GAIN` | **2048.0.** Must equal `RADIANCE_GAIN` in the include. |
+| `UNIT_LUX_PER_SR` | `100,000 / pi` — Godot's unit: a white Lambertian under `REFERENCE_LUX` renders as 1.0 |
+| `frame(lux_per_sr) -> float` | a radiance, as the number the frame holds: `x · GAIN / UNIT_LUX_PER_SR` |
+| `light_lux(lux) -> float` | an illuminance, as the energy a Godot light or the ambient is set from: `x · GAIN` |
+| `frame_from_illuminance(value) -> float` | a value already in the frame's currency from an illuminance, lifted — `sky_scale`'s building block |
+
+**What is lifted, and what is not, audited 2026-12-11 against `fb06c73`.** Lifted: the star's light on every surface
+(`light_lux`, so a reflectance becomes radiance by multiplying it); a body's point of light (`frame(radiance)`, then
+sRGB-encoded because `albedo_color` decodes); the air's in-scatter and the sea's and the deck's sky reflection
+(`sky_scale`); the ring sheet and its particles (`light_lux`); the sky's stars, the band and the deep-sky objects (the
+include, plus their own display gains); the planetshine (`frame(E/pi)`); and the night-side ambient. **A reflectance is
+never lifted** — `ALBEDO` is a fraction of a light and is lifted *through* the light.
+
+**The one value still below the buffer's floor is the night-side ambient**: lifted to `4.1e-6` against a smallest-normal
+of `6.1e-5`, so it writes zero. `fb06c73`'s own message defers it — *"the editorial floor the October notes left open, a
+judgement about how dark a dark side is"* — and `Implemented/Night Side Light Plan.md` §4a-i records that it is the same
+decision as the display gain the sky already uses.
+
 ### `StoichonStarLight` — `RefCounted`
 
 | Member | |

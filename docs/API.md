@@ -934,9 +934,16 @@ the farthest band first, the nearest last. Inside a band, with `n` the body's ow
 |---|---|---|
 | the air shell | **+0** | **+2** |
 | cloud decks, one per condensed species | **+1 … +n**, in the order the eye gave them | **+3 … +n+2** |
-| **the local cloud volume** | **+n+1** | **+n+3** |
-| a ring's dust sheet | **+n+2** | **+0** |
-| a ring's rocks, and a belt's | **+n+3** | **+1** |
+| a ring's dust sheet | **+n+1** | **+0** |
+| a ring's rocks, and a belt's | **+n+2** | **+1** |
+| **the local cloud volume** | **+n+3** | **+n+3** |
+
+**The volume is LAST, on top of every other layer — and its depth test is off.** Evert, 2026-12-12: *"the volumetric
+shader needs to draw last, on top of all the other shaders."* The reason is the deck's own contract: it is
+`depth_draw_always` so the air's march can stop at it, and the prism's far wall sits at the **same distance** as that
+shell, because the volume's window IS the deck's `near_range`. Every fragment would otherwise be depth-rejected —
+submitted, paid for at the vertex stage, and invisible. A medium the eye is inside is nearer than anything behind
+it, which is what makes drawing over them correct rather than a shortcut.
 
 **The volume sits immediately above the deck stack, in both cases** — it draws the same cloud the decks do and it
 is handed that cloud as they fade, so nothing may be interleaved between them. `StoichonCloudVolume` is the near

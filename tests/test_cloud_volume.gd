@@ -48,10 +48,16 @@ func _test_the_band_reserves_the_volumes_slot(h) -> void:
 				seen[slot] = true
 	h.check(ties == 0, "no two transparent layers of a body share a priority (%d cases)" % cases)
 	h.check(out_of_band == 0, "and every slot is inside the band, including the volume's and the ring's pair")
-	# The volume is above the stack in both cases — the one relationship the handover depends on.
+	# The volume is the LAST layer of the body, in both cases — it is the medium the eye is inside, and anything
+	# drawn after it would be behind it.
 	var outside: Dictionary = StoichonSystemScene.band_layout(false, 2)
-	h.check(int(outside["volume"]) > int((outside["decks"] as Array).max()),
-		"from outside, the volume draws after every deck it replaces")
+	var highest_out := int((outside["decks"] as Array).max())
+	h.check(int(outside["volume"]) > highest_out, "from outside, the volume draws after every deck")
+	h.check(int(outside["volume"]) > int(outside["ring"]), "and after the ring's rocks too, last of all")
+	var inside: Dictionary = StoichonSystemScene.band_layout(true, 2)
+	var highest_in := int((inside["decks"] as Array).max())
+	h.check(int(inside["volume"]) > highest_in and int(inside["volume"]) > int(inside["ring"]),
+		"and from inside the air it is last as well")
 
 
 ## **The volume's slab is the deck's slab.** Both come from `radius + height` and `+ thickness` — the same two

@@ -247,7 +247,7 @@ const BAND_MAX := 7
 ## project allows. Two cases, and each satisfies Evert's rule for the rings (a shell between the eye and a ring
 ## draws over it, a ring between the eye and a shell draws over that):
 ##
-##     eye outside the air:  air 0 · decks 1 … n · volume n+1 · sheet n+2 · rocks n+3
+##     eye outside the air:  air 0 · decks 1 … n · sheet n+1 · rocks n+2 · volume n+3
 ##     eye inside the air:   sheet 0 · rocks 1 · air 2 · decks 3 … n+2 · volume n+3
 ##
 ## **A RING IS TWO SLOTS.** `StoichonRingView.set_priority` writes the dust sheet one below its rocks, so a band
@@ -272,10 +272,12 @@ static func band_layout(inside: bool, decks: int) -> Dictionary:
 	return {
 		"decks": slots,
 		"air": 2 if inside else 0,
-		# **The volume sits immediately above the deck stack in both cases** — it draws the same cloud the decks
-		# do and it replaces them as they fade, so nothing may be interleaved between them.
-		"volume": first + stack,
-		"ring": 1 if inside else first + stack + 2,
+		# **The volume draws LAST, on top of every other layer of the body.** Evert, 2026-12-12: *"the volumetric
+		# shader needs to draw last, on top of all the other shaders."* It is the medium the eye is inside, so it is
+		# nearer than anything behind it — and the deck writes depth at the same distance as the prism's far wall, so
+		# anything earlier would reject it. It also pairs with `depth_test_disabled` in the volume's own shader.
+		"volume": first + stack + (0 if inside else 2),
+		"ring": 1 if inside else first + stack + 1,
 	}
 
 

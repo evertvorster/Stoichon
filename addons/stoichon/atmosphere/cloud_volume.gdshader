@@ -14,10 +14,17 @@ shader_type spatial;
 //
 // `blend_premul_alpha` — a marched medium is premultiplied: transmittance in the alpha, in-scatter in the colour.
 // Straight alpha would darken the composite wherever a step's coverage is partial. `cull_front` so the FAR faces
-// rasterise, which is what puts a fragment behind the eye even when the eye is inside the prism. `depth_test` stays
-// on, so the ground in front of the cloud hides it. `unshaded` because the in-scatter is computed here — this slice
-// draws it unlit on purpose; the sun march is the next one.
-render_mode blend_premul_alpha, cull_front, depth_draw_never, unshaded, fog_disabled;
+// rasterise, which is what puts a fragment behind the eye even when the eye is inside the prism.
+//
+// **`depth_test_disabled`, and the volume draws LAST in the band** — Evert, 2026-12-12: *"the volumetric shader needs
+// to draw last, on top of all the other shaders."* The reason is the deck's own contract: it is `depth_draw_always`
+// so the air's march can stop at it, and the prism's far wall sits at the SAME distance as that shell because the
+// window IS the deck's `near_range`. Every fragment of the volume would therefore be depth-rejected — drawn, paid for
+// at the vertex stage, and invisible. A medium the eye is inside is nearer than anything behind it, which is what
+// makes drawing over them the right answer rather than a shortcut.
+//
+// `unshaded` because the in-scatter is computed here — this slice draws it unlit on purpose; the sun march is next.
+render_mode blend_premul_alpha, cull_front, depth_draw_never, depth_test_disabled, unshaded, fog_disabled;
 
 #include "res://addons/stoichon/render/cloud_coverage.gdshaderinc"
 

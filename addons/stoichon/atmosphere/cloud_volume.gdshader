@@ -48,6 +48,10 @@ const int LIGHT_STEPS = 4;
 // plays, and the same 0.12: a cloud's interior is never as black as single scattering predicts, because light that
 // has bounced around inside it is light it still has.
 const float MULTIPLE_SCATTER_FLOOR = 0.12;
+// **The vertical profile's mean over a full column** — the integral of `(1 - altitude)` from 0 to 1. It is here so
+// that the profile can change shape without the layer's optical depth silently changing with it: σ is divided by this,
+// so whatever the profile does, its integral is `tau_full`.
+const float PROFILE_MEAN = 0.5;
 
 
 // The same uniform names, and the same publisher (`StoichonBodyRenderer.apply_cloud_map`), as the deck — so the two
@@ -119,11 +123,21 @@ void fragment() {
 		float pixel_metres = length(fwidth(v_offset));
 		float footprint = pixel_metres / max(length(volume_centre), 1.0);
 		float thickness = max(top_radius - base_radius, 1.0);
-		// **Extinction per metre**: the layer's optical depth at a full column, spread over its own thickness, so the
-		// integral down the vertical is exactly `tau_full`. **There is no weight and no fade**: this is a medium at a
-		// position and the eye is either in it or not. Evert, 2026-12-12: *"the volumetric is not supposed to be
-		// faded in and out, its supposed to be in the right position."*
-		float extinction = tau_full / thickness;
+		// **Extinction per metre, normalised so the VERTICAL COLUMN is exactly `tau_full`.**
+		//
+		// The layer's `tau_full` is its optical depth at a full column, so the integral of σ down the vertical has to
+		// come back to it — and the profile's mean has to be divided out for that to be true. It was not, so the volume
+		// has been at HALF the layer's depth all along: an integral of 1.151 against the water deck's 2.303. Every
+		// tuning pass before this was compensating for a factor rather than for a picture. Evert, 2026-12-12: *"looking
+		// sideways through a cumulus is 100% blocking of what's behind it… the cloud layers, the sky, everything should
+		// be invisible… literally a fog."*
+		//
+		// With it, a ray across the middle of the cloud goes from τ 3.0 to **6.0**, and the transmittance from 0.05 to
+		// **0.0025** — the backdrop gone. The top keeps its structure: τ 1.2 there, T 0.30, so you can still see into
+		// the thin part of the cloud, which is where structure lives.
+		//
+		// **There is no weight and no fade**: this is a medium at a position and the eye is either in it or not.
+		float extinction = tau_full / (thickness * PROFILE_MEAN);
 		float dt = far / float(steps);
 		// **Jitter, or the steps are visible rings** — banding is a coherent error and the eye finds it, where noise
 		// is incoherent and the eye averages it. One hash per pixel; nothing accumulates across frames.

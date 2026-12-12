@@ -22,12 +22,8 @@ extends MeshInstance3D
 const SHADER := preload("res://addons/stoichon/atmosphere/cloud_volume.gdshader")
 
 const RADIAL_SEGMENTS := 32
-## **The step count, and it is the quality lever that replaced the jitter.** The march samples at deterministic
-## midpoints — no per-pixel offset — because a threshold on the field turns a jitter into a per-pixel coin flip between
-## cloud and backdrop. So banding is paid for in steps rather than scattered as noise, and Evert's own measurement is
-## the budget: *"at 2.5k resolution, I see a little frame rate drop, at HD its barely perceptible."* Twelve was the
-## count with jitter doing the smoothing; twenty without it.
-const DEFAULT_STEPS := 20
+## The march's step count until a measurement asks for another. Small on purpose: this is the affordable regime.
+const DEFAULT_STEPS := 12
 ## **How big one billow is, in metres** — the third axis, sampled at the point rather than the direction. In metres the
 ## number means something: 300 m is a cumulus-sized lump on a deck a kilometre deep, and the generator's feature is
 ## made this wide by `frequency = 1/scale`.

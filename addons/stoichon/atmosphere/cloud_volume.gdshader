@@ -186,20 +186,20 @@ void fragment() {
 		// 1 because presence multiplies the slab's own optical depth — above 1 the medium would be denser than the
 		// layer it stands for, which is a fudge rather than a fix.
 		float presence = clamp(in_cloud * EYE_GAIN, 0.0, 1.0) * approach;
-		// **NO JITTER, and this is why.** Jitter exists to trade banding for noise, and it is the wrong trade HERE:
-		// `density` is gated on `covered(field, threshold, softness)`, so shifting the sample by a whole step flips
-		// whether a pixel's sample lands inside the cloud at all. Adjacent pixels then alternate between cloud and
-		// whatever is behind it — Evert, 2026-12-12: *"The jitter blends blue dots from the ocean with white dots from
-		// the clouds.. the dots are _plainly_ visible. More dithering is not going to help."* A threshold makes the
-		// jitter a binary decision, and no amount of it is subtle.
+		// **Interleaved gradient noise — and NOT a hash keyed on `TIME`.**
 		//
-		// The steps are **deterministic midpoints** instead: every pixel integrates the same distances, so the coverage
-		// crossing is a smooth band rather than a per-pixel coin flip. Banding is the cost, and it is paid for with
-		// step count — which is the lever that attacks the error rather than scattering it.
+		// Jitter is still needed: without it the steps are visible rings, because banding is a coherent error and the
+		// eye finds it. But a hash of `FRAGCOORD + TIME` gives every pixel a different offset on every FRAME, and
+		// nothing here accumulates across frames, so that noise never converges — it shimmers. That is the dithering
+		// Evert saw near the base of the clouds, where the profile is steepest and the steps matter most.
+		//
+		// This is the same one-expression dither `body_surface.gdshader` uses for its ground grain: **static per
+		// pixel**, so it breaks the steps up without crawling. Same law, and the two are worth keeping in step.
+		float jitter = fract(52.9829189 * fract(0.06711056 * FRAGCOORD.x + 0.00583715 * FRAGCOORD.y));
 		float transmittance = 1.0;
 		vec3 inscatter = vec3(0.0);
 		for (int i = 0; i < steps; i++) {
-			float t = (float(i) + 0.5) * dt;
+			float t = (float(i) + jitter) * dt;
 			if (t > far) {
 				break;
 			}

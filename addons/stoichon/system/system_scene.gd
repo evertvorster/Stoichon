@@ -86,6 +86,8 @@ var _planetshine_albedo := {}
 ## skipped; and the comparison is what makes it publish again by itself the day the clock starts placing bodies, which is
 ## why this is a cache of the VALUE and not a "published once" flag.
 var _planetshine_published := {}
+## The star's colour last written, per body — see the volume's `star_colour` publish.
+var _star_colour_published := {}
 ## The star depth the ambient was last summed to. The ambient is the star field's own illuminance, and
 ## summing it walks the whole catalogue, so it is recomputed when this changes rather than every frame.
 var _ambient_depth := -1.0
@@ -1561,11 +1563,16 @@ func _publish_body_frame(
 	# deck's sphere, and the deck's points sit at `radius + height`, not at the body's radius.
 	# **The STAR's colour to the volumes**, which are the only thing here that lights itself: everything else is lit by
 	# the engine's light, and the engine applies the temperature without exposing it. Same star, same hue.
+	#
+	# **Written when it CHANGES**, the rule `_planetshine` already follows in this function: a star's colour moves only
+	# when the body's distance to it does, and this is a per-frame path.
 	if star_light != null:
 		var star_rgb := Vector3(star_light.colour.r, star_light.colour.g, star_light.colour.b)
-		for deck in body.decks:
-			if deck.volume != null:
-				deck.volume.material.set_shader_parameter("star_colour", star_rgb)
+		if _star_colour_published.get(body.id) != star_rgb:
+			_star_colour_published[body.id] = star_rgb
+			for deck in body.decks:
+				if deck.volume != null:
+					deck.volume.material.set_shader_parameter("star_colour", star_rgb)
 	for deck in body.decks:
 		StoichonBodyRenderer.face_deck(
 			deck.material, eye_model / maxf(body.radius + deck.height, 1.0)

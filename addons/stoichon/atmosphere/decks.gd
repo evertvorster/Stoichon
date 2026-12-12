@@ -206,10 +206,9 @@ func build(body: StoichonSceneBody, materials: StoichonMaterialTable, light: Vec
 		deck.volume.set_slab(
 			body.radius, deck, 4.0 * StoichonDeckStack.fade_range(deck.thickness, deck.tau)
 		)
-		# **The two constants `apply_cloud_map` does not carry.** It publishes the map, the threshold, the gain and the
-		# optical depth; the hue and the edge softness are set once, by `deck_material`, on the deck's own material.
-		# A volume that missed them would draw WHITE and hard-edged — a declared default is a rendering path.
-		deck.volume.material.set_shader_parameter("cloud_color", deck.palette.srgb_to_linear())
+		# **`softness` is the one constant `apply_cloud_map` does not carry** — the edge ramp, set once by
+		# `deck_material` on the deck's own material. (The volume's colour is `cloud_radiance`, a lit radiance in the
+		# frame's currency; `cloud_color` is the deck's reflectance and the volume does not read it.)
 		deck.volume.material.set_shader_parameter("softness", StoichonBodyRenderer.DECK_SOFTNESS)
 		# **The air's optics, through the same publisher the ground and the decks get** — so the air that reddens a
 		# cloud's light is one set of numbers across the whole body. The altitude is the shader's own business, since a

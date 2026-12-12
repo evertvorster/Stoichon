@@ -80,7 +80,6 @@ uniform int cover_width = 512;
 uniform float threshold : hint_range(0.0, 1.0) = 0.0;
 uniform float softness : hint_range(0.001, 0.5) = 0.05;
 uniform float tau_full = 0.0;
-uniform vec3 cloud_color = vec3(1.0);
 // **The cloud's LIT RADIANCE, in the frame's own currency — not its reflectance.** This is the law the deleted fog
 // learned the hard way and it applies here unchanged: a reflectance is a *fraction of a light*, so painting it into a
 // frame that is already lit can only DARKEN what it covers. Deep inside a cloud, single scattering attenuates the
@@ -96,7 +95,6 @@ uniform vec3 cloud_radiance = vec3(1.0);
 // 2026-12-12: *"Columbus clouds are creamy, and here they show up white."* The Sun's own colour is
 // (1.0, 0.896, 0.796) linear, and that is the cream.
 uniform vec3 star_colour = vec3(1.0);
-uniform float ramp_gain : hint_range(0.0, 1.0) = 1.0;
 
 // **The slab, in the body's model space, in metres** — the deck's own `radius + height` and `+ thickness`, so the
 // volume and the shell are one slab measured one way.

@@ -135,15 +135,6 @@ func _test_the_volume_is_visible_inside_its_slab(h, root: Node) -> void:
 	h.check(volume != null, "Titan's deck has a volume")
 	if volume == null:
 		return
-	# **The build-time constants.** A shader's declared default is a rendering path, and the volume's is white.
-	# `deck_material` hands the deck's own material a `Color` for this `vec3`, and Godot converts; the volume gets the
-	# same call, so the assertion accepts either form.
-	var colour: Variant = volume.material.get_shader_parameter("cloud_color")
-	h.check(colour is Color or colour is Vector3, "the volume is given its own hue at build")
-	if colour is Color or colour is Vector3:
-		var as_rgb := Vector3(colour.r, colour.g, colour.b) if colour is Color else colour as Vector3
-		h.check(not as_rgb.is_equal_approx(Vector3.ONE),
-			"and not the white the shader declares as its default (%s)" % str(colour))
 	h.check(volume.material.get_shader_parameter("softness") != null,
 		"and its edge softness, which `apply_cloud_map` does not carry")
 	# **The five things that make a `MeshInstance3D` not draw at all**, none of which the other checks touch. A node
@@ -277,14 +268,11 @@ func _test_the_volume_draws_where_the_deck_has_given_up(h, root: Node) -> void:
 	var volume: StoichonCloudVolume = ice.volume
 	h.check(volume != null and volume.visible, "inside the slab the volume draws")
 	if volume != null:
-		var colour: Variant = volume.material.get_shader_parameter("cloud_color")
-		var rgb := Vector3(1.0, 1.0, 1.0)
-		if colour is Color:
-			rgb = Vector3(colour.r, colour.g, colour.b)
-		elif colour is Vector3:
-			rgb = colour as Vector3
-		h.check(rgb.length() > 0.01, "with a colour that is not black (%s)" % str(colour))
-		h.check(float(volume.material.get_shader_parameter("ramp_gain")) > 0.0, "and a real ramp gain")
+		# **The volume's colour is a RADIANCE now** — `cloud_color` and `ramp_gain` are the deck's reflectance and the
+		# volume reads neither, so a black cloud here would be a zero radiance.
+		var radiance: Variant = volume.material.get_shader_parameter("cloud_radiance")
+		h.check(radiance is Vector3 and (radiance as Vector3).length() > 0.01,
+			"with a lit radiance that is not black (%s)" % str(radiance))
 		# The third axis: a billow size in metres and a strength that is on.
 		var scale_m := float(volume.material.get_shader_parameter("detail_scale"))
 		h.check(scale_m > 0.0, "and a billow size in metres (%.0f)" % scale_m)
@@ -294,9 +282,9 @@ func _test_the_volume_draws_where_the_deck_has_given_up(h, root: Node) -> void:
 		# missed it would be lit by the shader's default instead of by the light the rest of the body has.
 		# **A radiance and not a reflectance.** `ALBEDO = radiance · lit`, and a reflectance there can only darken a
 		# frame that is already lit — the fault the deleted fog recorded and this volume repeated.
-		var radiance: Variant = volume.material.get_shader_parameter("cloud_radiance")
-		h.check(radiance is Vector3 and (radiance as Vector3).length() > 0.001,
-			"and its LIT RADIANCE, not a reflectance (%s)" % str(radiance))
+		var in_scatter: Variant = volume.material.get_shader_parameter("cloud_radiance")
+		h.check(in_scatter is Vector3 and (in_scatter as Vector3).length() > 0.001,
+			"and its LIT RADIANCE, not a reflectance (%s)" % str(in_scatter))
 		# **The star's colour, which the engine never exposes** — it applies the temperature to everything it lights and
 		# gives nothing back, so an `unshaded` medium beside a lit deck draws neutral-white where the deck is warm.
 		var star: Variant = volume.material.get_shader_parameter("star_colour")

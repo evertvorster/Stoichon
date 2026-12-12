@@ -21,7 +21,9 @@ extends MeshInstance3D
 
 const SHADER := preload("res://addons/stoichon/atmosphere/cloud_volume.gdshader")
 
-const RADIAL_SEGMENTS := 32
+## **A bounding volume, not a surface** — its shading is a march, so the only job of these triangles is to contain
+## the ray. Sixteen segments is round enough that no silhouette shows and a quarter of the vertices 32 would cost.
+const RADIAL_SEGMENTS := 16
 ## The march's step count until a measurement asks for another. Small on purpose: this is the affordable regime.
 const DEFAULT_STEPS := 12
 ## **How big one billow is, in metres** — the third axis, sampled at the point rather than the direction. In metres the

@@ -135,8 +135,14 @@ func _test_the_volume_is_visible_inside_its_slab(h, root: Node) -> void:
 	h.check(volume != null, "Titan's deck has a volume")
 	if volume == null:
 		return
-	h.check(volume.material.get_shader_parameter("softness") != null,
-		"and its edge softness, which `apply_cloud_map` does not carry")
+	# **Its own ramp, wider than the deck's** — the ramp is what the ray's jitter crosses, and at the deck's 0.05 a
+	# one-step shift takes a sample from no-cloud to cloud, which is the hard dot.
+	var softness := float(volume.material.get_shader_parameter("softness"))
+	h.check_near(softness, StoichonCloudVolume.SOFTNESS,
+		"and its own coverage ramp, which `apply_cloud_map` does not carry (%.2f)" % softness, 1.0e-6)
+	h.check(softness > StoichonBodyRenderer.DECK_SOFTNESS,
+		"wider than the deck's, which is what stops the jitter flipping coverage (%.2f > %.2f)"
+			% [softness, StoichonBodyRenderer.DECK_SOFTNESS])
 	# **The five things that make a `MeshInstance3D` not draw at all**, none of which the other checks touch. A node
 	# that is out of the tree, on no layer, or carrying an empty mesh submits nothing — and nothing is exactly what a
 	# red diagnostic showed, so these are the suspects that remain.

@@ -211,6 +211,13 @@ func build(body: StoichonSceneBody, materials: StoichonMaterialTable, light: Vec
 		# turns that into the hard dots. (The volume's colour is `cloud_radiance`, a lit radiance in the frame's
 		# currency; `cloud_color` is the deck's reflectance and the volume does not read it.)
 		deck.volume.material.set_shader_parameter("softness", StoichonCloudVolume.SOFTNESS)
+		# **The third axis, sized by the layer itself.** A billow is a fraction of this deck's own depth, and how hard
+		# it erodes follows from how opaque the deck is — so a thin cirrus sheet stays fine and feathery while a thick
+		# cumulus reads as lumps. Both are the deck's derived numbers, not look constants.
+		deck.volume.material.set_shader_parameter("detail_scale",
+			StoichonCloudVolume.detail_scale_for(deck.thickness))
+		deck.volume.material.set_shader_parameter("detail_strength",
+			StoichonCloudVolume.detail_strength_for(deck.tau))
 		# **The air's optics, through the same publisher the ground and the decks get** — so the air that reddens a
 		# cloud's light is one set of numbers across the whole body. The altitude is the shader's own business, since a
 		# sample's height changes along the ray; `apply_air` writes a 0 here that the volume does not read.

@@ -26,14 +26,25 @@ const SHADER := preload("res://addons/stoichon/atmosphere/cloud_volume.gdshader"
 const RADIAL_SEGMENTS := 16
 ## The march's step count until a measurement asks for another. Small on purpose: this is the affordable regime.
 const DEFAULT_STEPS := 12
-## **How big one billow is, in metres** — the third axis, sampled at the point rather than the direction. In metres the
-## number means something: 300 m is a cumulus-sized lump on a deck a kilometre deep, and the generator's feature is
-## made this wide by `frequency = 1/scale`.
-const DETAIL_SCALE := 300.0
-## **How hard the 3D detail erodes the coverage.** Zero is exactly the picture before the detail term existed, which is
-## what makes the change diffable; the shader's `covered` ramp does the shaping, so this is an amount of erode and not
-## a brightness.
+## **A billow is a fraction of the deck's own DEPTH, in metres, not one global number.**
+##
+## Convective cells have an aspect ratio near 1, so a layer's depth is the scale its structures are built at — and
+## `thickness` is derived from the condensate's own `(R/L)·T_base²/Γ` capped by the tropopause, so it differs by
+## material and by temperature already. That is the variation Evert asked for: *"the billowing is all the same size,
+## and I think that should be able to vary, at least depending on something we can derive."*
+##
+## **The fraction is anchored so the CIRRUS keeps exactly what it has.** Earth's ice deck is 778 m and draws at 300 m
+## today, and Evert's verdict on it is that the cirrus is already right: *"cirrus is more feathery, which is what we
+## have here."* So 300 / 778, and the cumulus beneath it gets 617 m — bigger lumps — from the same rule.
+const DETAIL_ASPECT := 0.385
+## Below this a billow is finer than one step of the march can say anything about.
+const DETAIL_SCALE_MIN := 150.0
+## **How hard the detail erodes, at the two ends.** A layer you can see INTO shows its interior, so its structure is
+## fine and faint; an opaque layer shows only its surface, where the lumps are. Evert, on the difference:
+## *"cumulus is more of a billowy layer with faint feathery outlines."* The low end is the value every layer had before
+## this, so a thin translucent sheet is unchanged.
 const DETAIL_STRENGTH := 0.35
+const DETAIL_STRENGTH_MAX := 0.85
 ## One seed for every volume: the structure must be the same cloud from either side of it.
 const DETAIL_SEED := 0
 ## **The coverage ramp's width, and it is deliberately NOT the deck's.** `cloud_covered` is a `smoothstep` of width
@@ -74,11 +85,9 @@ static func of(deck: StoichonSceneBody.Deck) -> StoichonCloudVolume:
 	volume.material_override = volume.material
 	volume.visible = false
 	volume.material.set_shader_parameter("steps", DEFAULT_STEPS)
-	# **The third axis, published here so it is tuned in one place.** A shader's declared default is invisible to a
-	# material that never set it — `get_shader_parameter` returns null — so the host owns the value and the shader
-	# carries only a fallback.
-	volume.material.set_shader_parameter("detail_scale", DETAIL_SCALE)
-	volume.material.set_shader_parameter("detail_strength", DETAIL_STRENGTH)
+	# **One seed for every layer**: the structure must be the same cloud from either side of it. The SIZE and the erode
+	# strength are per layer and are published by `decks.gd::build`, the only place that knows the deck's thickness and
+	# its optical depth.
 	volume.material.set_shader_parameter("detail_seed", DETAIL_SEED)
 	return volume
 
@@ -113,6 +122,20 @@ func publish(eye: Vector3, approach: float) -> void:
 	position = eye
 	material.set_shader_parameter("volume_centre", eye)
 	material.set_shader_parameter("approach", clampf(approach, 0.0, 1.0))
+
+
+## **A billow's size in metres, from the deck's own depth** — see `DETAIL_ASPECT`.
+static func detail_scale_for(thickness: float) -> float:
+	return maxf(thickness * DETAIL_ASPECT, DETAIL_SCALE_MIN)
+
+
+## **How hard the detail erodes, from how opaque the deck is.** `1 − e^{−τ}` is the fraction of the column it hides: a
+## translucent sheet keeps the low end and stays feathery, an opaque deck climbs toward `DETAIL_STRENGTH_MAX` and
+## reads as lumps with feathered edges — the erosion is already scaled by `1 − solid`, so it bites where the cloud is
+## thin and leaves the core alone.
+static func detail_strength_for(tau: float) -> float:
+	var hides := 1.0 - exp(-maxf(tau, 0.0))
+	return DETAIL_STRENGTH + (DETAIL_STRENGTH_MAX - DETAIL_STRENGTH) * hides
 
 
 ## **The cloud's LIT RADIANCE in the frame's own currency** — `albedo · gain · sun_intensity / π`, a Lambertian of

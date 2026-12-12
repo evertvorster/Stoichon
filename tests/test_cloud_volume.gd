@@ -279,11 +279,14 @@ func _test_the_volume_draws_where_the_deck_has_given_up(h, root: Node) -> void:
 		var radiance: Variant = volume.material.get_shader_parameter("cloud_radiance")
 		h.check(radiance is Vector3 and (radiance as Vector3).length() > 0.01,
 			"with a lit radiance that is not black (%s)" % str(radiance))
-		# The third axis: a billow size in metres and a strength that is on.
+		# The third axis: a billow size in metres and a strength that is on — both derived from THIS deck.
 		var scale_m := float(volume.material.get_shader_parameter("detail_scale"))
-		h.check(scale_m > 0.0, "and a billow size in metres (%.0f)" % scale_m)
+		h.check_near(scale_m, StoichonCloudVolume.detail_scale_for(ice.thickness),
+			"and a billow size taken from the deck's own depth (%.0f m)" % scale_m, 0.5)
 		var strength := float(volume.material.get_shader_parameter("detail_strength"))
-		h.check(strength > 0.0 and strength <= 1.0, "with the 3D detail switched on (%.2f)" % strength)
+		h.check_near(strength, StoichonCloudVolume.detail_strength_for(ice.tau),
+			"with an erode strength taken from how opaque it is (%.2f)" % strength, 1.0e-6)
+		h.check(strength > 0.0 and strength <= 1.0, "and inside a usable range")
 		# **And the star**, published by the same call that publishes it to the ground and the decks — a volume that
 		# missed it would be lit by the shader's default instead of by the light the rest of the body has.
 		# **A radiance and not a reflectance.** `ALBEDO = radiance · lit`, and a reflectance there can only darken a
@@ -322,3 +325,40 @@ func run(h, root: Node) -> void:
 	_test_the_volume_stands_for_the_decks_own_slab(h, root)
 	_test_the_volume_is_visible_inside_its_slab(h, root)
 	_test_the_volume_draws_where_the_deck_has_given_up(h, root)
+	_test_the_scales_a_billow_could_come_from(h, root)
+
+
+## **The scales a billow could be derived from, printed per layer** — the instrument for choosing item 2.
+##
+## The 3D detail is one global 300 m today, which is why every cloud's lumps are the same size on every body. Three
+## candidates already exist in the model and all three differ per body and per material:
+##
+##   * the deck's own `thickness` — the condensate scale height, `(R/L)·T_base²/Γ`, capped by the tropopause;
+##   * the **eddy scale in metres** — `eddy_angular_scale × radius`, the size of the structures the weather map draws;
+##   * the **band scale in metres** — one circulation cell, `(π/2)/cells × radius`.
+##
+## Printed rather than asserted because it is a measurement, not a contract: the choice needs the numbers on every body
+## in Sol first, and the assertion that follows will pin whichever one is chosen.
+func _test_the_scales_a_billow_could_come_from(h, root: Node) -> void:
+	var scene := StoichonSystemScene.from_content(load("res://systems/sol.tres"))
+	if scene == null or scene.build(root) == null:
+		return
+	print("    ---   billow candidates, per body layer")
+	print("    ---   %-16s %6s %10s" % ["body", "deck", "thick m"])
+	for body in scene.bodies:
+		for deck in body.decks:
+			if deck.haze or deck.thickness <= 0.0 or deck.morphology == null:
+				continue
+			var eddy := StoichonCloudField.feature_angle(deck.morphology) * body.radius
+			var band := 0.0
+			if deck.morphology.cells > 0.0:
+				band = (PI * 0.5) / deck.morphology.cells * body.radius
+			h.check(deck.thickness > 0.0 and eddy > 0.0,
+				"%s#%d has a thickness and an eddy scale" % [body.id, deck.index])
+			print("    ---   %-16s %6d %10.0f   billow %6.0f m   erode %.2f" % [
+				body.id, deck.index, deck.thickness,
+				StoichonCloudVolume.detail_scale_for(deck.thickness),
+				StoichonCloudVolume.detail_strength_for(deck.tau)
+			])
+	root.remove_child(scene.container)
+	scene.container.free()

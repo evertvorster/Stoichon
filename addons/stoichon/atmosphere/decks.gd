@@ -319,6 +319,22 @@ func update(
 			body.id, deck.index, body.radius, deck.coverage, distance, deck.morphology,
 			deck.tau
 		)
+		# **The volume's brightness, before the early-out and NOT after it.** `sun_intensity` falls with the square of
+		# the distance to the star, so a cloud lit at Neptune's distance is wrong at Mercury's — and this value used to
+		# be written below the `published_width` check, which fires on every frame where the map did not get bigger. The
+		# cloud therefore kept whatever brightness it had when the map last refined, for as long as the map took to
+		# refine again. Evert, 2026-12-13, on the review: the stale value is wrong output, not a wish.
+		#
+		# `opacity_mean_of` answers 1.0 where there is no map, which is exactly the `mean` the haze and veil paths
+		# publish with — so hoisting this to one call above the branches is equivalent for all three.
+		if deck.volume != null:
+			var lit_gain := StoichonBodyRenderer.cloud_gain(
+				deck.albedo, deck.palette, maps.opacity_mean_of(body.id, deck.index)
+			)
+			deck.volume.material.set_shader_parameter("cloud_radiance",
+				StoichonCloudVolume.lit_radiance(
+					deck.palette, lit_gain.value, float(body.air.get("sun_intensity", 0.0))
+				))
 		var width := maps.width_of(body.id, deck.index)
 		if width == deck.published_width:
 			continue
@@ -346,14 +362,6 @@ func update(
 			# `threshold = 0` and the whole disc is cloud — the recipe's rule, and the reason a hazy world
 			# reads as a shroud rather than as an absent deck.
 			var veil := StoichonBodyRenderer.cloud_gain(deck.albedo, deck.palette, 1.0)
-			# **A RADIANCE, not a reflectance** — see `StoichonCloudVolume.lit_radiance`. An in-scatter built from a
-			# reflectance can only darken a frame that is already lit, and a thick cloud's interior then goes black
-			# instead of white.
-			if deck.volume != null:
-				deck.volume.material.set_shader_parameter("cloud_radiance",
-					StoichonCloudVolume.lit_radiance(
-						deck.palette, veil.value, float(body.air.get("sun_intensity", 0.0))
-					))
 			for target: Material in targets:
 				StoichonBodyRenderer.apply_cloud_map(
 					target, StoichonBodyRenderer.white_texel(), 0, 0.0, veil.value, deck.coverage,
@@ -369,13 +377,6 @@ func update(
 		var mean := maps.opacity_mean_of(body.id, deck.index)
 		var gain := StoichonBodyRenderer.cloud_gain(deck.albedo, deck.palette, mean)
 		var threshold := maps.threshold_of(body.id, deck.index)
-		# **The volume's in-scatter is a RADIANCE, so it is published beside the map** — the same gain, the same
-		# palette, and the scene's own illuminance. `StoichonCloudVolume.lit_radiance` carries the why.
-		if deck.volume != null:
-			deck.volume.material.set_shader_parameter("cloud_radiance",
-				StoichonCloudVolume.lit_radiance(
-					deck.palette, gain.value, float(body.air.get("sun_intensity", 0.0))
-				))
 		for target: Material in targets:
 			StoichonBodyRenderer.apply_cloud_map(
 				target, texture, width, threshold, gain.value, 1.0, deck.tau

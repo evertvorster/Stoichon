@@ -28,14 +28,10 @@ const RADIAL_SEGMENTS := 32
 ## the budget: *"at 2.5k resolution, I see a little frame rate drop, at HD its barely perceptible."* Twelve was the
 ## count with jitter doing the smoothing; twenty without it.
 const DEFAULT_STEPS := 20
-## **How big one billow is, in metres** — the third axis, sampled at the point rather than the direction.
-##
-## **It has to be RESOLVABLE by the march**, which is what sets the size rather than taste. The samples are `dt` apart,
-## and `dt` is the ball's diameter over the step count — 279 m at 20 steps on Earth's water deck — so a feature has to
-## be four steps across before the generator will keep it. At 300 m the billows were at Nyquist: aliased, and as the
-## eye moved the sample set slid through the noise and the cloud boiled frame to frame. At 1200 m the octaves that
-## cannot be resolved (300 m and below) are dropped by the filter and the two that can carry the structure.
-const DETAIL_SCALE := 1200.0
+## **How big one billow is, in metres** — the third axis, sampled at the point rather than the direction. In metres the
+## number means something: 300 m is a cumulus-sized lump on a deck a kilometre deep, and the generator's feature is
+## made this wide by `frequency = 1/scale`.
+const DETAIL_SCALE := 300.0
 ## **How hard the 3D detail erodes the coverage.** Zero is exactly the picture before the detail term existed, which is
 ## what makes the change diffable; the shader's `covered` ramp does the shaping, so this is an amount of erode and not
 ## a brightness.

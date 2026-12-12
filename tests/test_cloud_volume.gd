@@ -292,6 +292,22 @@ func _test_the_volume_draws_where_the_deck_has_given_up(h, root: Node) -> void:
 		var radiance: Variant = volume.material.get_shader_parameter("cloud_radiance")
 		h.check(radiance is Vector3 and (radiance as Vector3).length() > 0.001,
 			"and its LIT RADIANCE, not a reflectance (%s)" % str(radiance))
+		# **The star's colour, which the engine never exposes** — it applies the temperature to everything it lights and
+		# gives nothing back, so an `unshaded` medium beside a lit deck draws neutral-white where the deck is warm.
+		var star: Variant = volume.material.get_shader_parameter("star_colour")
+		h.check(star is Vector3, "and the star's own colour (%s)" % str(star))
+		if star is Vector3:
+			var star_rgb := star as Vector3
+			# A blackbody is not grey: red and blue differ. (A `Vector3` has `.x/.y/.z` — there is no colour accessor.)
+			h.check(not is_equal_approx(star_rgb.x, star_rgb.z),
+				"which is a blackbody and not a neutral grey (%s)" % str(star_rgb))
+		# **The air's optics, from the same publisher the decks get** — the air between the star and a LOW cloud is what
+		# reddens its light, and it is the reason a cumulus is creamy where a cirrus is white. Same star, different
+		# column.
+		h.check(volume.material.get_shader_parameter("air_rayleigh") != null,
+			"and the air's own optics, so its light is scattered on the way in")
+		h.check(float(volume.material.get_shader_parameter("planet_radius")) > 0.0,
+			"and the radius a sample's altitude is measured from")
 		var sun: Variant = volume.material.get_shader_parameter("body_sun")
 		h.check(sun is Vector3 and (sun as Vector3).length() > 0.5,
 			"and the star's own direction (%s)" % str(sun))

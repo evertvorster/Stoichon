@@ -25,6 +25,10 @@ const LUMINOUS_EFFICACY := 94.0
 ## and 30x too large at Neptune.
 
 var luminosity: float = 0.0
+## **The star's own colour, LINEAR**, from its effective temperature. Godot turns the temperature into a spectrum for
+## everything it lights, but it never gives the colour back — and an `unshaded` shader that has to light itself, like
+## the cloud volume, needs it. Without it that volume draws a cloud neutral-white beside a deck the engine has warmed.
+var colour := Color.WHITE
 ## The star's own radius in metres, so its angular size can be derived at whatever distance the
 ## observer happens to be.
 var radius: float = 0.0
@@ -34,6 +38,7 @@ var light: DirectionalLight3D
 func create(parent: Node, star_luminosity: float, temperature: float, star_radius: float) -> DirectionalLight3D:
 	luminosity = star_luminosity
 	radius = star_radius
+	colour = StoichonStarModel.color(temperature if temperature > 0.0 else 6500.0)
 	light = DirectionalLight3D.new()
 	light.name = "StarLight"
 	# The temperature is handed to Godot rather than a colour being computed here: Godot already

@@ -1546,6 +1546,13 @@ func _publish_body_frame(
 		StoichonBodyRenderer.face_surface_star(material, sun_model, star_angle, eye_radii, pixel_angle)
 	# **Each deck's eye is divided by ITS OWN radius** — `eye_radius < 1` is the test for being inside that
 	# deck's sphere, and the deck's points sit at `radius + height`, not at the body's radius.
+	# **The STAR's colour to the volumes**, which are the only thing here that lights itself: everything else is lit by
+	# the engine's light, and the engine applies the temperature without exposing it. Same star, same hue.
+	if star_light != null:
+		var star_rgb := Vector3(star_light.colour.r, star_light.colour.g, star_light.colour.b)
+		for deck in body.decks:
+			if deck.volume != null:
+				deck.volume.material.set_shader_parameter("star_colour", star_rgb)
 	for deck in body.decks:
 		StoichonBodyRenderer.face_deck(
 			deck.material, eye_model / maxf(body.radius + deck.height, 1.0)

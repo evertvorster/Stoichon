@@ -32,15 +32,23 @@ render_mode blend_premul_alpha, cull_front, depth_draw_never, depth_test_disable
 // eddies do, evaluated at a POINT in metres instead of at a direction. No new noise system, and it declares no
 // `shared` memory, which is what makes it legal in a fragment shader at all.
 #include "res://addons/stoichon/system/model/noise.gdshaderinc"
+// **The air between the star and the sample**, from the same `air_optics` law the deck, the shell and the surface
+// compile — and it DECLARES `body_sun` and the `air_*` uniforms, so this file must not declare them too.
+//
+// **This is what colours a low cloud and not a high one.** Evert, 2026-12-12: *"Its the same damn star, the lower
+// clouds are colored by the scattering of light in the atmosphere."* A cumulus at 1.5 km is seen through far more air
+// than a cirrus at 7.7 km, so its light arrives reddened and attenuated and it reads creamy; the cirrus, above most of
+// the column, reads white. A single star colour cannot express that — the depth of the air is what does.
+#include "res://addons/stoichon/render/star_transmission.gdshaderinc"
 
 // **How big one billow is, in metres**, and **how hard it erodes the coverage**. Zero strength is exactly the
 // picture before the detail term existed, which is what makes the change diffable.
 uniform float detail_scale = 300.0;
 uniform float detail_strength : hint_range(0.0, 1.0) = 0.35;
 uniform int detail_seed = 0;
-// **Where the star is, in the body's frame** — published every frame by `face_surface_star`, the same number the
-// deck, the shell and the surface get, so the light inside the cloud and the light on it cannot disagree.
-uniform vec3 body_sun = vec3(0.0, 1.0, 0.0);
+// The body's own radius, so a sample's altitude is `length(p) - planet_radius` — the input the air's law needs and
+// the only thing here the `air_*` set does not already carry.
+uniform float planet_radius = 1.0;
 // Steps along the star's ray, per step of the view ray. Four is the cheapest that shows a cloud's own shadow;
 // the light is low-frequency by nature and does not want the density's resolution.
 const int LIGHT_STEPS = 4;
@@ -77,6 +85,11 @@ uniform vec3 cloud_color = vec3(1.0);
 // So the host publishes `albedo · gain · sun_intensity / π` — a Lambertian of that albedo under that illuminance —
 // and the sun's transmittance MODULATES it for shape rather than gating it to nothing.
 uniform vec3 cloud_radiance = vec3(1.0);
+// **The star's own colour**, linear, the same spectrum the engine lights the deck with. `cloud_radiance` is a scalar
+// illuminance, so without this the medium is neutral by construction while the deck beside it is warm — Evert,
+// 2026-12-12: *"Columbus clouds are creamy, and here they show up white."* The Sun's own colour is
+// (1.0, 0.896, 0.796) linear, and that is the cream.
+uniform vec3 star_colour = vec3(1.0);
 uniform float ramp_gain : hint_range(0.0, 1.0) = 1.0;
 
 // **The slab, in the body's model space, in metres** — the deck's own `radius + height` and `+ thickness`, so the
@@ -275,7 +288,15 @@ void fragment() {
 			// **The in-scatter is the cloud's LIT RADIANCE, shaped by where the star gets to.** `lit` runs from
 			// `SUN_SHAPE_FLOOR` deep inside to 1 at a sunlit edge, so the interior is bright fog with a little
 			// directional variation and the edges are brighter still — rather than an interior that goes black.
-			inscatter += transmittance * (1.0 - step_transmittance) * cloud_radiance * lit;
+			// **And the air's own transmittance from the sample to the star** — per channel, from the shared law. This is
+			// the whole of why a low cloud is creamy and a high one is white: the same star, a different depth of air.
+			vec3 air_through = star_air_transmittance(
+				p, body_sun, length(p) - planet_radius, planet_radius
+			);
+			inscatter += (
+				transmittance * (1.0 - step_transmittance)
+				* cloud_radiance * star_colour * air_through * lit
+			);
 			transmittance *= step_transmittance;
 			// A real early-out: past this there is nothing left to see and every step still costs a fetch.
 			if (transmittance < 0.01) {

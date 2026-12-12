@@ -80,6 +80,8 @@ func set_slab(body_radius: float, deck: StoichonSceneBody.Deck, window_radius: f
 	material.set_shader_parameter("base_radius", body_radius + deck.height)
 	material.set_shader_parameter("top_radius", body_radius + deck.height + deck.thickness)
 	material.set_shader_parameter("window_radius", window_radius)
+	# The sample's altitude is `length(p) - planet_radius`, which is what the air's law takes.
+	material.set_shader_parameter("planet_radius", body_radius)
 	# **The mesh is a unit sphere and the SHADER is what makes it a kilometre wide**, so the engine's own bounds are two
 	# metres across and its frustum test would be about a box at the eye rather than about the ball. `custom_aabb` is
 	# the declaration that this instance draws where its vertices are told to, not where its mesh says.

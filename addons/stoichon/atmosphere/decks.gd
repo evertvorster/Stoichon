@@ -211,6 +211,10 @@ func build(body: StoichonSceneBody, materials: StoichonMaterialTable, light: Vec
 		# A volume that missed them would draw WHITE and hard-edged — a declared default is a rendering path.
 		deck.volume.material.set_shader_parameter("cloud_color", deck.palette.srgb_to_linear())
 		deck.volume.material.set_shader_parameter("softness", StoichonBodyRenderer.DECK_SOFTNESS)
+		# **The air's optics, through the same publisher the ground and the decks get** — so the air that reddens a
+		# cloud's light is one set of numbers across the whole body. The altitude is the shader's own business, since a
+		# sample's height changes along the ray; `apply_air` writes a 0 here that the volume does not read.
+		StoichonBodyRenderer.apply_air(deck.volume.material, body.air, 0.0)
 		body.node.add_child(deck.volume)
 
 

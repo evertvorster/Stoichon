@@ -184,27 +184,26 @@ func build(body: StoichonSceneBody, materials: StoichonMaterialTable, light: Vec
 	# is built AFTER the stack it sits on, so the append order is not that order.
 	body.decks.sort_custom(func(a: StoichonSceneBody.Deck, b: StoichonSceneBody.Deck) -> bool:
 		return a.height > b.height)
-	# **The lowest deck gets the volume**, and only if it is a slab at all. A haze states `thickness` 0 by design
-	# (`_haze_level`), so there is nothing for a medium to fill; and the lowest deck is the one a landing passes
-	# through, which is the case the volume exists for. `shortcut: one volume per body, on the lowest deck — a
-	# second one for an upper deck costs another march and can wait for a flight that needs it`.
-	if not body.decks.is_empty():
-		var lowest: StoichonSceneBody.Deck = body.decks[body.decks.size() - 1]
-		if not lowest.haze and lowest.thickness > 0.0:
-			lowest.volume = StoichonCloudVolume.of(lowest)
-			# **The prism's reach is the deck's own `near_range`** — the distance over which a ray through this slab
-			# accumulates one optical depth, which is exactly the distance at which the shell has stopped being a
-			# surface. Derived rather than picked, and the same number the handover ramps over, so the volume covers
-			# precisely the ground the shell gave up. Whether it is *affordable* is what the sweep is for.
-			lowest.volume.set_slab(
-				body.radius, lowest, StoichonDeckStack.fade_range(lowest.thickness, lowest.tau)
-			)
-			# **The two constants `apply_cloud_map` does not carry.** It publishes the map, the threshold, the gain and the
-			# optical depth; the hue and the edge softness are set once, by `deck_material`, on the deck's own material.
-			# A volume that missed them would draw WHITE and hard-edged — a declared default is a rendering path.
-			lowest.volume.material.set_shader_parameter("cloud_color", lowest.palette.srgb_to_linear())
-			lowest.volume.material.set_shader_parameter("softness", StoichonBodyRenderer.DECK_SOFTNESS)
-			body.node.add_child(lowest.volume)
+	# **One volume per deck.** Evert, 2026-12-12: *"there should be one volume in each cloud deck."* A haze states
+	# `thickness` 0 by design (`_haze_level`), so there is nothing for a medium to fill and it is skipped.
+	#
+	# **The prism's reach is the deck's own `near_range`** — the distance over which a ray through this slab
+	# accumulates one optical depth, which is exactly the distance at which the shell has stopped being a surface.
+	# Derived rather than picked, and the same number the deck's near fade already uses, so each volume covers
+	# precisely the ground its shell gave up.
+	for deck in body.decks:
+		if deck.haze or deck.thickness <= 0.0:
+			continue
+		deck.volume = StoichonCloudVolume.of(deck)
+		deck.volume.set_slab(
+			body.radius, deck, StoichonDeckStack.fade_range(deck.thickness, deck.tau)
+		)
+		# **The two constants `apply_cloud_map` does not carry.** It publishes the map, the threshold, the gain and the
+		# optical depth; the hue and the edge softness are set once, by `deck_material`, on the deck's own material.
+		# A volume that missed them would draw WHITE and hard-edged — a declared default is a rendering path.
+		deck.volume.material.set_shader_parameter("cloud_color", deck.palette.srgb_to_linear())
+		deck.volume.material.set_shader_parameter("softness", StoichonBodyRenderer.DECK_SOFTNESS)
+		body.node.add_child(deck.volume)
 
 
 ## **Where a HAZE sits: the top of the highest deck in the stack.**

@@ -28,6 +28,11 @@ render_mode blend_premul_alpha, cull_front, depth_draw_never, depth_test_disable
 
 #include "res://addons/stoichon/render/cloud_coverage.gdshaderinc"
 
+// **DIAGNOSTIC RED — at Evert's request, 2026-12-12.** The fragment writes an opaque red that depends on nothing the
+// march computes, so a picture of red proves the draw is submitted and rasterised, and no picture proves it is not.
+// Delete this define (and the `#ifdef` block in `fragment`) on the flight that answers the question.
+#define VOLUME_DIAGNOSTIC_RED
+
 // The same uniform names, and the same publisher (`StoichonBodyRenderer.apply_cloud_map`), as the deck — so the two
 // draw one field with one set of numbers. The declared defaults are a rendering path, not a placeholder, so they
 // match the host's constants and `tests/test_cloud_volume.gd` pins them against the shader source.
@@ -73,6 +78,10 @@ float volume_hash(vec2 p) {
 }
 
 void fragment() {
+#ifdef VOLUME_DIAGNOSTIC_RED
+	ALBEDO = vec3(1.0, 0.0, 0.0);
+	ALPHA = 1.0;
+#else
 	vec3 to_far = v_offset - eye_offset;
 	float far = length(to_far);
 	if (far > 1.0) {
@@ -141,4 +150,5 @@ void fragment() {
 		ALBEDO = inscatter;
 		ALPHA = 1.0 - transmittance;
 	}
+#endif
 }

@@ -74,24 +74,32 @@ func _test_the_volume_stands_for_the_decks_own_slab(h, root: Node) -> void:
 		h.check(body != null and not body.decks.is_empty(), "%s has a stack" % id)
 		if body == null or body.decks.is_empty():
 			continue
-		var lowest: StoichonSceneBody.Deck = body.decks[body.decks.size() - 1]
-		var volume: StoichonCloudVolume = lowest.volume
-		h.check(volume != null, "and its lowest deck has a volume (%s)" % id)
-		if volume == null:
-			continue
-		# **One deck, one slab**: the deck's own derived numbers, and not a second set that could drift.
-		h.check_near(float(volume.material.get_shader_parameter("base_radius")),
-			body.radius + lowest.height, "the volume's base is the deck's base (%s)" % id, 0.5)
-		h.check_near(float(volume.material.get_shader_parameter("top_radius")),
-			body.radius + lowest.height + lowest.thickness, "and its top is the deck's top (%s)" % id, 0.5)
-		h.check_near(float(volume.material.get_shader_parameter("span")),
-			lowest.thickness, "and the march spans its thickness (%s)" % id, 0.5)
-		# **The prism's reach is derived, not chosen**: it is the deck's own `near_range`, so the volume covers exactly
-		# the ground the shell gave up. A literal here would be a second answer to a question already answered.
-		h.check_near(float(volume.material.get_shader_parameter("window_radius")),
-			StoichonDeckStack.fade_range(lowest.thickness, lowest.tau),
-			"and its reach is the deck's own near range (%s)" % id, 0.5)
-		h.check(not volume.visible, "and it starts off, because nothing is near it yet (%s)" % id)
+		# **Every deck that is a SLAB has its own volume.** Evert, 2026-12-12: *"there should be one volume in each
+		# cloud deck."* A haze states `thickness` 0 by design, so it has nothing for a medium to fill.
+		for deck in body.decks:
+			if deck.haze or deck.thickness <= 0.0:
+				h.check(deck.volume == null, "no volume for a deck with no slab (%s#%d)" % [id, deck.index])
+				continue
+			var volume: StoichonCloudVolume = deck.volume
+			h.check(volume != null, "and deck %d of %s has a volume" % [deck.index, id])
+			if volume == null:
+				continue
+			# **One deck, one slab**: the deck's own derived numbers, and not a second set that could drift.
+			h.check_near(float(volume.material.get_shader_parameter("base_radius")),
+				body.radius + deck.height,
+				"the volume's base is the deck's base (%s#%d)" % [id, deck.index], 0.5)
+			h.check_near(float(volume.material.get_shader_parameter("top_radius")),
+				body.radius + deck.height + deck.thickness,
+				"and its top is the deck's top (%s#%d)" % [id, deck.index], 0.5)
+			h.check_near(float(volume.material.get_shader_parameter("span")),
+				deck.thickness, "and the march spans its thickness (%s#%d)" % [id, deck.index], 0.5)
+			# **The prism's reach is derived, not chosen**: it is the deck's own `near_range`, so the volume covers
+			# exactly the ground the shell gave up. A literal would be a second answer to a question answered.
+			h.check_near(float(volume.material.get_shader_parameter("window_radius")),
+				StoichonDeckStack.fade_range(deck.thickness, deck.tau),
+				"and its reach is the deck's own near range (%s#%d)" % [id, deck.index], 0.5)
+			h.check(not volume.visible,
+				"and it starts off, because nothing is near it yet (%s#%d)" % [id, deck.index])
 	# **A haze has no slab to fill** and states `thickness` 0 by design, so it gets no volume — Jupiter's white zones
 	# are the case in this system.
 	var hazy := false

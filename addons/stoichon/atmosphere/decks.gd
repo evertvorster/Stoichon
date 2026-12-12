@@ -195,11 +195,16 @@ func build(body: StoichonSceneBody, materials: StoichonMaterialTable, light: Vec
 		if deck.haze or deck.thickness <= 0.0:
 			continue
 		deck.volume = StoichonCloudVolume.of(deck)
-		# **Twice the deck's near range**: full strength across the whole hollowed ball, then a second `near_range` of
-		# falloff beyond it. Evert, 2026-12-12: *"let the volume extend further than the hole… full strength till where
-		# the fade-in of the vertex shader stops, and then fade out over the same distance again."*
+		# **FOUR times the deck's near range** — and `near_range` is exactly ONE optical depth (`fade_range` is
+		# `thickness / tau`), which is the number that decides how foggy this looks. At two, a ray through the ball
+		# crossed two e-foldings and the middle of the cloud came out at T = 0.47: half the frame passed through it and
+		# the cloud behind was plainly visible. At four the same ray is 4,180 m and the same mid-cloud sample is
+		# **T = 0.05** — opaque at the base (0.005), still see-through at the top (0.55), which is the gradient Evert
+		# described: *"when the cloud is really thick… as I go down into the cloud, that fades away, which is correct,
+		# but its as if everything is still clear."* The plateau runs to half of it, so full strength still covers the
+		# whole hollowed ball and the falloff gives the rest.
 		deck.volume.set_slab(
-			body.radius, deck, 2.0 * StoichonDeckStack.fade_range(deck.thickness, deck.tau)
+			body.radius, deck, 4.0 * StoichonDeckStack.fade_range(deck.thickness, deck.tau)
 		)
 		# **The two constants `apply_cloud_map` does not carry.** It publishes the map, the threshold, the gain and the
 		# optical depth; the hue and the edge softness are set once, by `deck_material`, on the deck's own material.

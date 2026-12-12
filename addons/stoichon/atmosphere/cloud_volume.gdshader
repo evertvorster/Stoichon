@@ -140,12 +140,19 @@ void fragment() {
 			// **The vertical profile**: nothing outside the slab, and inside it a ramp that is sharp at the base and
 			// soft at the top — the shape a convective deck has from the side. `shortcut: a skewed smoothstep, not
 			// the buoyancy profile from N — the derived term replaces this one function when the seam is proven`.
-			// **Dense at the BASE and thinning upward.** Evert, 2026-12-12: *"the clouds should be much more dense at
-			// the bottom and thin out towards the top."* A deck is densest at its condensation level — which is why a
-			// cumulus has a flat, hard base and a soft top — and squared so the upper half carries very little.
+			// **Dense at the BASE and thinning linearly upward, with a HARD base.** Evert, 2026-12-12: *"the clouds
+			// should be much more dense at the bottom and thin out towards the top."* A deck is densest at its
+			// condensation level, which is why a cloud has a flat, hard base — so there is no ramp at the bottom, just
+			// a step where the medium begins.
+			//
+			// **Linear, not squared.** The squared falloff was twice the shape asked for and it cost the cloud its
+			// opacity: its mean over the slab is 1/3 rather than 1/2, and at mid-height it is 0.25 against 0.5 — so a
+			// ray through the middle of the deck accumulated τ = 0.75 where it should have had 1.5, and half the frame
+			// passed straight through. Evert: *"its as if everything is still clear, and I can see the clouds and
+			// everything behind the volume."* `step()` and not a `smoothstep` ramp, because the base of a cloud is an
+			// edge and not a gradient.
 			float altitude = (length(p) - base_radius) / thickness;
-			float thinning = max(1.0 - altitude, 0.0);
-			float profile = smoothstep(0.0, 0.05, altitude) * thinning * thinning;
+			float profile = max(1.0 - altitude, 0.0) * step(0.0, altitude);
 			if (profile <= 0.0) {
 				continue;
 			}
@@ -225,8 +232,7 @@ void fragment() {
 			for (int ray_step = 1; ray_step <= LIGHT_STEPS; ray_step++) {
 				vec3 q = p + body_sun * (light_dt * float(ray_step));
 				float q_altitude = (length(q) - base_radius) / thickness;
-				float q_thinning = max(1.0 - q_altitude, 0.0);
-				float q_profile = smoothstep(0.0, 0.05, q_altitude) * q_thinning * q_thinning;
+				float q_profile = max(1.0 - q_altitude, 0.0) * step(0.0, q_altitude);
 				if (q_profile <= 0.0) {
 					break;
 				}

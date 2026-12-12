@@ -942,12 +942,7 @@ the farthest band first, the nearest last. Inside a band, with `n` the body's ow
 is handed that cloud as they fade, so nothing may be interleaved between them. `StoichonCloudVolume` is the near
 regime: a prism through one deck's slab, a few kilometres across, around the observer.
 
-**And the handover between them is optical depth, not alpha.** The deck keeps `τ · (1 − weight)` (`tau_share`, a
-uniform on `body_deck.gdshader`) and the volume marches `τ · weight`, so the two transmittances multiply back to
-`exp(−τ)` — the slab's own, exactly, at every weight. Scaling the *alpha* instead reads the same and is a hole: an
-opaque slab at T 0.05 came back 28 % transmissive half-way through, because `1 − (1 − e^{−τ})(1 − w)` is not
-`1 − e^{−τ(1−w)}`. `StoichonCloudVolume.composite_transmittance` is the law, and the suite asserts it to float
-noise.
+**And the volume is ENTIRELY local.** The deck takes no part in it: its near fade is per-fragment, so the near part of the shell hands over while the far cloud of the same layer keeps drawing. The volume is drawn after the deck and bounded by its own geometry, window and profile. **A global uniform cannot express a local fade** — the first version published `tau_share = 1 − weight` on the deck's material, and a material is one object for the whole sphere, so flying into a cloud faded the entire layer out.
 
 **A ring takes TWO slots, not one.** `StoichonRingView.set_priority(base)` writes the dust sheet at `base − 1` and
 the rocks at `base`, so the band has to reserve the pair. Reserving one put the sheet on the slot directly under the

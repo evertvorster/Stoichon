@@ -96,18 +96,3 @@ static func weight_at(distance_to_slab: float, near_range: float) -> float:
 	if near_range <= 0.0:
 		return 0.0
 	return 1.0 - smoothstep(0.0, near_range, maxf(distance_to_slab, 0.0))
-
-
-## **What the frame's transmittance through the cloud becomes during the handover**, given the slab's own and the
-## weight — the number the seam is judged on.
-##
-## **Optical depth is the currency**, and that is the whole of it. The deck draws `τ · (1 − w)`
-## (`body_deck.gdshader`'s `fade`) and the volume marches `τ · w`, so the two transmittances multiply to
-## `exp(−τ)` — the slab's own, exactly, at every weight rather than only at the ends.
-##
-## **Scaling the ALPHA instead is the trap, and it is a hole rather than an approximation.** `1 − (1 − e^{−τ})(1 − w)`
-## is not `1 − e^{−τ(1−w)}`: at `τ = 3` a half weight leaves an alpha of 0.475, i.e. a depth of 0.64 instead of 1.5,
-## so an opaque slab reads 28 % transmissive half-way through. Measured before the law was changed.
-static func composite_transmittance(slab_transmittance: float, weight: float) -> float:
-	var tau := -log(maxf(slab_transmittance, 1.0e-9))
-	return exp(-tau * (1.0 - weight)) * exp(-tau * weight)

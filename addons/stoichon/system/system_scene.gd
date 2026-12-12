@@ -1563,17 +1563,16 @@ func _publish_body_frame(
 	# them gets the same rule, which is the best a static depth sort can do. The decks' order against the AIR is
 	# untouched: this only ever ranges inside the band `DECK_PRIORITY_BASE - n … DECK_PRIORITY_BASE`.
 	var eye_radius := eye_model.length()
-	# **The volume, when the eye is near its slab.** The weight is the handover: 1 while the eye's radius is inside the
-	# slab, ramping to 0 over the deck's own `near_range` outside it — the same distance at which the shell has
-	# already gone see-through, so this asks the question the deck already asks rather than inventing a window.
+	# **The volume, when the eye is near its slab.** It is drawn AFTER the deck (its band slot is above the stack) and
+	# it is entirely local: the prism's own geometry, its own radial window and its own vertical profile bound it to a
+	# few kilometres around the eye. **The deck takes no part in this** — its near fade is per-fragment and already
+	# local, so the far cloud of the same layer keeps drawing while the near part hands over.
 	#
-	# **Neither mechanism may fade before the other is drawing.** Three flights went into a deck fade handed to a pass
-	# that was itself gated off inside the band: the cloud vanished between 1.5 and 3 km while both looked correct in
-	# isolation (`10-volumetrics-and-atmospheres.md` §9). Here both are on across the whole window — at `w = 1` the
-	# deck is faded but the volume is unconditionally drawing, and at `w = 0` the reverse.
-	#
-	# The deck's alpha is scaled through `veil`, the multiplier it already carries for exactly this kind of scaling,
-	# so the deck's own law is untouched.
+	# **The first version did make the deck take part**, by publishing a `tau_share` of `1 − weight` on its material —
+	# and a material is one object for the whole sphere, so flying into a cloud faded the ENTIRE layer out. Evert flew
+	# it: *"when I fly through the clouds, the entire layer fades out... its only the local part that should fade out,
+	# like before, and then volumetric shader should be drawn last, ie: over the far clouds."* A global uniform cannot
+	# express a local fade; the per-fragment fade already in the deck shader is the mechanism, and it stays untouched.
 	for deck in body.decks:
 		if deck.volume == null:
 			continue
@@ -1583,10 +1582,6 @@ func _publish_body_frame(
 		var weight := StoichonCloudVolume.weight_at(outside, near)
 		var centre := (eye_model / maxf(eye_radius, 1.0)) * (deck_base + deck.thickness * 0.5)
 		deck.volume.publish(centre, eye_model, weight)
-		# **The deck keeps `tau · (1 − weight)`, not `alpha · (1 − weight)`** — see the `fade` uniform's note. The alpha
-		# weight looks the same and is not: it crushes an opaque slab's depth, so the cloud goes clear in the middle of
-		# the handover rather than being handed over.
-		deck.material.set_shader_parameter("tau_share", 1.0 - weight)
 	for deck in body.decks:
 		var reach := absf(body.radius + deck.height - eye_radius)
 		var rank := 0

@@ -66,17 +66,6 @@ uniform float envelope_phase = 0.0;
 // the threshold. So the coverage comes in here and the result is a veil, which is the honest picture of a
 // hazy world rather than an absent one. 1.0 on a mapped deck.
 uniform float veil : hint_range(0.0, 1.0) = 1.0;
-// **How much of this layer's optical depth the deck is responsible for this frame** — 1 until a local volume takes
-// the cloud over, then ramping to 0 as that volume ramps in. **It scales the TAU and not the alpha**, and the
-// difference is not cosmetic: `1 − (1 − e^{−τ})(1 − w)` is not `1 − e^{−τ(1−w)}`, so an alpha weight crushes the
-// depth instead of transferring it — measured, a slab at T 0.05 read 0.28 transmissive half-way through the handover,
-// which is a hole in an opaque cloud. With the weight on the tau, the deck keeps `τ·(1−w)` and the volume takes
-// `τ·w`, and the two transmittances multiply back to exactly the slab's.
-//
-// **Called `tau_share` and not `fade` because of a compile error, not a preference**: `noise.gdshaderinc`'s
-// `fnl_fbm3` declares a LOCAL named `fade`, and GLSL puts locals and globals in one namespace — an included file can
-// shadow a uniform out of existence. `cloud_uv.gdshaderinc` carries the same trap for `threshold`/`softness`.
-uniform float tau_share : hint_range(0.0, 1.0) = 1.0;
 // **Linear, and already scaled to the deck's own albedo by the host** — the hue only. The reflectance is
 // `ramp_gain`, because what a texel draws is `ALBEDO * ALPHA` and the mean of that has to be the calibrated
 // albedo. See `ramp_gain`.
@@ -397,7 +386,7 @@ void fragment() {
 	// highlight is a BEAM, not a diffuse one"* — and this is the same quantity. **The full argument is
 	// `StoichonCloudBand.two_flux()`'s** (`system/model/cloud_band.gd`), which is where the diffuse complement the base
 	// uses is derived; this comment is the deck's end of that cross-reference.
-	float column_tau = tau_full * tau_share * thickness / mu;
+	float column_tau = tau_full * thickness / mu;
 	float transmit = exp(-max(column_tau, 0.0));
 	// **The veil's second scale**, and a no-op on every ordinary deck: `envelope_lobes = 0` skips it entirely.
 	// It multiplies the ALPHA and not the albedo — a zone is more *opaque* white sheet over several bands, not a
@@ -516,7 +505,7 @@ void fragment() {
 		// adding it at full strength would double the deck's opacity everywhere rather than deepening it where
 		// the cloud actually continues.
 		float alpha_far = (
-			covered_far * veil * envelope * (1.0 - exp(-max(tau_full * tau_share * thickness_far / mu, 0.0))) * 0.5
+			covered_far * veil * envelope * (1.0 - exp(-max(tau_full * thickness_far / mu, 0.0))) * 0.5
 				* march_weight
 		);
 		// Front to back, and the colour is the near sample's throughout: a step away is the same cloud.

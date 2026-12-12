@@ -1,15 +1,20 @@
 extends RefCounted
-## **The local cloud volume: the slab it stands for, the slot it takes, and the handover it shares with the deck.**
+## **The local cloud volume: the slab it stands for, the slot it takes, and the reach it is bounded by.**
 ##
 ## All arithmetic and scene-building, no picture. Three things can go wrong here and none of them is visible
 ## without a frame, so all three are asserted from the data instead:
 ##
-##   * the volume takes a band slot of its own — two transparent layers at one priority are ordered by nothing,
-##     which is the fault the ring's dust sheet had until 2026-12-12;
-##   * the volume's slab is the DECK's slab, measured from the same two numbers, so the medium and the shell cannot
-##     stand for different clouds;
-##   * the handover is the slab's own optical depth at both ends, and the worst case in between is printed rather
-##     than promised.
+##   * the volume takes a band slot of its own, above the stack — two transparent layers at one priority are ordered
+##     by nothing, which is the fault the ring's dust sheet had until 2026-12-12;
+##   * the volume's slab AND its reach are the deck's own derived numbers, so the medium and the shell cannot stand
+##     for different clouds and the prism covers the ground the shell's near fade gave up;
+##   * the gate is off away from the slab.
+##
+## **What is deliberately NOT asserted, because it is not a property of this code**: the deck's fade. It is
+## per-fragment inside `body_deck.gdshader` and it is the ONLY fade — the volume takes no part in it. A first version
+## shared a global `tau_share` with the deck to crossfade the two, and a material is one object for the whole sphere,
+## so flying into a cloud faded the entire layer out. Evert flew it: *"its only the local part that should fade out,
+## like before, and then volumetric shader should be drawn last, ie: over the far clouds."*
 ##
 ## What it cannot check is the march itself — a headless run has no renderer, and `shader_check.sh` compiles a
 ## shader without drawing it. The look is a flight.
@@ -91,29 +96,6 @@ func _test_the_volume_stands_for_the_decks_own_slab(h, root: Node) -> void:
 	h.check(not hazy, "no haze layer gets a volume, because it has no thickness to march")
 	root.remove_child(scene.container)
 	scene.container.free()
-
-
-## **The handover is the slab's own optical depth at every weight**, not only at its ends.
-##
-## The deck keeps `τ · (1 − w)` and the volume takes `τ · w`, so the two transmittances multiply back to `exp(−τ)`.
-## It is an identity rather than an approximation, which is why the band here is float noise: the earlier version
-## scaled the ALPHA instead and left a slab at T 0.05 reading 0.28 half-way through — a hole in an opaque cloud.
-func _test_the_handover_conserves_the_slab(h) -> void:
-	var worst := 0.0
-	var worst_at := ""
-	for slab in [0.95, 0.8, 0.5, 0.2, 0.05]:
-		for step in 9:
-			var weight := float(step) / 8.0
-			var composite: float = StoichonCloudVolume.composite_transmittance(slab, weight)
-			var deviation := absf(composite - float(slab)) / float(slab)
-			if deviation > worst:
-				worst = deviation
-				worst_at = "T %.2f at weight %.2f → %.4f" % [slab, weight, composite]
-	h.check(worst < 1.0e-5,
-		"the cloud is the slab's own opacity at every point in the handover (%s)" % worst_at)
-	print("    ---   worst handover deviation: %s (%s)" % [str(worst), worst_at])
-
-
 ## **The gate, and it is `near_range`** — the same distance at which the deck's own near fade has already made the
 ## shell see-through. Zero at the far end and one inside the slab, so walking through gives 1 for the crossing
 ## rather than a ramp with a peak in the middle.
@@ -129,5 +111,4 @@ func _test_the_volume_is_off_away_from_its_slab(h) -> void:
 func run(h, root: Node) -> void:
 	_test_the_band_reserves_the_volumes_slot(h)
 	_test_the_volume_stands_for_the_decks_own_slab(h, root)
-	_test_the_handover_conserves_the_slab(h)
 	_test_the_volume_is_off_away_from_its_slab(h)

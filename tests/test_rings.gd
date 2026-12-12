@@ -30,6 +30,7 @@ func run(h, root: Node) -> void:
 	_test_the_band_is_one_draw(h, root)
 	_test_the_layers_cannot_tie(h, root)
 	_test_the_band_grows_a_slot_for_every_deck(h)
+	_test_the_ring_pair_has_its_own_slots(h, root)
 	_test_the_near_rule_range_is_the_model(h, root)
 	_test_a_ring_is_drawn_before_a_nearer_decks(h, root)
 	_test_a_spot_becomes_a_rock_by_one_rule(h, root)
@@ -525,17 +526,89 @@ func _test_the_band_grows_a_slot_for_every_deck(h) -> void:
 			for slot in slots:
 				if slot < 0 or slot >= StoichonSystemScene.BAND_SLOTS or slot == int(layout["air"]):
 					out_of_band += 1
+			# **The ring is a PAIR**: the slot it is handed is its rocks, and its dust sheet sits one below. Both must
+			# be clear of every deck and of the air, and both inside the band. Reserving one slot put the sheet on
+			# whatever was underneath it — the planet's topmost deck.
+			var ring: int = int(layout["ring"])
+			var sheet: int = ring - 1
+			if sheet < 0 or ring >= StoichonSystemScene.BAND_SLOTS:
+				ring_wrong += 1
+			if slots.has(ring) or slots.has(sheet):
+				ring_wrong += 1
+			if int(layout["air"]) == ring or int(layout["air"]) == sheet:
+				ring_wrong += 1
 			if inside:
-				if int(layout["ring"]) != 0 or int(layout["air"]) != 1:
+				if ring != 1 or int(layout["air"]) != 2:
 					ring_wrong += 1
 			else:
 				var highest: int = slots.max() if not slots.is_empty() else -1
-				if int(layout["ring"]) <= highest or int(layout["ring"]) >= StoichonSystemScene.BAND_SLOTS:
+				if ring <= highest:
 					ring_wrong += 1
 	h.check(ties == 0, "no two decks of a body share a priority (%d cases)" % cases)
 	h.check(out_of_band == 0, "and every slot is its own, inside the band and not the air's")
 	h.check(ring_wrong == 0,
-		"with the ring after the stack from outside and before the air from inside, never in between")
+		"with both of the ring's slots clear of every deck and the air: after the stack from outside, before it from inside")
+
+
+## **The pair, as the MATERIALS are actually given it.** `set_priority` writes the dust sheet one below the rocks
+## while `band_layout` reserved one slot, so the sheet landed on the slot under the ring — Saturn's topmost cloud
+## deck — and two layers at one priority are ordered by nothing at all. Evert, 2026-12-12, flying it: *"its the
+## cloud layer that is drawn over the rings."*
+##
+## The layout check above cannot see this: a layout can reserve a pair and a view can still be handed one slot.
+## This reads the numbers the materials hold after a real band assignment.
+##
+## **One band is examined, not all of Saturn's**: its C, B and A rings deliberately share a priority, because they
+## are disjoint annuli that never cover the same pixel.
+func _test_the_ring_pair_has_its_own_slots(h, root: Node) -> void:
+	var scene := StoichonSystemScene.from_content(_sol())
+	if scene == null or scene.build(root) == null:
+		return
+	var saturn: StoichonSceneBody = scene.body_by_id("planet:saturn")
+	if saturn == null or saturn.decks.is_empty() or saturn.air_shell == null:
+		h.check(false, "Saturn has an air shell, decks and rings")
+		return
+	var camera := Camera3D.new()
+	root.add_child(camera)
+	# **Outside the air**, which is the case flown and the case where the ring is meant to draw after the stack.
+	var observer := saturn.position + Vector3(0.0, saturn.radius * 0.5, saturn.radius * 3.0)
+	camera.global_position = observer
+	camera.look_at(saturn.position, Vector3.UP)
+	scene.update_lod(camera, observer)
+	var layers := {"air": int((saturn.air_shell.material_override as ShaderMaterial).render_priority)}
+	for deck in saturn.decks:
+		layers["deck_%d" % deck.index] = int(deck.material.render_priority)
+	var ring: StoichonRingView = null
+	for view: StoichonRingView in scene.ring_views():
+		if view.get_parent() == saturn.node:
+			ring = view
+			break
+	if ring == null:
+		h.check(false, "Saturn has a ring view")
+		return
+	for node in ring.get_children():
+		if node is GeometryInstance3D and node.material_override is ShaderMaterial:
+			layers["ring_%s" % node.name] = int((node.material_override as ShaderMaterial).render_priority)
+	var seen := {}
+	var tied: Array[String] = []
+	for name in layers:
+		var priority := int(layers[name])
+		if seen.has(priority):
+			tied.append("%s ties %s at %d" % [name, seen[priority], priority])
+		seen[priority] = name
+	# Unbanded, this stack already contains a tie (the air at 0 against the top deck), so the check cannot pass
+	# by the band never having been assigned.
+	h.check(tied.is_empty(),
+		"no two of Saturn's %d transparent layers share a priority (%s)" % [layers.size(), str(tied)])
+	var top_deck := -999
+	for deck in saturn.decks:
+		top_deck = maxi(top_deck, int(deck.material.render_priority))
+	var sheet := 999
+	for name in layers:
+		if String(name).begins_with("ring_"):
+			sheet = mini(sheet, int(layers[name]))
+	h.check(sheet > top_deck,
+		"and the ring's dust sheet draws after every deck of the planet it orbits (%d > %d)" % [sheet, top_deck])
 
 
 ## **The near rule's range comes from the model, not from a literal in the shader.** The shader's comment cited

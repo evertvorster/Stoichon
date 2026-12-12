@@ -103,6 +103,20 @@ func publish(eye: Vector3) -> void:
 	material.set_shader_parameter("volume_centre", eye)
 
 
+## **The cloud's LIT RADIANCE in the frame's own currency** — `albedo · gain · sun_intensity / π`, a Lambertian of
+## that albedo under that illuminance.
+##
+## **The law the deleted fog learned and this volume re-learned the same day.** A reflectance is a *fraction of a
+## light*, and the frame is already lit, so an in-scatter built from one can only darken what it covers: deep inside a
+## cloud the sun's transmittance goes to nothing and the reflectance takes the whole medium to black. Evert, 2026-12-12:
+## *"what I'm seeing now is darkness, not fog.. the background should be desaturated into nothingness."* A real cloud's
+## interior is bright — the light has bounced around inside it until the radiance is its own albedo under the whole
+## sky — and this is that number.
+static func lit_radiance(palette: Color, gain: float, sun_intensity: float) -> Vector3:
+	var linear := palette.srgb_to_linear()
+	return Vector3(linear.r, linear.g, linear.b) * gain * (maxf(sun_intensity, 0.0) / PI)
+
+
 ## Where this volume sits in the frame's transparent order — the band slot `band_layout` reserves for it.
 func set_priority(base: int) -> void:
 	material.render_priority = base

@@ -44,10 +44,14 @@ uniform vec3 body_sun = vec3(0.0, 1.0, 0.0);
 // Steps along the star's ray, per step of the view ray. Four is the cheapest that shows a cloud's own shadow;
 // the light is low-frequency by nature and does not want the density's resolution.
 const int LIGHT_STEPS = 4;
-// **A floor, standing in for the multiple scattering nothing here models** — the role the deck's `UNDERSIDE_FLOOR`
-// plays, and the same 0.12: a cloud's interior is never as black as single scattering predicts, because light that
-// has bounced around inside it is light it still has.
-const float MULTIPLE_SCATTER_FLOOR = 0.12;
+// **How much of the cloud's lit radiance survives where the star does not reach.** It is a SHAPE knob, not a
+// brightness one: the in-scatter is `cloud_radiance · lit`, so this is the ratio between the deep interior and a
+// sunlit edge. Above 0.12 — which is what it was when the in-scatter was a reflectance and 0.12 was all the brightness
+// there was — because a thick cloud's interior is bright, not dark: the light has bounced until the radiance is the
+// cloud's albedo under the whole sky.
+// **A GUESS**: the value 0.55 is not derived. What would settle it is a flown photograph of a cumulus interior against
+// a sunlit edge, and until then it is the one number here that was chosen by eye.
+const float SUN_SHAPE_FLOOR = 0.55;
 // **The vertical profile's mean over a full column** — the integral of `(1 - altitude)` from 0 to 1. It is here so
 // that the profile can change shape without the layer's optical depth silently changing with it: σ is divided by this,
 // so whatever the profile does, its integral is `tau_full`.
@@ -63,6 +67,16 @@ uniform float threshold : hint_range(0.0, 1.0) = 0.0;
 uniform float softness : hint_range(0.001, 0.5) = 0.05;
 uniform float tau_full = 0.0;
 uniform vec3 cloud_color = vec3(1.0);
+// **The cloud's LIT RADIANCE, in the frame's own currency — not its reflectance.** This is the law the deleted fog
+// learned the hard way and it applies here unchanged: a reflectance is a *fraction of a light*, so painting it into a
+// frame that is already lit can only DARKEN what it covers. Deep inside a cloud, single scattering attenuates the
+// sun's transmittance toward zero, and an in-scatter built from a reflectance then goes black — which is what Evert
+// saw: *"what I'm seeing now is darkness, not fog.. the background should be desaturated into nothingness."* Real fog
+// is bright: the light has bounced around inside it until the radiance is the cloud's own albedo under the whole sky.
+//
+// So the host publishes `albedo · gain · sun_intensity / π` — a Lambertian of that albedo under that illuminance —
+// and the sun's transmittance MODULATES it for shape rather than gating it to nothing.
+uniform vec3 cloud_radiance = vec3(1.0);
 uniform float ramp_gain : hint_range(0.0, 1.0) = 1.0;
 
 // **The slab, in the body's model space, in metres** — the deck's own `radius + height` and `+ thickness`, so the
@@ -238,7 +252,7 @@ void fragment() {
 			// This is what a volumetric has that a surface cannot: the interior is DARKER than the edge because light
 			// is absorbed on the way in, and the edge facing the star is brighter than the one facing away. Without it
 			// the medium is a coloured shape — shape with no shading, which is what it was.
-			float lit = MULTIPLE_SCATTER_FLOOR;
+			float lit = SUN_SHAPE_FLOOR;
 			float light_dt = thickness / float(LIGHT_STEPS);
 			float light_tau = 0.0;
 			// **`ray_step`, not `step`**: `step()` is a GLSL built-in, and a local that shadows one is the same
@@ -258,8 +272,10 @@ void fragment() {
 			}
 			lit = max(lit, exp(-light_tau * extinction));
 			float step_transmittance = exp(-density * extinction * dt);
-			// **The in-scatter is the layer's own colour at its own reflectance, times what the star gets to it.**
-			inscatter += transmittance * (1.0 - step_transmittance) * cloud_color * ramp_gain * lit;
+			// **The in-scatter is the cloud's LIT RADIANCE, shaped by where the star gets to.** `lit` runs from
+			// `SUN_SHAPE_FLOOR` deep inside to 1 at a sunlit edge, so the interior is bright fog with a little
+			// directional variation and the edges are brighter still — rather than an interior that goes black.
+			inscatter += transmittance * (1.0 - step_transmittance) * cloud_radiance * lit;
 			transmittance *= step_transmittance;
 			// A real early-out: past this there is nothing left to see and every step still costs a fetch.
 			if (transmittance < 0.01) {

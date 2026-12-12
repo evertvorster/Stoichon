@@ -342,6 +342,14 @@ func update(
 			# `threshold = 0` and the whole disc is cloud — the recipe's rule, and the reason a hazy world
 			# reads as a shroud rather than as an absent deck.
 			var veil := StoichonBodyRenderer.cloud_gain(deck.albedo, deck.palette, 1.0)
+			# **A RADIANCE, not a reflectance** — see `StoichonCloudVolume.lit_radiance`. An in-scatter built from a
+			# reflectance can only darken a frame that is already lit, and a thick cloud's interior then goes black
+			# instead of white.
+			if deck.volume != null:
+				deck.volume.material.set_shader_parameter("cloud_radiance",
+					StoichonCloudVolume.lit_radiance(
+						deck.palette, veil.value, float(body.air.get("sun_intensity", 0.0))
+					))
 			for target: Material in targets:
 				StoichonBodyRenderer.apply_cloud_map(
 					target, StoichonBodyRenderer.white_texel(), 0, 0.0, veil.value, deck.coverage,
@@ -357,6 +365,13 @@ func update(
 		var mean := maps.opacity_mean_of(body.id, deck.index)
 		var gain := StoichonBodyRenderer.cloud_gain(deck.albedo, deck.palette, mean)
 		var threshold := maps.threshold_of(body.id, deck.index)
+		# **The volume's in-scatter is a RADIANCE, so it is published beside the map** — the same gain, the same
+		# palette, and the scene's own illuminance. `StoichonCloudVolume.lit_radiance` carries the why.
+		if deck.volume != null:
+			deck.volume.material.set_shader_parameter("cloud_radiance",
+				StoichonCloudVolume.lit_radiance(
+					deck.palette, gain.value, float(body.air.get("sun_intensity", 0.0))
+				))
 		for target: Material in targets:
 			StoichonBodyRenderer.apply_cloud_map(
 				target, texture, width, threshold, gain.value, 1.0, deck.tau

@@ -287,6 +287,11 @@ func _test_the_volume_draws_where_the_deck_has_given_up(h, root: Node) -> void:
 		h.check(strength > 0.0 and strength <= 1.0, "with the 3D detail switched on (%.2f)" % strength)
 		# **And the star**, published by the same call that publishes it to the ground and the decks — a volume that
 		# missed it would be lit by the shader's default instead of by the light the rest of the body has.
+		# **A radiance and not a reflectance.** `ALBEDO = radiance · lit`, and a reflectance there can only darken a
+		# frame that is already lit — the fault the deleted fog recorded and this volume repeated.
+		var radiance: Variant = volume.material.get_shader_parameter("cloud_radiance")
+		h.check(radiance is Vector3 and (radiance as Vector3).length() > 0.001,
+			"and its LIT RADIANCE, not a reflectance (%s)" % str(radiance))
 		var sun: Variant = volume.material.get_shader_parameter("body_sun")
 		h.check(sun is Vector3 and (sun as Vector3).length() > 0.5,
 			"and the star's own direction (%s)" % str(sun))

@@ -91,8 +91,11 @@ func _test_the_volume_stands_for_the_decks_own_slab(h, root: Node) -> void:
 			h.check_near(float(volume.material.get_shader_parameter("top_radius")),
 				body.radius + deck.height + deck.thickness,
 				"and its top is the deck's top (%s#%d)" % [id, deck.index], 0.5)
-			h.check_near(float(volume.material.get_shader_parameter("span")),
-				deck.thickness, "and the march spans its thickness (%s#%d)" % [id, deck.index], 0.5)
+			# **A ball the size of the deck's fade, not a slab.** The proxy is a sphere of the same radius the deck
+			# hollows out over, which is what makes the two line up.
+			h.check_near(float(volume.material.get_shader_parameter("window_radius")),
+				StoichonDeckStack.fade_range(deck.thickness, deck.tau),
+				"and its radius is the deck's own near range (%s#%d)" % [id, deck.index], 0.5)
 			# **The prism's reach is derived, not chosen**: it is the deck's own `near_range`, so the volume covers
 			# exactly the ground the shell gave up. A literal would be a second answer to a question answered.
 			h.check_near(float(volume.material.get_shader_parameter("window_radius")),
@@ -199,8 +202,17 @@ func _test_the_volume_is_visible_inside_its_slab(h, root: Node) -> void:
 	var volume_threshold: Variant = volume.material.get_shader_parameter("threshold")
 	h.check(volume_threshold != null and volume_threshold == deck.material.get_shader_parameter("threshold"),
 		"and the deck's own coverage threshold (%s)" % str(volume_threshold))
-	var volume_span := float(volume.material.get_shader_parameter("span"))
-	h.check(volume_span > 0.0, "and a slab to march (%.0f m)" % volume_span)
+	var radius := float(volume.material.get_shader_parameter("window_radius"))
+	h.check(radius > 0.0, "and a ball to march (%.0f m)" % radius)
+	# **The proxy is on the eye and the density is not.** The ball travels with the camera, because it stands for the
+	# region the deck has faded out of; the field inside it is sampled at the sample's place in the BODY's frame, so
+	# the cloud stays put and new cloud arrives from the direction of travel.
+	# **In the BODY node's own frame**, which carries the axial tilt: `position` is local to it, so comparing against a
+	# world-space difference would be off by the tilt's rotation and look like a bug in the publish.
+	var eye_local: Vector3 = titan.node.to_local(observer)
+	h.check_vector_near(volume.position, eye_local, "the ball is centred on the eye", 1.0)
+	h.check_vector_near(volume.material.get_shader_parameter("volume_centre") as Vector3,
+		eye_local, "and the sample frame is the body's, which is what keeps the cloud still", 1.0)
 	var volume_steps := int(volume.material.get_shader_parameter("steps"))
 	h.check(volume_steps > 0, "and a step count (%d)" % volume_steps)
 	# Outside the air entirely — `sky_top` is what the gate reads now, so the test has to clear it rather than clear

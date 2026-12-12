@@ -48,17 +48,15 @@ var material: ShaderMaterial
 static func of(deck: StoichonSceneBody.Deck) -> StoichonCloudVolume:
 	var volume := StoichonCloudVolume.new()
 	volume.name = "CloudVolume_%d" % deck.index
-	var mesh := CylinderMesh.new()
-	mesh.top_radius = 1.0
-	mesh.bottom_radius = 1.0
-	mesh.height = 1.0
+	# **A SPHERE, because the deck's near fade is spherical.** Its fade is a function of the distance from the eye, so
+	# the hole it leaves is a ball; a prism cannot fill a ball, and the mismatch is visible as a shape that does not fit
+	# the hole. Evert, 2026-12-12: *"the shape of the shader volume and the hole we make with the vertex shader in the
+	# deck do not line up."* The ball is the same radius the deck fades over, so the two are complements.
+	var mesh := SphereMesh.new()
+	mesh.radius = 1.0
+	mesh.height = 2.0
 	mesh.radial_segments = RADIAL_SEGMENTS
-	# **`rings` 0 builds NO SIDE AT ALL** — the side is `rings` bands, so zero leaves only the two caps, and an eye
-	# looking horizontally inside the prism then has nothing to rasterise. That is the whole of "I see no sign of the
-	# volumetric cloud". One ring is one band, which is all a prism whose shading is a march needs.
-	mesh.rings = 1
-	mesh.cap_top = true
-	mesh.cap_bottom = true
+	mesh.rings = RADIAL_SEGMENTS / 2
 	volume.mesh = mesh
 	# A cloud casts its own shadow from the deck's map, not from this prism — a second caster would double it.
 	volume.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -81,30 +79,28 @@ static func of(deck: StoichonSceneBody.Deck) -> StoichonCloudVolume:
 func set_slab(body_radius: float, deck: StoichonSceneBody.Deck, window_radius: float) -> void:
 	material.set_shader_parameter("base_radius", body_radius + deck.height)
 	material.set_shader_parameter("top_radius", body_radius + deck.height + deck.thickness)
-	material.set_shader_parameter("span", maxf(deck.thickness, 1.0))
 	material.set_shader_parameter("window_radius", window_radius)
-	# **The mesh is a unit cylinder and the SHADER is what makes it kilometres wide**, so the engine's own bounds are
-	# two metres across and its frustum test would be about a box at the eye rather than about the prism. `custom_aabb`
-	# is the declaration that this instance draws where its vertices are told to, not where its mesh says.
+	# **The mesh is a unit sphere and the SHADER is what makes it a kilometre wide**, so the engine's own bounds are two
+	# metres across and its frustum test would be about a box at the eye rather than about the ball. `custom_aabb` is
+	# the declaration that this instance draws where its vertices are told to, not where its mesh says.
 	custom_aabb = AABB(
-		Vector3(-window_radius, -deck.thickness * 0.5, -window_radius),
-		Vector3(window_radius * 2.0, maxf(deck.thickness, 1.0), window_radius * 2.0)
+		Vector3(-window_radius, -window_radius, -window_radius),
+		Vector3(window_radius * 2.0, window_radius * 2.0, window_radius * 2.0)
 	)
 
 
-## **Per frame**: where the volume is, and where the eye is inside it.
+## **Per frame**: put the ball on the eye.
 ##
-## `centre` and `eye` are in the body's model space and both are large; the shader gets the **offset**, subtracted
-## here in double precision, because a subtraction done in a 32-bit shader at 2.6e6 m loses the metres the march is
-## made of.
+## **The ball is carried by the camera on purpose** — it is a bounding proxy for the region the deck has faded out of,
+## and that region is a ball around the eye — but the DENSITY inside it is sampled in the body's own frame, so the
+## cloud stays where it is while the proxy travels. Evert, 2026-12-12: *"they should not move with the camera.. as the
+## camera translates sideways new clouds should form in the direction the camera is moving."*
 ##
 ## **No weight and no fade.** It is a medium at a position: whether it is drawn is `visible`, decided by the scene, and
-## once drawn it is as opaque as the slab it stands for. Evert, 2026-12-12: *"the volumetric is not supposed to be
-## faded in and out, its supposed to be in the right position."*
-func publish(centre: Vector3, eye: Vector3) -> void:
-	position = centre
-	material.set_shader_parameter("volume_centre", centre)
-	material.set_shader_parameter("eye_offset", eye - centre)
+## once drawn it is as opaque as the slab it stands for.
+func publish(eye: Vector3) -> void:
+	position = eye
+	material.set_shader_parameter("volume_centre", eye)
 
 
 ## Where this volume sits in the frame's transparent order — the band slot `band_layout` reserves for it.

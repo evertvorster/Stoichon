@@ -1581,8 +1581,9 @@ func _publish_body_frame(
 		var reachable := outside < StoichonDeckStack.fade_range(deck.thickness, deck.tau)
 		deck.volume.visible = reachable
 		if reachable:
-			var centre := (eye_model / maxf(eye_radius, 1.0)) * (deck_base + deck.thickness * 0.5)
-			deck.volume.publish(centre, eye_model)
+			# **The ball goes on the EYE**, because that is where the deck's near fade has hollowed it out — its fade
+			# is a function of the distance from the eye, so the hole is a ball around the eye and nothing else fits.
+			deck.volume.publish(eye_model)
 	for deck in body.decks:
 		var reach := absf(body.radius + deck.height - eye_radius)
 		var rank := 0

@@ -276,8 +276,19 @@ void fragment() {
 			// BEFORE the erode, because the erode is what we are scaling. Solid at the base → no structure; the top,
 			// and the horizontal edge where `covered` is halfway up its ramp, get all of it.
 			float solid = cloud_covered(field, threshold, softness) * profile;
+			// **Filtered by the STEP, not only by the pixel.** `fnl_fbm3_banded` fades an octave out once its feature is
+			// inside four samples, and the sampling rate along a ray is `dt` — not the pixel. Passing the pixel footprint
+			// meant a 300 m billow was sampled every ~280 m: right at Nyquist, so the aliased values depended entirely on
+			// where the sample set happened to sit, and as the eye moved that set slid through the noise and the cloud
+			// boiled. Evert, 2026-12-12: *"the clouds don't move right anymore, it looks like they are changing shape from
+			// one frame to the next."*
+			//
+			// With the step as the footprint the octaves that cannot be resolved are dropped instead of aliased, which is
+			// the same rule the surface and the deck follow — and it leaves a smoother integrand, so the banding falls
+			// with it.
+			float detail_footprint = max(pixel_metres, dt);
 			float detail = clamp((fnl_fbm3_banded(
-				p, detail_seed, 1.0 / max(detail_scale, 1.0), 3, 0.5, 2.0, DETAIL_BOUND, pixel_metres
+				p, detail_seed, 1.0 / max(detail_scale, 1.0), 3, 0.5, 2.0, DETAIL_BOUND, detail_footprint
 			) + 1.0) * 0.5, 0.0, 1.0);
 			// **Subtractive, never additive.** A symmetric erode `(detail - 0.5)` lifts a sub-threshold field over the
 			// threshold as readily as it hollows one below it — so clear air grew wisps of cloud that the weather map

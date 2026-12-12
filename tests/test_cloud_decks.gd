@@ -198,15 +198,27 @@ func _test_earths_stack(h, scene: StoichonSystemScene) -> void:
 	# is the one arithmetic that had to be written twice.
 	h.check(ice.thickness > 100.0,
 		"and the ice sheet has a real thickness (%.0f m), not a cap of zero" % ice.thickness)
-	# **The flat shorthand takes the HIGHEST level**, which is now an ice sheet on any body whose gas has a solid
-	# form — so a body that wants its water deck has to say so, as Earth now does. Titan is the live example.
-	var titan := scene.body_by_id("m.moon:titan") if scene.body_by_id("m.moon:titan") != null \
-		else scene.body_by_id("m.titan")
-	if titan != null and not titan.decks.is_empty():
-		var claimed: StoichonSceneBody.Deck = titan.decks[0]
-		h.check(claimed.level.species == "nitrogen" and claimed.level.height > 10000.0,
-			"while a flat deck still claims the highest level (%s at %.0f m)" % [
-				claimed.level.species, claimed.height])
+	# **A body that names its layer gets THAT layer, and a real slab.** Titan was the live example of the flat
+	# shorthand, which claims the HIGHEST condensation — nitrogen at 13.804 km, above a tropopause at 12.410 km, so
+	# the thickness cap `(surface - ceiling)/lapse - height` went negative and clamped to zero. The deck collapsed
+	# onto its own base and the fog skipped it by name (`thickness <= 0`), so the cloud drew and the medium it stands
+	# for did not exist. The methane level is below the ceiling, so the cap does not bind and the slab is real.
+	# Evert, 2026-12-12: *"when I fly through its cloud layer, I don't get the fog that I get on earth."*
+	#
+	# **The lookup below was `m.moon:titan` / `m.titan` until now, and `body_by_id` takes `moon:titan`** — so both
+	# were null and this whole block never ran, which is why the collapse went unseen. The id is the assertion's
+	# other half.
+	var titan := scene.body_by_id("moon:titan")
+	h.check(titan != null, "Titan is in the system")
+	if titan != null:
+		h.check(not titan.decks.is_empty(), "with a deck")
+		if not titan.decks.is_empty():
+			var claimed: StoichonSceneBody.Deck = titan.decks[0]
+			h.check(claimed.level.species == "methane",
+				"made of the methane level, not the nitrogen one (%s)" % claimed.level.species)
+			h.check(claimed.thickness > 100.0,
+				"and a slab of real depth (%s at %.0f m thick, from %.1f km)" % [
+					claimed.level.species, claimed.thickness, claimed.height / 1000.0])
 	# **A condensation level is a level**, so the deck's points are the ground's scaled to `radius + height` about the
 	# body's centre — no terrain, and no second tessellation. Asserted as arithmetic on the published arrays, which is
 	# the whole claim: `p*(r+h) - o_d == (p*r - o_g) * (r+h)/r` when `o_d = o_g*(r+h)/r`, so the two vertex arrays differ

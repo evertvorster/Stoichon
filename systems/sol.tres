@@ -885,12 +885,43 @@ albedo = 0.488
 color = Color(0.85, 0.78, 0.68, 1)
 opacity = 0.6
 
-[sub_resource type="Resource" id="C_titan"]
-script = ExtResource("clouds")
-fraction = 0.9
+[sub_resource type="Resource" id="CL_titan_methane"]
+; **The flat shorthand takes the HIGHEST level, and on Titan that level is not in the air at all.** The flat
+; shorthand a body gets without `layers` claims the highest condensation the model derives — for Titan, nitrogen at
+; 13.804 km. Titan's tropopause is at **12.410 km**, so the deck's thickness cap `(surface - ceiling)/lapse -
+; height` goes **negative** and is clamped to zero: the deck collapses onto its own base. Measured before this
+; change, base and top radius both 2 588 504.1 m, thickness **0.0 m** — a nitrogen level above the ceiling, i.e. no
+; cloud. That collapse is why there was no fog on Titan at all: `StoichonDeckStack.fog_for` skips any deck with
+; `thickness <= 0`. Evert, 2026-12-12: *"when I fly through its cloud layer, I don't get the fog that I get on
+; earth."*
+;
+; Nitrogen is not what the cloud is made of. Titan's condensable is methane, at 6.294 km — below the tropopause,
+; so the cap does not bind and the slab gets its own condensate scale height, **6 116.5 m**. The model derived that
+; level all along and nothing asked for it (`tests/probe_cloud_audit.gd` prints both). `tests/test_cloud_decks.gd`
+; has carried the note since the stack landed: *"a body that wants its water deck has to say so, as Earth now does."*
+;
+; **The authored numbers are the flat shorthand's own**, so this changes the deck's geometry and not its picture:
+; coverage 0.9, albedo 0.22, and `opacity` 0.5, which becomes the deck's tau through `-ln(1 - opacity)`.
+; **The orange stays for now and it is on the wrong layer physically**: Titan's colour is the photochemical haze
+; aloft, not the methane cloud, and giving that its own `haze` layer is a separate question.
+script = ExtResource("cloud_layer")
+species = "methane"
+coverage = 0.9
 albedo = 0.22
 color = Color(0.9, 0.72, 0.42, 1)
 opacity = 0.5
+
+[sub_resource type="Resource" id="C_titan"]
+; **One layer, and it is the one Titan is actually made of** — see `CL_titan_methane` for the level it used to
+; claim and the zero thickness that came with it. The flat `fraction` and `albedo` below are the shorthand every
+; reader has stopped using (`surface_model.gd`: *"`clouds.fraction` now has no reader in the engine"*), left at
+; zero the way Earth's are, so a body's two forms cannot disagree about the same disc.
+script = ExtResource("clouds")
+fraction = 0.0
+albedo = 0.0
+color = Color(0.9, 0.72, 0.42, 1)
+opacity = 0.5
+layers = Array[ExtResource("cloud_layer")]([SubResource("CL_titan_methane")])
 
 [sub_resource type="Resource" id="CL_jupiter_haze"]
 ; **The third deck: the broad diffuse WHITE zones**, and they are a SHEET rather than a cloud on a level of

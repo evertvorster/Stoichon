@@ -154,6 +154,21 @@ func _test_the_volume_is_visible_inside_its_slab(h, root: Node) -> void:
 	h.check(volume_cover != null and volume_cover == deck_cover,
 		"and it samples the map the deck samples, not a second one (volume %s / deck %s)" % [
 			str(volume_cover), str(deck_cover)])
+	# **And the optical depth, which is the one input that would make it draw NOTHING while costing nothing**: a zero
+	# extinction leaves every step's transmittance at 1, so the alpha is 0 and the march early-outs on nothing.
+	var volume_tau: Variant = volume.material.get_shader_parameter("tau_full")
+	var deck_tau: Variant = deck.material.get_shader_parameter("tau_full")
+	h.check(volume_tau != null and volume_tau == deck_tau,
+		"with the deck's own optical depth (volume %s / deck %s)" % [str(volume_tau), str(deck_tau)])
+	if volume_tau != null:
+		h.check(float(volume_tau) > 0.0, "which is a real depth and not zero (%.3f)" % float(volume_tau))
+	var volume_threshold: Variant = volume.material.get_shader_parameter("threshold")
+	h.check(volume_threshold != null and volume_threshold == deck.material.get_shader_parameter("threshold"),
+		"and the deck's own coverage threshold (%s)" % str(volume_threshold))
+	var volume_span := float(volume.material.get_shader_parameter("span"))
+	h.check(volume_span > 0.0, "and a slab to march (%.0f m)" % volume_span)
+	var volume_steps := int(volume.material.get_shader_parameter("steps"))
+	h.check(volume_steps > 0, "and a step count (%d)" % volume_steps)
 	# Far outside its reach: the gate closes rather than the volume fading.
 	var away := titan.position + up * (titan.radius + deck.height + deck.thickness + 200_000.0)
 	camera.global_position = away

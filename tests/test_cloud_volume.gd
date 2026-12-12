@@ -355,7 +355,7 @@ func _test_the_scales_a_billow_could_come_from(h, root: Node) -> void:
 	if scene == null or scene.build(root) == null:
 		return
 	print("    ---   billow candidates, per body layer")
-	print("    ---   %-16s %6s %10s" % ["body", "deck", "thick m"])
+	print("    ---   %-16s %6s %10s   %-28s %14s" % ["body", "deck", "thick m", "derived", "vs the march"])
 	for body in scene.bodies:
 		for deck in body.decks:
 			if deck.haze or deck.thickness <= 0.0 or deck.morphology == null:
@@ -366,10 +366,15 @@ func _test_the_scales_a_billow_could_come_from(h, root: Node) -> void:
 				band = (PI * 0.5) / deck.morphology.cells * body.radius
 			h.check(deck.thickness > 0.0 and eddy > 0.0,
 				"%s#%d has a thickness and an eddy scale" % [body.id, deck.index])
-			print("    ---   %-16s %6d %10.0f   billow %6.0f m   erode %.2f" % [
-				body.id, deck.index, deck.thickness,
-				StoichonCloudVolume.detail_scale_for(deck.thickness),
-				StoichonCloudVolume.detail_strength_for(deck.tau)
+			# **The march's own sampling rate against the billow it must show**, which is the state of review item 2.
+			# `dt` is the ball's diameter over the step count, and a billow needs about four samples across to be drawn
+			# rather than aliased. Below 4 the structure on screen is aliased noise that the dither hides.
+			var billow := StoichonCloudVolume.detail_scale_for(deck.thickness)
+			var near := StoichonDeckStack.fade_range(deck.thickness, deck.tau)
+			var dt := (8.0 * near) / float(StoichonCloudVolume.DEFAULT_STEPS)
+			print("    ---   %-16s %6d %10.0f   billow %6.0f m   erode %.2f   dt %6.0f m   billow/dt %5.2f" % [
+				body.id, deck.index, deck.thickness, billow,
+				StoichonCloudVolume.detail_strength_for(deck.tau), dt, billow / dt
 			])
 	root.remove_child(scene.container)
 	scene.container.free()

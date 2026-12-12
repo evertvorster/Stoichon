@@ -60,7 +60,7 @@ deliberate. Everything else is a feature, and the folder it lives in is its own.
 
 | feature | the files it is |
 |---|---|
-| **the air and the clouds** | content `content/{atmosphere,clouds,cloud_layer}.gd` · derivation `model/{atmosphere_model,cloud_model,cloud_band,cloud_field,cloud_gpu,cloud_maps}.gd` · **the air** `atmosphere/air.gd` (`StoichonAir`: derive, shell, publish, gate, frame) · **the decks** `atmosphere/decks.gd` (`StoichonDeckStack`: the stack's build, the map cache, the per-frame publish and the near-deck query) · drawing `atmosphere/{air_shell,body_deck}.gdshader`, with `render/{cloud_coverage,deck_shadow}.gdshaderinc` staying in `render/` because the ground and the sea include them · state on the body: `air`, `sky_top`, `air_shell`, `air_shell_material`, `decks`, `Deck` · switches `render.atmosphere_volume`, `render.cloud_decks` |
+| **the air and the clouds** | content `content/{atmosphere,clouds,cloud_layer}.gd` · derivation `model/{atmosphere_model,cloud_model,cloud_band,cloud_field,cloud_gpu,cloud_maps}.gd` · **the air** `atmosphere/air.gd` (`StoichonAir`: derive, shell, publish, gate, frame) · **the decks** `atmosphere/decks.gd` (`StoichonDeckStack`: the stack's build, the map cache, the per-frame publish and the near-deck query) · **the near regime** `atmosphere/cloud_volume.gd` (`StoichonCloudVolume`: one prism per slab, the 3D detail's two knobs, and the gate — `near_range`, because above it the deck is still drawing that cloud) · drawing `atmosphere/{air_shell,body_deck,cloud_volume}.gdshader`, with `render/{cloud_coverage,deck_shadow}.gdshaderinc` staying in `render/` because the ground and the sea include them · state on the body: `air`, `sky_top`, `air_shell`, `air_shell_material`, `decks`, `Deck`, `Deck.volume` · switches `render.atmosphere_volume`, `render.cloud_decks` |
 | **the ground** | `render/{body_surface,body_ocean,body_interior}.gdshader`, `render/body_renderer.gd`, and the surface set in `model/`: `surface_model`, `surface_field`, `surface_gpu`, `surface_distribution`, with their `.gdshaderinc`s |
 | **a ring** | the machine `system/scene_rings.gd` (`StoichonSceneRings`: the bands, their rock managers, the belts) · derivation `system/ring_model.gd`, `system/particle_cloud.gd` · drawing `render/ring_view.gd`, `render/shaders/{ring_sheet,ring_splats}.gdshader` · the frame call is `StoichonSystemScene.update_rings`, a one-line delegate that supplies the star, the light and the material table |
 | **the star field** | `sky/{star_catalogue,star_sky}.gd`, `celestial/` (the dome and the deep-sky bands), `render/sky_stars.gdshader` |
@@ -643,8 +643,6 @@ it, as the sole writer. And the **derivation**: levels, scales and morphology ar
 | `poll()` | the maps' main-thread step: a finished `Image` becomes an `ImageTexture` here, because the texture is the `RenderingServer`'s |
 | `update(body, distance, show_decks)` | per frame per layer: the eye in the deck's own frame, the map it should sample, and the shadow it casts — publishing when a map lands, not every frame |
 | `close()` | lets the cache go: a refinement is a pool task, and the pool will not let a task outlive the engine |
-| `fog_palette(albedo, gain, sun_intensity, cos_elevation)` | **the in-cloud veil's colour as the cloud's LIT RADIANCE, not its reflectance** — `albedo · gain · sun_intensity / π · NdotL`, because `sky_scale` is π times a white Lambertian's value in the frame's currency and a Lambertian of albedo `A` under `E` has radiance `A·E/π`. The reflectance is a fraction of a light painted over a frame that is already lit, and the two currencies differ by `GAIN`: 0.746 is a fifth of a white surface's 2048, which is why flying into a cloud only darkened the screen until 2026-12-10. `cos_elevation` keeps the veil from being the cloud's noon radiance at midnight |
-| `fog_for(body)` | the veil's numbers for the frame: the paint above, how much of the frame it covers (the altitude ramps over `near_range`, times the field's own density at the camera), and the air at the eye that the exposure pass's kernel tints it through. The kernel then **floors the paint's luminance at the frame's own mean**, so a cover cannot darken the picture it covers — per pixel the floor made a bright sky un-veilable, which is the fog vanishing at the terminator — and a cloud at night, with no sun on it, becomes a dark flat field rather than no fog at all. `{}` in clear air, and `StoichonSystemScene.fog()` takes the deepest answer over every body |
 
 ### Derivation — `model/`
 
@@ -938,6 +936,39 @@ the farthest band first, the nearest last. Inside a band, with `n` the body's ow
 | cloud decks, one per condensed species | **+1 … +n**, in the order the eye gave them | **+3 … +n+2** |
 | a ring's dust sheet | **+n+1** | **+0** |
 | a ring's rocks, and a belt's | **+n+2** | **+1** |
+| **the local cloud volume** | **+n+3** | **+n+3** |
+
+**The volume is LAST, on top of every other layer — and its depth test is off.** Evert, 2026-12-12: *"the volumetric
+shader needs to draw last, on top of all the other shaders."* The reason is the deck's own contract: it is
+`depth_draw_always` so the air's march can stop at it, and the prism's far wall sits at the **same distance** as that
+shell, because the volume's window IS the deck's `near_range`. Every fragment would otherwise be depth-rejected —
+submitted, paid for at the vertex stage, and invisible. A medium the eye is inside is nearer than anything behind
+it, which is what makes drawing over them correct rather than a shortcut.
+
+**And it is a volume, not a slab, in a ball the size of the deck's own fade.** The proxy is a **sphere** centred on the eye — the deck's near fade is a function of distance from the eye, so the hole it leaves is a ball and a prism cannot fill it. Its radius is the deck's `near_range`, which makes the two **complements**: the deck is transparent at the eye and fully drawn at that radius, the volume is the reverse, and summed they are the slab.
+
+The density is a function of a POINT in three axes: `textureLod(cover, ...)` at the sample's direction carries the weather, the **vertical profile is dense at the base and thins with the square of height** (a deck is densest at its condensation level, which is why a cloud has a flat base and a soft top), and `fnl_fbm3_banded(p, …)` — FastNoiseLite's OpenSimplex2S in 3D, from `noise.gdshaderinc`, the same generator the deck's eddies come from — **erodes the coverage**, before the `covered` ramp, so it carves holes and bulges at the cloud's edge instead of mottling a solid.
+
+**The in-scatter is a RADIANCE, not a reflectance.** `cloud_radiance` is published by the host as `albedo · gain · sun_intensity / π` — a Lambertian of that albedo under that illuminance, in the frame's own currency (`StoichonCloudVolume.lit_radiance`). A reflectance is a *fraction of a light*, and the frame is already lit, so building the in-scatter from one can only **darken** what it covers: deep inside a cloud the sun's transmittance goes to nothing and the medium goes black. Evert: *"what I'm seeing now is darkness, not fog.. the background should be desaturated into nothingness."* A real cloud's interior is bright — the light has bounced until the radiance is its own albedo under the whole sky — and this is that number. It is the same law the deleted fog learned, applied to the same problem.
+
+**The light is the deck's light: the same star, seen through the same air.** `star_transmission.gdshaderinc` — the law the deck, the shell and the surface all compile — gives `star_air_transmittance(p, body_sun, length(p) − planet_radius, planet_radius)`, a **per-channel** attenuation from the sample to the star. That is the whole of why a cumulus at 1.5 km reads creamy and a cirrus at 7.7 km reads white: **the same star**, a different depth of air. Evert, 2026-12-12: *"Its the same damn star, the lower clouds are colored by the scattering of light in the atmosphere."* A single star colour cannot express it — the column's depth does. `star_colour` (the blackbody from `StoichonStarModel.color`) and the `air_*` optics behind it are published through the same call and the same `apply_air` the decks get, so the inside of a cloud and the outside of it cannot be lit by different things.
+
+**The extinction is normalised so the VERTICAL COLUMN comes back to `tau_full`**: `σ = tau_full / (thickness · PROFILE_MEAN)`, with `PROFILE_MEAN` the profile's own integral (0.5 for a linear falloff). `tau_full` is the layer's optical depth *at a full column*, so the integral of σ down the vertical has to return it — and dividing the mean out is what makes that true whatever shape the profile takes. It was missing, so the volume sat at **half** the layer's depth all along (1.151 against the water deck's 2.303); with it, a ray across the middle of the cloud goes from τ 3.0 to **6.0** and from T 0.05 to **0.0025**, which is the backdrop gone. The top keeps its structure — τ 1.2, T 0.30 — so the thin part stays readable.
+
+**The vertical profile is linear to a HARD base****The detail ERODES and never adds.** `field -= (1 − detail) · detail_strength · (1 − solid)`: a symmetric `(detail − 0.5)` lifts a sub-threshold field over the threshold as readily as it hollows one below it, so clear air grew wisps of cloud the weather map does not contain. Taking the positive half away keeps the edge structure and leaves a gap a gap.
+
+**And the medium is only drawn where the EYE is in cloud.** `in_cloud` is the map at the eye's own direction through the same `covered` ramp, multiplied into the density with the approach band: a clear gap on the deck draws no volume at all, and flying out of a cloud sideways takes the whole effect to nothing. The ball cannot answer that — it is a bounding proxy that travels with the camera — so the field has to. Its resolution is the map's, which at 512 wide is coarse; the refinement the deck already runs is what sharpens it.
+
+**The gate is a BAND.** `approach` runs 1 inside the slab to 0 at `near_range` outside it, and is multiplied into the density, so approaching from above or below fades in instead of switching between one frame and the next.
+
+
+**It draws only within `near_range` of its slab.** Above that the deck is still drawing that cloud perfectly well, and a volume there is a second copy of it in the same place — one lit, one not, which is what "drawn at exactly the same height as something else" was.
+
+**The volume sits immediately above the deck stack, in both cases** — it draws the same cloud the decks do and it
+is handed that cloud as they fade, so nothing may be interleaved between them. `StoichonCloudVolume` is the near
+regime: a prism through one deck's slab, a few kilometres across, around the observer.
+
+**And the volume is ENTIRELY local.** The deck takes no part in it: its near fade is per-fragment, so the near part of the shell hands over while the far cloud of the same layer keeps drawing. The volume is drawn after the deck and bounded by its own geometry, window and profile. **A global uniform cannot express a local fade** — the first version published `tau_share = 1 − weight` on the deck's material, and a material is one object for the whole sphere, so flying into a cloud faded the entire layer out.
 
 **A ring takes TWO slots, not one.** `StoichonRingView.set_priority(base)` writes the dust sheet at `base − 1` and
 the rocks at `base`, so the band has to reserve the pair. Reserving one put the sheet on the slot directly under the

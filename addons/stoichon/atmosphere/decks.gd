@@ -184,6 +184,38 @@ func build(body: StoichonSceneBody, materials: StoichonMaterialTable, light: Vec
 	# is built AFTER the stack it sits on, so the append order is not that order.
 	body.decks.sort_custom(func(a: StoichonSceneBody.Deck, b: StoichonSceneBody.Deck) -> bool:
 		return a.height > b.height)
+	# **One volume per deck.** Evert, 2026-12-12: *"there should be one volume in each cloud deck."* A haze states
+	# `thickness` 0 by design (`_haze_level`), so there is nothing for a medium to fill and it is skipped.
+	#
+	# **The prism's reach is the deck's own `near_range`** — the distance over which a ray through this slab
+	# accumulates one optical depth, which is exactly the distance at which the shell has stopped being a surface.
+	# Derived rather than picked, and the same number the deck's near fade already uses, so each volume covers
+	# precisely the ground its shell gave up.
+	for deck in body.decks:
+		if deck.haze or deck.thickness <= 0.0:
+			continue
+		deck.volume = StoichonCloudVolume.of(deck)
+		# **FOUR times the deck's near range** — and `near_range` is exactly ONE optical depth (`fade_range` is
+		# `thickness / tau`), which is the number that decides how foggy this looks. At two, a ray through the ball
+		# crossed two e-foldings and the middle of the cloud came out at T = 0.47: half the frame passed through it and
+		# the cloud behind was plainly visible. At four the same ray is 4,180 m and the same mid-cloud sample is
+		# **T = 0.05** — opaque at the base (0.005), still see-through at the top (0.55), which is the gradient Evert
+		# described: *"when the cloud is really thick… as I go down into the cloud, that fades away, which is correct,
+		# but its as if everything is still clear."* The plateau runs to half of it, so full strength still covers the
+		# whole hollowed ball and the falloff gives the rest.
+		deck.volume.set_slab(
+			body.radius, deck, 4.0 * StoichonDeckStack.fade_range(deck.thickness, deck.tau)
+		)
+		# **The two constants `apply_cloud_map` does not carry.** It publishes the map, the threshold, the gain and the
+		# optical depth; the hue and the edge softness are set once, by `deck_material`, on the deck's own material.
+		# A volume that missed them would draw WHITE and hard-edged — a declared default is a rendering path.
+		deck.volume.material.set_shader_parameter("cloud_color", deck.palette.srgb_to_linear())
+		deck.volume.material.set_shader_parameter("softness", StoichonBodyRenderer.DECK_SOFTNESS)
+		# **The air's optics, through the same publisher the ground and the decks get** — so the air that reddens a
+		# cloud's light is one set of numbers across the whole body. The altitude is the shader's own business, since a
+		# sample's height changes along the ray; `apply_air` writes a 0 here that the volume does not read.
+		StoichonBodyRenderer.apply_air(deck.volume.material, body.air, 0.0)
+		body.node.add_child(deck.volume)
 
 
 ## **Where a HAZE sits: the top of the highest deck in the stack.**
@@ -246,121 +278,6 @@ func _cloud_palette(
 	return Color.WHITE
 
 
-## **The veil's colour: what the cloud at the eye actually REFLECTS, in the frame's own currency.**
-##
-## A reflectance is a FRACTION of a light, and the frame the veil is mixed into is already lit. `cloud_color ·
-## ramp_gain` — 0.419 mean, 0.746 at the tops — is at most three quarters of a sunlit surface and usually less, so
-## a veil painted with it can only **darken** what it covers. That is what Evert flew on 2026-12-10: *"It seems to
-## trigger at the right points, but just darkens, rather than act like fog, which would de-saturate the screen, hide
-## further details, and have the average colour of the cloud you are in."* It is also the lesson the *stripped* fog
-## left behind — "its colour from LIGHT (albedo × illuminance), not from the deck's albedo" — recorded on 2026-12-02
-## and not carried across into this rebuild.
-##
-## **A Lambertian surface of albedo `A` under illuminance `E` has radiance `A · E / π`**, and
-## `StoichonAtmosphereModel.sky_scale(E)` — `body.air["sun_intensity"]` — is **π times** that surface's value in the
-## frame's currency, because it converts an illuminance into the SKY's in-scatter radiance: a white Lambertian under
-## `E` has `E/π`, and the sky's own scale is `E·π/REFERENCE_LUX`. So the divisor carries the whole conversion, the
-## illuminance is derived from the body rather than authored, and no constant is introduced.
-##
-## `cos_elevation` is NOT here and that is deliberate: it would scale the HUE away, and the eye's cosine is the
-## kernel's own (`params.palette.w`) where it can scale the *brightness* and leave the colour. Evert, 2026-12-10,
-## flying the version that did scale it: *"The cumulus clouds at the terminator are orange, but when I fly through them
-## the fog is white/grey."*
-static func fog_palette(albedo: Vector3, gain: float, sun_intensity: float) -> Vector3:
-	return albedo * gain * (maxf(sun_intensity, 0.0) / PI)
-
-
-## **The fog's numbers for this frame** — the paint, how much of the frame it covers, and the air it is seen
-## through — or an empty dictionary when the eye is in clear air.
-##
-## Evert, 2026-12-04: *"at the bottom of the decks the translucency begins before you are at the cloud. I would like
-## the fog to be beginning earlier than crossing the bottom of the cloud deck, and was thinking that we could somehow
-## use this radius to make that happen."*
-##
-## So `near_range` — the length over which a ray through this slab accumulates one optical depth, `thickness / tau`
-## bounded to 0.25–4 thicknesses — is used twice: by the deck's own near fade, and here as the **anticipation
-## distance**. The fog starts a whole `near_range` outside the slab in either direction and reaches full at the
-## middle of it:
-##
-##     below the base   alpha = (altitude - (base - near_range)) / near_range,  clamped 0..1
-##     base .. middle   alpha = 1
-##     middle .. top    alpha = (top - altitude) / (top - middle)
-##
-## **The colour is the cloud's own LIT radiance**, which is a different number from its reflectance and is the
-## whole of why the first rebuild only darkened the screen — see `fog_palette`, where the derivation is.
-##
-## `density_at_eye` is the deck's authored coverage for now; sampling the map's own texel at the eye is the next
-## refinement, not this one.
-func fog_for(body: StoichonSceneBody) -> Dictionary:
-	if body.decks.is_empty() or body.decks[0].material == null:
-		return {}
-	var eye: Variant = body.decks[0].material.get_shader_parameter("eye_local")
-	if not (eye is Vector3):
-		return {}
-	# The eye is published divided by `body.radius + height`, so it comes back by the same factor (see `deck_at`).
-	var altitude: float = (eye as Vector3).length() * (body.radius + body.decks[0].height) - body.radius
-	for deck in body.decks:
-		if deck.haze or deck.thickness <= 0.0:
-			continue
-		var base := deck.height
-		var top := base + deck.thickness
-		var middle := base + deck.thickness * 0.5
-		var near: float = fade_range(deck.thickness, deck.tau)
-		if near <= 0.0:
-			continue
-		# **Ramp in over the radius, hold through the lower half, fade out to the top.** Evert, 2026-12-04: *"from
-		# the bottom, the fog should increase in strength as before with the radius, but reach full strength at the
-		# bottom of the cloud shell. It should then keep that until the middle of the shell, and fade to nothing as
-		# you exit."*
-		var share := 0.0
-		if altitude <= base:
-			share = clampf((altitude - (base - near)) / near, 0.0, 1.0)
-		elif altitude <= middle:
-			share = 1.0
-		else:
-			share = clampf((top - altitude) / maxf(top - middle, 1.0), 0.0, 1.0)
-		if share <= 0.0:
-			continue
-		var threshold := float(deck.material.get_shader_parameter("threshold"))
-		var softness := float(deck.material.get_shader_parameter("softness"))
-		var colour: Variant = deck.material.get_shader_parameter("cloud_color")
-		var gain: float = float(deck.material.get_shader_parameter("ramp_gain"))
-		var sun: Variant = deck.material.get_shader_parameter("body_sun")
-		var up := (eye as Vector3).normalized()
-		# **The veil is the cloud's RADIANCE and not its reflectance** — `fog_palette` carries the derivation and
-		# the measurement that made it a bug.
-		#
-		# **The air's transmittance at the eye is still the KERNEL's**, from `air_optics.gdshaderinc`: the same law
-		# the deck, the shell and the surface compile, so the fog's colour and the sky over it cannot disagree.
-		# Evert, 2026-12-04: *"Seems silly that we can't just read what the shader already compiles?"*
-		var palette: Vector3 = fog_palette(
-			(colour as Vector3) if colour is Vector3 else Vector3.ONE,
-			gain,
-			float(body.air.get("sun_intensity", 0.0))
-		)
-		return {
-			"palette": palette,
-			# **The density at the camera is the FIELD's, not the map's** — one evaluation of the function the map is a
-			# sample of, through the same `covered` ramp the deck draws with. Evert, 2026-12-05: *"the shader knows how
-			# deep the cloud is at the camera… why are we sampling the texel?"*
-			"alpha": share * smoothstep(
-				threshold - softness, threshold + softness,
-				maps.field_at(body.id, deck.index, (eye as Vector3).normalized())
-			),
-			"air": {
-				"rayleigh": deck.material.get_shader_parameter("air_rayleigh") if deck.material.get_shader_parameter("air_rayleigh") != null else Vector3.ZERO,
-				"rayleigh_height": float(deck.material.get_shader_parameter("air_rayleigh_height")),
-				"absorption": deck.material.get_shader_parameter("air_absorption") if deck.material.get_shader_parameter("air_absorption") != null else Vector3.ZERO,
-				"mie": float(deck.material.get_shader_parameter("air_mie")),
-				"mie_height": float(deck.material.get_shader_parameter("air_mie_height")),
-				"cos_elevation": clampf(up.dot(sun as Vector3), 0.0, 1.0) if sun is Vector3 else 0.0,
-				"altitude": altitude,
-				"radius": float(deck.material.get_shader_parameter("planet_radius")),
-			},
-		}
-	return {}
-
-
 ## **A deck, per frame, per layer**: the eye in the deck's own frame, and the map it should be sampling.
 ##
 ## **Not the star** — that is `_face_bodies_at_star`'s, because it is a surface fact and every body needs it,
@@ -406,14 +323,22 @@ func update(
 		if width == deck.published_width:
 			continue
 		deck.published_width = width
+		# **Both materials, in EVERY branch below.** The volume is handed the deck's own map through the deck's own
+		# publisher, so the two cannot come to disagree about the threshold, the gain or the optical depth — and no
+		# branch can update one and forget the other. That is exactly what happened while a bake was still in flight:
+		# the deck got the white texel through the veil path below and the volume got nothing, so it drew nothing.
+		var targets: Array = [deck.material]
+		if deck.volume != null:
+			targets.append(deck.volume.material)
 		# **A haze is drawn from the white texel, never from a map.** It has no field of its own to bake, and a
 		# baked one would give it the cream and brown fine bands it exists to span. Its structure is the latitude
 		# envelope published on its material; its opacity is `1 - e^-tau` on a uniform sheet.
 		if deck.haze:
 			var haze_gain := StoichonBodyRenderer.cloud_gain(deck.albedo, deck.palette, 1.0)
-			StoichonBodyRenderer.apply_cloud_map(
-				deck.material, StoichonBodyRenderer.white_texel(), 0, 0.0, haze_gain.value, 1.0, deck.tau
-			)
+			for target: Material in targets:
+				StoichonBodyRenderer.apply_cloud_map(
+					target, StoichonBodyRenderer.white_texel(), 0, 0.0, haze_gain.value, 1.0, deck.tau
+				)
 			_publish_deck_shadow(body, deck, StoichonBodyRenderer.white_texel(), 0.0, 0)
 			continue
 		if texture == null or width <= 0:
@@ -421,10 +346,19 @@ func update(
 			# `threshold = 0` and the whole disc is cloud — the recipe's rule, and the reason a hazy world
 			# reads as a shroud rather than as an absent deck.
 			var veil := StoichonBodyRenderer.cloud_gain(deck.albedo, deck.palette, 1.0)
-			StoichonBodyRenderer.apply_cloud_map(
-				deck.material, StoichonBodyRenderer.white_texel(), 0, 0.0, veil.value, deck.coverage,
-				deck.tau
-			)
+			# **A RADIANCE, not a reflectance** — see `StoichonCloudVolume.lit_radiance`. An in-scatter built from a
+			# reflectance can only darken a frame that is already lit, and a thick cloud's interior then goes black
+			# instead of white.
+			if deck.volume != null:
+				deck.volume.material.set_shader_parameter("cloud_radiance",
+					StoichonCloudVolume.lit_radiance(
+						deck.palette, veil.value, float(body.air.get("sun_intensity", 0.0))
+					))
+			for target: Material in targets:
+				StoichonBodyRenderer.apply_cloud_map(
+					target, StoichonBodyRenderer.white_texel(), 0, 0.0, veil.value, deck.coverage,
+					deck.tau
+				)
 			# **A uniform veil casts a uniform shadow**: a one-texel white map with `threshold = 0` is a single
 			# thickness everywhere, which is what a deck the model calls FEATURELESS actually is.
 			_publish_deck_shadow(body, deck, StoichonBodyRenderer.white_texel(), 0.0, 0)
@@ -435,9 +369,17 @@ func update(
 		var mean := maps.opacity_mean_of(body.id, deck.index)
 		var gain := StoichonBodyRenderer.cloud_gain(deck.albedo, deck.palette, mean)
 		var threshold := maps.threshold_of(body.id, deck.index)
-		StoichonBodyRenderer.apply_cloud_map(
-			deck.material, texture, width, threshold, gain.value, 1.0, deck.tau
-		)
+		# **The volume's in-scatter is a RADIANCE, so it is published beside the map** — the same gain, the same
+		# palette, and the scene's own illuminance. `StoichonCloudVolume.lit_radiance` carries the why.
+		if deck.volume != null:
+			deck.volume.material.set_shader_parameter("cloud_radiance",
+				StoichonCloudVolume.lit_radiance(
+					deck.palette, gain.value, float(body.air.get("sun_intensity", 0.0))
+				))
+		for target: Material in targets:
+			StoichonBodyRenderer.apply_cloud_map(
+				target, texture, width, threshold, gain.value, 1.0, deck.tau
+			)
 		_publish_deck_shadow(body, deck, texture, threshold, width)
 
 

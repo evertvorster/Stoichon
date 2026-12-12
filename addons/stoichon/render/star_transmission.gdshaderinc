@@ -96,8 +96,8 @@ const float STAR_MIN_HALF_WIDTH = 1.0e-6;
 // elevation, and it grows without bound as the star sets — so the light dies continuously into the sunset
 // rather than being cut.
 vec3 star_air_transmittance(vec3 up, vec3 star_direction, float altitude, float solid_radius) {
-	// **The law is `air_optics.gdshaderinc`'s**, shared with the composition pass's kernel — one transcription, so the
-	// fog, the deck, the shell and the surface cannot come to disagree about how orange the sunset is.
+	// **The law is `air_optics.gdshaderinc`'s**, shared with the deck, the shell and the surface — one transcription, so
+	// they cannot come to disagree about how orange the sunset is.
 	return cloud_air_sun_transmittance(
 		air_rayleigh, air_rayleigh_height, air_absorption, air_mie, air_mie_height,
 		dot(up, star_direction), altitude, solid_radius

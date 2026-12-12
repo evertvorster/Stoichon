@@ -43,7 +43,9 @@ var start_direction: Vector3 = Vector3.ZERO
 ## The world's clock at the beginning of a story that has not been played yet.
 var start_time: float = 0.0
 
-## The environment the scene built, so the game can turn its volumetric fog on and off.
+## The environment the scene built — its tonemap, its background and its ambient. **Not Godot's volumetric fog**: the
+## air was that once, and it was removed on 2026-10-13 because a FogVolume cannot render a sky. Nothing here touches
+## `environment.volumetric_fog_enabled`, and a comment that said it did outlived the mechanism by two months.
 var environment: Environment
 ## The background sky: the real star field. Null when the catalogue did not load, in which case the
 ## environment keeps a flat background colour rather than rendering a black sky that reads as a bug.
@@ -220,24 +222,6 @@ func build(parent: Node) -> StoichonSystemScene:
 
 ## **The rings, once a drawn frame** — the eye's angle, the band's own radiance, and the few uniforms the shader
 ## needs. The machine is `StoichonSceneRings`; this supplies the three things it may not go and find.
-## **The fog of the frame**: whichever body's slab the eye is deepest into. Empty in clear air.
-##
-## One answer for the frame, because the eye is in one place — and it is asked here rather than inside the per-body
-## loop for the reason that loop taught once already: the last body walked would otherwise decide it, and the last
-## body is usually the star.
-func fog() -> Dictionary:
-	var answer := {}
-	var deepest := 0.0
-	for body in bodies:
-		if body.decks.is_empty():
-			continue
-		var candidate := deck_stack.fog_for(body)
-		var alpha: float = candidate.get("alpha", 0.0) if not candidate.is_empty() else 0.0
-		if alpha > deepest:
-			deepest = alpha
-			answer = candidate
-	return answer
-
 
 ## **The transparent stack, ordered per body.** Evert, 2026-12-07: *"I think that is the proper way, we draw per body."*
 ##
@@ -263,8 +247,8 @@ const BAND_MAX := 7
 ## project allows. Two cases, and each satisfies Evert's rule for the rings (a shell between the eye and a ring
 ## draws over it, a ring between the eye and a shell draws over that):
 ##
-##     eye outside the air:  air 0 · decks 1 … n · sheet n+1 · rocks n+2
-##     eye inside the air:   sheet 0 · rocks 1 · air 2 · decks 3 … n+2
+##     eye outside the air:  air 0 · decks 1 … n · sheet n+1 · rocks n+2 · volume n+3
+##     eye inside the air:   sheet 0 · rocks 1 · air 2 · decks 3 … n+2 · volume n+3
 ##
 ## **A RING IS TWO SLOTS.** `StoichonRingView.set_priority` writes the dust sheet one below its rocks, so a band
 ## that reserved one slot put the sheet on the slot underneath the ring — the planet's topmost cloud deck — and two
@@ -278,8 +262,8 @@ const BAND_MAX := 7
 ## overtake need the band to run out — which is `BAND_SLOTS` 16 against a body with thirteen decks, and content
 ## decides that, so it is bounded rather than impossible.
 static func band_layout(inside: bool, decks: int) -> Dictionary:
-	# What a band spends besides its decks: the air, and the ring's sheet and rocks.
-	var reserved := 3
+	# What a band spends besides its decks: the air, the local volume, and the ring's sheet and rocks.
+	var reserved := 4
 	var first := 3 if inside else 1
 	var stack := clampi(decks, 0, BAND_SLOTS - reserved)
 	var slots: Array[int] = []
@@ -288,6 +272,11 @@ static func band_layout(inside: bool, decks: int) -> Dictionary:
 	return {
 		"decks": slots,
 		"air": 2 if inside else 0,
+		# **The volume draws LAST, on top of every other layer of the body.** Evert, 2026-12-12: *"the volumetric
+		# shader needs to draw last, on top of all the other shaders."* It is the medium the eye is inside, so it is
+		# nearer than anything behind it — and the deck writes depth at the same distance as the prism's far wall, so
+		# anything earlier would reject it. It also pairs with `depth_test_disabled` in the volume's own shader.
+		"volume": first + stack + (0 if inside else 2),
 		"ring": 1 if inside else first + stack + 1,
 	}
 
@@ -344,6 +333,12 @@ func _assign_transparent_bands(bodies: Array, observer: Vector3) -> void:
 		for view in rings.views:
 			if view.get_parent() == body.node:
 				view.set_priority(base + int(layout["ring"]))
+		# **The volume is a transparent layer of the same body**, so it takes the slot `band_layout` reserves for
+		# it. Two materials at one priority are ordered by nothing — the fault the ring's sheet had until
+		# 2026-12-12 — and this is the same class of layer, added the same way.
+		for deck in body.decks:
+			if deck.volume != null:
+				deck.volume.set_priority(base + int(layout["volume"]))
 
 
 ## The ring views the system built, for tests and for anything that needs to see what a ring is drawn as.
@@ -351,6 +346,8 @@ func ring_views() -> Array[StoichonRingView]:
 	return rings.views
 
 
+## **The rings, once a drawn frame** — the eye's angle, the band's own radiance, and the few uniforms the shader
+## needs. The machine is `StoichonSceneRings`; this supplies the three things it may not go and find.
 func update_rings(pixel: float, observer: Vector3, camera: Camera3D = null) -> void:
 	rings.update(pixel, observer, camera, star(), star_light, _materials())
 
@@ -1541,10 +1538,21 @@ func _publish_body_frame(
 		materials.append(body.interior_material)
 	for deck in body.decks:
 		materials.append(deck.material)
+		# **And its volume**, so the star reaches the medium inside the cloud through the same call that reaches the
+		# cloud. A volume that missed this would be lit from a default rather than from the star.
+		if deck.volume != null:
+			materials.append(deck.volume.material)
 	for material in materials:
 		StoichonBodyRenderer.face_surface_star(material, sun_model, star_angle, eye_radii, pixel_angle)
 	# **Each deck's eye is divided by ITS OWN radius** — `eye_radius < 1` is the test for being inside that
 	# deck's sphere, and the deck's points sit at `radius + height`, not at the body's radius.
+	# **The STAR's colour to the volumes**, which are the only thing here that lights itself: everything else is lit by
+	# the engine's light, and the engine applies the temperature without exposing it. Same star, same hue.
+	if star_light != null:
+		var star_rgb := Vector3(star_light.colour.r, star_light.colour.g, star_light.colour.b)
+		for deck in body.decks:
+			if deck.volume != null:
+				deck.volume.material.set_shader_parameter("star_colour", star_rgb)
 	for deck in body.decks:
 		StoichonBodyRenderer.face_deck(
 			deck.material, eye_model / maxf(body.radius + deck.height, 1.0)
@@ -1568,6 +1576,29 @@ func _publish_body_frame(
 	# them gets the same rule, which is the best a static depth sort can do. The decks' order against the AIR is
 	# untouched: this only ever ranges inside the band `DECK_PRIORITY_BASE - n … DECK_PRIORITY_BASE`.
 	var eye_radius := eye_model.length()
+	# **The volume, when the eye is in reach of its slab** — and only there. Evert, 2026-12-12: *"it reads as a flat disk,
+	# and has the artifacts of something being drawn at exactly the same height as something else."* That was the gate:
+	# with the volume drawn anywhere in the AIR, it drew a second copy of a cloud the deck was already drawing correctly
+	# — the same cloud, twice, at the same height, one lit and one not. Above its `near_range` the deck has it.
+	#
+	# Drawn AFTER every other layer of the body (`depth_test_disabled`, top band slot) and entirely local: the prism's
+	# own geometry, its own radial window and its own vertical profile bound it to a few kilometres around the eye.
+	# **The deck takes no part in the handover** — its near fade is per-fragment and already local.
+	for deck in body.decks:
+		if deck.volume == null:
+			continue
+		var deck_base := body.radius + deck.height
+		var outside := maxf(maxf(deck_base - eye_radius, eye_radius - (deck_base + deck.thickness)), 0.0)
+		# **A BAND, not a gate.** Approaching the slab from above or below used to switch the volume on between one
+		# frame and the next. Evert, 2026-12-12: *"there should be a fade in band for the volume effect itself too."*
+		var near := StoichonDeckStack.fade_range(deck.thickness, deck.tau)
+		var approach := 1.0 - clampf(outside / maxf(near, 1.0), 0.0, 1.0)
+		var reachable := approach > 0.01
+		deck.volume.visible = reachable
+		if reachable:
+			# **The ball goes on the EYE**, because that is where the deck's near fade has hollowed it out — its fade
+			# is a function of the distance from the eye, so the hole is a ball around the eye and nothing else fits.
+			deck.volume.publish(eye_model, approach)
 	for deck in body.decks:
 		var reach := absf(body.radius + deck.height - eye_radius)
 		var rank := 0

@@ -59,34 +59,6 @@ var max_multiplier := StoichonExposure.MAX_MULTIPLIER
 ## dispatch, so the setting is hot — `main._apply_settings` is its one writer.
 var adaptation_rate := StoichonExposure.ADAPTATION_RATE
 
-## **The cloud's veil**, as `(r, g, b, alpha)` in the same radiance units as the frame: rgb is the cloud's own
-## bright colour, alpha how much of the frame it covers. Zero — the default — is no fog at all.
-##
-## Set once a frame by the game from the deck the eye is in (see `StoichonDeckStack.fog_for`), and applied in the
-## **apply** dispatch, after the exposure gain. That ordering is the whole point: the metre samples the frame in the
-## dispatch before it, so fog can never drive the exposure.
-var _fog := Vector4(0.0, 0.0, 0.0, 0.0)
-
-## The air the fog is tinted through, and where the eye is in it. Read off the deck's material by the game, because
-## those are the numbers the deck itself draws with.
-
-var _air := {
-	"rayleigh": Vector3.ZERO, "rayleigh_height": 0.0, "absorption": Vector3.ZERO,
-	"mie": 0.0, "mie_height": 0.0, "cos_elevation": 0.0, "altitude": 0.0, "radius": 0.0,
-}
-
-
-## Hand the veil its numbers for this frame: the cloud's palette (its bright hue without any light), how much of the
-## frame it covers — **already including the cloud's own density at the camera**, which the game evaluates — and the
-## air between the eye and the star, which the kernel turns into the colour.
-func set_fog(palette: Vector3, alpha: float, air: Dictionary) -> void:
-	_fog = Vector4(palette.x, palette.y, palette.z, clampf(alpha, 0.0, 1.0))
-	# **An empty dictionary means "keep the last air"**: with no fog the kernel never evaluates the tint, so the air
-	# it would have used does not matter — and replacing it with `{}` would make the packing read a missing key.
-	if not air.is_empty():
-		_air = air
-
-
 ## Built in the first callback rather than in `_init`: a headless run has no `RenderingDevice`, and a
 ## construction that assumed one would fail there for no reason.
 var _built := false
@@ -226,11 +198,6 @@ void main() {
 """
 
 ## The frame times that one number.
-## **The air's own law, concatenated in front of the kernel**, so the fog's colour is computed by the same GLSL the
-## deck, the shell and the surface compile — not by a second transcription on the CPU. Evert, 2026-12-04: *"Seems silly
-## that we can't just read what the shader already compiles, why do we have to re-invent the wheel?"*
-const AIR_OPTICS := "res://addons/stoichon/render/air_optics.gdshaderinc"
-
 
 
 const APPLY_BODY := """layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
@@ -244,11 +211,7 @@ layout(std430, set = 0, binding = 1) buffer State {
 // the wrong colour in the wrong places. Four-float groups have no padding at all, and the packing array below is then
 // literally this struct read in order.
 layout(push_constant, std430) uniform Params {
-	vec4 screen;      // size.xy, inv_gain, fog_alpha
-	vec4 palette;     // the cloud's palette rgb, the star's cosine elevation
-	vec4 rayleigh;    // the air's Rayleigh vector, its scale height
-	vec4 absorption;  // the air's absorption vector, Mie
-	vec4 misc;        // Mie scale height, altitude, solid radius
+	vec4 screen;      // size.xy, inv_gain, unused
 } params;
 void main() {
 	ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
@@ -261,49 +224,7 @@ void main() {
 	// **`inv_gain` is the last step of the lift**: the frame was written `GAIN` times its radiance, so the
 	// multiplier is applied against a frame that is that much larger. See `StoichonRadiance`.
 	vec3 exposed = c.rgb * state.value.x * params.screen.z;
-	// **The fog's colour is the cloud's colour AS THE LIGHT LEAVES IT** — its palette times the air's own per-channel
-	// transmittance at the eye, from the shared law above. At the terminator that is the blue cut by ~140x against the
-	// red's ~7x, so the veil turns orange with the cloud instead of staying white.
-	// **And it takes the frame's exposure.** The palette is in the frame's own radiance units, so the veil is in front
-	// of the eye and must be lit like what is behind it: unscaled, it was the one part of the picture an auto-exposure
-	// could not touch, and it went brighter than the cloud it was replacing as soon as the exposure fell below one.
-	// It is applied *after* the metering (the dispatch below reads the frame as written), so a veil still cannot drive
-	// the exposure — only follow it.
-	// **The alpha already carries the cloud's density at the camera**: the game evaluates the field there — one
-	// `StoichonCloudField.intensity_at()` a frame, ~7 us interpreted — and hands it over through the same `covered`
-	// ramp the deck draws with. Nothing is sampled here, which is right: a map fetch would quantise the fog to a
-	// 4.9 km texel and leave it hanging past the edge of a cloud.
-	vec3 tint = vec3(1.0);
-	if (params.screen.w > 0.0) {
-		tint = cloud_air_sun_transmittance(
-			params.rayleigh.xyz, params.rayleigh.w, params.absorption.xyz,
-			params.absorption.w, params.misc.x, params.palette.w,
-			params.misc.y, params.misc.z
-		);
-	}
-	// **THE VEIL IS THE CLOUD'S HUE AT THE CLOUD'S OWN LIT BRIGHTNESS, FLOORED AT THE SCREEN'S OWN MEAN.**
-	//
-	// Three faults have been flown on this block and each one is why a line is here:
-	//
-	//   * a palette with no light in it is a REFLECTANCE — a fraction of a light mixed into a frame that is already
-	//     lit — and it darkened the screen;
-	//   * a floor per PIXEL makes a bright sky impossible to veil, and the fog vanished at the terminator;
-	//   * and the floor was NEUTRAL, so at the terminator — where the cloud is orange and the sky is brighter than the
-	//     veil — the cover came out white-grey while the clouds it was covering were orange. Evert, 2026-12-10:
-	//     *"The cumulus clouds at the terminator are orange, but when I fly through them the fog is white/grey."*
-	//
-	// So the brightness is `max(lit, mean)` and the HUE is carried through both. A `max` per channel takes the brighter
-	// of the two colours, which is the grey one — the hue has to be the multiplicand and the brightness the scalar.
-	//
-	// `state.value.y` is the luminance the meter measured, in reference units and before the multiplier, and
-	// `params.palette.w` is the star's cosine at the eye. A cloud with no sun on it keeps its colour and takes the night
-	// frame's own brightness: the cover exists, and it is dark. Evert, 2026-12-10: *"clouds exist at night"*.
-	vec3 hue = params.palette.xyz * tint * params.screen.z;
-	float hue_luma = dot(hue, vec3(0.2126, 0.7152, 0.0722));
-	float lit = hue_luma * params.palette.w;
-	vec3 cover = hue * (max(lit, state.value.y) / max(hue_luma, 1.0e-6));
-	vec3 veiled = mix(exposed, cover * state.value.x, params.screen.w);
-	imageStore(color_image, pos, vec4(veiled, c.a));
+	imageStore(color_image, pos, vec4(exposed, c.a));
 }
 """
 
@@ -311,10 +232,7 @@ void main() {
 func _build(rd: RenderingDevice) -> void:
 	_shader_sample = _compile(rd, SAMPLE_SOURCE)
 	_shader_finalize = _compile(rd, FINALIZE_SOURCE)
-	# **The shared law goes in front of the body, after the version pragma** — the one place in this pass where a
-	# `.gdshaderinc` is read as text rather than `#include`d, which is what a raw `RenderingDevice` kernel requires.
-	var optics := FileAccess.get_file_as_string(AIR_OPTICS)
-	_shader_apply = _compile(rd, "#version 450\n" + optics + "\n" + APPLY_BODY)
+	_shader_apply = _compile(rd, "#version 450\n" + APPLY_BODY)
 	if not _shader_sample.is_valid() or not _shader_finalize.is_valid() or not _shader_apply.is_valid():
 		_status = "a shader failed to compile — see the errors above"
 		return
@@ -413,15 +331,9 @@ func _render_callback(_callback_type: int, render_data: RenderData) -> void:
 	rd.compute_list_add_barrier(list)
 	rd.compute_list_bind_compute_pipeline(list, _pipeline_apply)
 	rd.compute_list_bind_uniform_set(list, apply_set, 0)
-	var rayleigh: Vector3 = _air.rayleigh
-	var absorption: Vector3 = _air.absorption
 	rd.compute_list_set_push_constant(list, PackedFloat32Array([
-		size.x, size.y, 1.0 / StoichonRadiance.GAIN, _fog.w,
-		_fog.x, _fog.y, _fog.z, _air.cos_elevation,
-		rayleigh.x, rayleigh.y, rayleigh.z, _air.rayleigh_height,
-		absorption.x, absorption.y, absorption.z, _air.mie,
-		_air.mie_height, _air.altitude, _air.radius, 0.0,
-	]).to_byte_array(), 80)
+		size.x, size.y, 1.0 / StoichonRadiance.GAIN, 0.0,
+	]).to_byte_array(), 16)
 	rd.compute_list_dispatch(
 		list, ceili(size.x / float(BLOCK)), ceili(size.y / float(BLOCK)), 1
 	)

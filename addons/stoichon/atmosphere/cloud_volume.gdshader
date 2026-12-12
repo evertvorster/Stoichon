@@ -1,8 +1,8 @@
 shader_type spatial;
 // **The cloud you are inside, as a medium.** The deck beside this file is a shell carrying a coverage map; it stops
-// being a surface once the eye is within its own `near_range`, and until now a screen-space veil (`fog_for`, driven
-// into the exposure pass) covered the hole that left. This marches the same map instead, through the deck's own slab,
-// over a few kilometres around the eye.
+// being a surface once the eye is within its own `near_range`, and until 2026-12-12 a screen-space veil (`fog_for`,
+// driven into the exposure pass's kernel) covered the hole that left. **That veil is gone**, and this is what replaced
+// it: the same map, marched through the deck's own slab, over a few kilometres around the eye.
 //
 // **The field is the SAME map the shell draws**, sampled through the same `cloud_coverage` include, so the two cannot
 // disagree about where the cloud is. That is the property the design rests on — `Unified atmosphere and clouds`

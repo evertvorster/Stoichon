@@ -10,9 +10,10 @@ extends MeshInstance3D
 ## from sharing a material.
 ##
 ## **What this slice is, and what it is not.** It draws the deck's own map, unlit, with a skewed-smoothstep vertical
-## profile. No sun march, no 3D structure inside the slab, and the fog it is meant to replace is still drawing. The
-## seam is proved first; the light comes after it, because `Unified atmosphere and clouds` §15 records what six
-## flights spent discovering that judgement without an instrument does not converge.
+## profile. No sun march and no 3D structure inside the slab yet. **The screen-space fog it replaced is deleted** (the
+## same change, 2026-12-12), so this is the only thing standing between the deck's near fade and an empty sky. The
+## seam was proved before the veil came out, and the light comes next — `Unified atmosphere and clouds` §15 records
+## what six flights spent discovering that judgement without an instrument does not converge.
 ##
 ## **The prism is the slab's own geometry** — `base_radius` to `top_radius` at the eye's own horizontal position —
 ## and its horizontal reach is `window_radius`, which is under measurement rather than chosen: the balance between

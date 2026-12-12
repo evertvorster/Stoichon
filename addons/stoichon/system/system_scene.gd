@@ -43,7 +43,9 @@ var start_direction: Vector3 = Vector3.ZERO
 ## The world's clock at the beginning of a story that has not been played yet.
 var start_time: float = 0.0
 
-## The environment the scene built, so the game can turn its volumetric fog on and off.
+## The environment the scene built — its tonemap, its background and its ambient. **Not Godot's volumetric fog**: the
+## air was that once, and it was removed on 2026-10-13 because a FogVolume cannot render a sky. Nothing here touches
+## `environment.volumetric_fog_enabled`, and a comment that said it did outlived the mechanism by two months.
 var environment: Environment
 ## The background sky: the real star field. Null when the catalogue did not load, in which case the
 ## environment keeps a flat background colour rather than rendering a black sky that reads as a bug.
@@ -220,24 +222,6 @@ func build(parent: Node) -> StoichonSystemScene:
 
 ## **The rings, once a drawn frame** — the eye's angle, the band's own radiance, and the few uniforms the shader
 ## needs. The machine is `StoichonSceneRings`; this supplies the three things it may not go and find.
-## **The fog of the frame**: whichever body's slab the eye is deepest into. Empty in clear air.
-##
-## One answer for the frame, because the eye is in one place — and it is asked here rather than inside the per-body
-## loop for the reason that loop taught once already: the last body walked would otherwise decide it, and the last
-## body is usually the star.
-func fog() -> Dictionary:
-	var answer := {}
-	var deepest := 0.0
-	for body in bodies:
-		if body.decks.is_empty():
-			continue
-		var candidate := deck_stack.fog_for(body)
-		var alpha: float = candidate.get("alpha", 0.0) if not candidate.is_empty() else 0.0
-		if alpha > deepest:
-			deepest = alpha
-			answer = candidate
-	return answer
-
 
 ## **The transparent stack, ordered per body.** Evert, 2026-12-07: *"I think that is the proper way, we draw per body."*
 ##
@@ -360,6 +344,8 @@ func ring_views() -> Array[StoichonRingView]:
 	return rings.views
 
 
+## **The rings, once a drawn frame** — the eye's angle, the band's own radiance, and the few uniforms the shader
+## needs. The machine is `StoichonSceneRings`; this supplies the three things it may not go and find.
 func update_rings(pixel: float, observer: Vector3, camera: Camera3D = null) -> void:
 	rings.update(pixel, observer, camera, star(), star_light, _materials())
 

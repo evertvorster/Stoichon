@@ -138,6 +138,22 @@ void vertex() {
 // `* 0.5 + 0.5` a real [0, 1] rather than something that clamps at one end.
 const float DETAIL_BOUND = 1.0 / 1.75;
 
+// **THE COVERAGE RAMP, AND IT SATURATES AT THE THRESHOLD.** The deck's `cloud_covered` is symmetric —
+// `smoothstep(threshold - s, threshold + s, field)` — so widening `s` moves its SATURATION point outward, and every
+// sample that no longer reaches 1 carries less density. That is not a softer edge, it is a thinner cloud: on a thick
+// cumulus most of the column stops reaching full coverage, the depth halves, and the horizon comes back through it.
+// Evert, twice: *"Once the structure has gone in the clouds, so should the backdrop — everything should be invisible
+// because of the water vapour obscuring everything, literally a fog"*, and after it was broken again: *"We've lost the
+// complete white-out from the middle to the bottom of a thick cumulus cloud."*
+//
+// **So the ramp's top edge is the THRESHOLD ITSELF**, and `softness` only lengthens the tail BELOW it. Everything at or
+// above the threshold carries the layer's full column depth, always; the feather decides how gradually a sample with
+// no cloud in it fades in. Any future change here has to keep that — it is the white-out.
+float volume_covered(float field, float cover_threshold, float feather) {
+	return smoothstep(cover_threshold - feather, cover_threshold, field);
+}
+
+
 void fragment() {
 
 	vec3 to_far = v_offset;
@@ -178,7 +194,7 @@ void fragment() {
 			cover, cloud_map_uv(eye_direction),
 			cloud_uv_lod(eye_direction, footprint, float(cover_width))
 		).r;
-		float in_cloud = cloud_covered(eye_field, threshold, softness);
+		float in_cloud = volume_covered(eye_field, threshold, softness);
 		// **Twice as strong, at Evert's request** (2026-12-12): the factor reaches full presence on half the coverage it
 		// used to need, so a cloud the eye is genuinely inside is not thinned by a coarse texel of the map. Clamped at
 		// 1 because presence multiplies the slab's own optical depth — above 1 the medium would be denser than the
@@ -273,7 +289,7 @@ void fragment() {
 			// So the erode is scaled by how far the sample already is from solid — `covered × profile` computed
 			// BEFORE the erode, because the erode is what we are scaling. Solid at the base → no structure; the top,
 			// and the horizontal edge where `covered` is halfway up its ramp, get all of it.
-			float solid = cloud_covered(field, threshold, softness) * profile;
+			float solid = volume_covered(field, threshold, softness) * profile;
 			float detail = clamp((fnl_fbm3_banded(
 				p, detail_seed, 1.0 / max(detail_scale, 1.0), 3, 0.5, 2.0, DETAIL_BOUND, pixel_metres
 			) + 1.0) * 0.5, 0.0, 1.0);
@@ -283,7 +299,7 @@ void fragment() {
 			// layers."* Scaling by `(1 − solid)` already means this bites only where the cloud is marginal; taking the
 			// positive half away keeps its edge structure and leaves a gap a gap.
 			field -= (1.0 - detail) * detail_strength * (1.0 - solid);
-			float density = cloud_covered(field, threshold, softness) * profile * window * presence;
+			float density = volume_covered(field, threshold, softness) * profile * window * presence;
 			if (density <= 0.0) {
 				continue;
 			}
@@ -311,7 +327,7 @@ void fragment() {
 					cover, cloud_map_uv(normalize(q)),
 					cloud_uv_lod(normalize(q), footprint, float(cover_width))
 				).r;
-				light_tau += cloud_covered(q_field, threshold, softness) * q_profile * light_dt;
+				light_tau += volume_covered(q_field, threshold, softness) * q_profile * light_dt;
 			}
 			lit = max(lit, exp(-light_tau * extinction));
 			float step_transmittance = exp(-density * extinction * dt);

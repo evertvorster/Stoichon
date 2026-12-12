@@ -135,6 +135,17 @@ func _test_the_volume_is_visible_inside_its_slab(h, root: Node) -> void:
 	h.check(volume != null, "Titan's deck has a volume")
 	if volume == null:
 		return
+	# **THE WHITE-OUT GUARD.** The volume's coverage ramp must SATURATE at the threshold, not above it: a symmetric ramp
+	# whose width is widened moves its saturation point outward, every sample there carries less than full density, and
+	# a thick cumulus stops blocking the horizon. That has now been broken once, by exactly that change, so the form is
+	# pinned in the source rather than left to a comment: `smoothstep(threshold - feather, threshold, field)`.
+	var source := FileAccess.get_file_as_string(
+		"res://addons/stoichon/atmosphere/cloud_volume.gdshader"
+	)
+	h.check(source.contains("smoothstep(cover_threshold - feather, cover_threshold, field)"),
+		"the volume's coverage ramp saturates AT the threshold, which is the white-out")
+	h.check(not source.contains("float density = cloud_covered("),
+		"and the density does not go through the deck's symmetric ramp")
 	# **Its own ramp, wider than the deck's** — the ramp is what the ray's jitter crosses, and at the deck's 0.05 a
 	# one-step shift takes a sample from no-cloud to cloud, which is the hard dot.
 	var softness := float(volume.material.get_shader_parameter("softness"))

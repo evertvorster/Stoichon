@@ -91,16 +91,12 @@ func _test_the_volume_stands_for_the_decks_own_slab(h, root: Node) -> void:
 			h.check_near(float(volume.material.get_shader_parameter("top_radius")),
 				body.radius + deck.height + deck.thickness,
 				"and its top is the deck's top (%s#%d)" % [id, deck.index], 0.5)
-			# **A ball the size of the deck's fade, not a slab.** The proxy is a sphere of the same radius the deck
-			# hollows out over, which is what makes the two line up.
+			# **Twice the deck's near range.** The ball is a plateau over the whole hollowed region and a second
+			# `near_range` of falloff beyond it, so the medium covers MORE than the hole rather than exactly it —
+			# which is what keeps the handover from leaving a thin band. Evert, 2026-12-12.
 			h.check_near(float(volume.material.get_shader_parameter("window_radius")),
-				StoichonDeckStack.fade_range(deck.thickness, deck.tau),
-				"and its radius is the deck's own near range (%s#%d)" % [id, deck.index], 0.5)
-			# **The prism's reach is derived, not chosen**: it is the deck's own `near_range`, so the volume covers
-			# exactly the ground the shell gave up. A literal would be a second answer to a question answered.
-			h.check_near(float(volume.material.get_shader_parameter("window_radius")),
-				StoichonDeckStack.fade_range(deck.thickness, deck.tau),
-				"and its reach is the deck's own near range (%s#%d)" % [id, deck.index], 0.5)
+				2.0 * StoichonDeckStack.fade_range(deck.thickness, deck.tau),
+				"and its radius is TWICE the deck's own near range (%s#%d)" % [id, deck.index], 0.5)
 			h.check(not volume.visible,
 				"and it starts off, because nothing is near it yet (%s#%d)" % [id, deck.index])
 	# **A haze has no slab to fill** and states `thickness` 0 by design, so it gets no volume — Jupiter's white zones

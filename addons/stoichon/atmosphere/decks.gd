@@ -195,8 +195,11 @@ func build(body: StoichonSceneBody, materials: StoichonMaterialTable, light: Vec
 		if deck.haze or deck.thickness <= 0.0:
 			continue
 		deck.volume = StoichonCloudVolume.of(deck)
+		# **Twice the deck's near range**: full strength across the whole hollowed ball, then a second `near_range` of
+		# falloff beyond it. Evert, 2026-12-12: *"let the volume extend further than the hole… full strength till where
+		# the fade-in of the vertex shader stops, and then fade out over the same distance again."*
 		deck.volume.set_slab(
-			body.radius, deck, StoichonDeckStack.fade_range(deck.thickness, deck.tau)
+			body.radius, deck, 2.0 * StoichonDeckStack.fade_range(deck.thickness, deck.tau)
 		)
 		# **The two constants `apply_cloud_map` does not carry.** It publishes the map, the threshold, the gain and the
 		# optical depth; the hue and the edge softness are set once, by `deck_material`, on the deck's own material.

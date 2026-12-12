@@ -152,12 +152,17 @@ void fragment() {
 			// **The window is in the DENSITY, not only in the mesh.** That is what lets the prism have no edge: the
 			// medium fades to nothing at its own boundary, so a coarser mesh, a larger prism or an eye outside it
 			// cannot produce a cut. It is also why the geometry may overshoot harmlessly.
-			// **Full strength through the ball, and only the last fifteenth of it fades.** The first version ran
-			// `1 - smoothstep(0, r, d)` — the deck's fade inverted, which is right as a weight but wrong as a DENSITY:
-			// the light a ray accumulates is then `σ·r/2` instead of `σ·thickness`, and on Earth's water deck that is
-			// **22 %** of the slab. The hole in the deck was left three-quarters empty, which is exactly how faint it
-			// looked. The deck's own fade is what makes the handover smooth; this only has to end cleanly.
-			float window = 1.0 - smoothstep(window_radius * 0.85, window_radius, length(offset));
+			// **Full strength out to where the deck's fade-in stops, then faded out over the SAME distance again.**
+			// Evert, 2026-12-12: *"let the volume extend further than the hole, ie: full strength till where the
+			// fade-in of the vertex shader stops, and then fade out over the same distance again."* So `window_radius`
+			// is twice the deck's `near_range`: a plateau over the hollowed ball and a second `near_range` of falloff
+			// beyond it. The medium therefore covers MORE than the hole rather than exactly it — the deck is drawing
+			// again out there, and the overlap is what stops the handover leaving a thin band.
+			//
+			// The first version ran `1 - smoothstep(0, r, d)`, which is right as a WEIGHT and wrong as a DENSITY: the
+			// depth a ray accumulates becomes `σ·r/2` rather than `σ·thickness`, 22 % of the slab on Earth's water
+			// deck. The hole was left three-quarters empty, which is exactly how faint it looked.
+			float window = 1.0 - smoothstep(window_radius * 0.5, window_radius, length(offset));
 			if (window <= 0.0) {
 				continue;
 			}
@@ -187,10 +192,19 @@ void fragment() {
 			// camera is moving."* `p` is the sample in the BODY's own frame, so the cloud stays where it is and new
 			// cloud arrives from the direction of travel. `p` is ~6.4e6 m in `float`, a quantum of ~0.5 m — 0.2 % of a
 			// 300 m billow, which is why the coarseness costs nothing here.
+			// **Structure lives where the cloud is THIN.** Evert, 2026-12-12: *"when the cloud is really thick, there
+			// should be hardly any structure at all, but when reaching the top or the edge, where the density is less,
+			// there should be more structure until you are out of the clouds."* Which is also what a cloud does: an
+			// optically thick body hides its own interior, and its billows are visible only where you can see INTO it.
+			//
+			// So the erode is scaled by how far the sample already is from solid — `covered × profile` computed
+			// BEFORE the erode, because the erode is what we are scaling. Solid at the base → no structure; the top,
+			// and the horizontal edge where `covered` is halfway up its ramp, get all of it.
+			float solid = cloud_covered(field, threshold, softness) * profile;
 			float detail = clamp((fnl_fbm3_banded(
 				p, detail_seed, 1.0 / max(detail_scale, 1.0), 3, 0.5, 2.0, DETAIL_BOUND, pixel_metres
 			) + 1.0) * 0.5, 0.0, 1.0);
-			field += (detail - 0.5) * detail_strength;
+			field += (detail - 0.5) * detail_strength * (1.0 - solid);
 			float density = cloud_covered(field, threshold, softness) * profile * window;
 			if (density <= 0.0) {
 				continue;

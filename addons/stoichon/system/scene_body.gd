@@ -168,6 +168,10 @@ class Deck:
 	## The origin those points are measured from: the near-eye point at *this* level's radius. Metres, like the
 	## ground's, so the node's scale stays 1 and its basis cannot round a planet-sized coordinate.
 	var origin := Vector3.ZERO
+	## **The volume that stands for this slab when the eye is inside it**, or null. Built for the lowest deck only —
+	## the one a landing passes through — and only where the slab has a thickness to march. `StoichonCloudVolume`
+	## carries the reasoning for the split and for the prism.
+	var volume: StoichonCloudVolume
 ## The **point of light** this body becomes once it is too small to be a disc: a camera-facing quad,
 ## sized to the disc it would have had and coloured by its radiance. Hidden while the body is drawn as
 ## geometry. Set by `StoichonSystemScene.update_lod`.

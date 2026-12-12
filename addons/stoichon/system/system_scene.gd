@@ -263,8 +263,8 @@ const BAND_MAX := 7
 ## project allows. Two cases, and each satisfies Evert's rule for the rings (a shell between the eye and a ring
 ## draws over it, a ring between the eye and a shell draws over that):
 ##
-##     eye outside the air:  air 0 · decks 1 … n · sheet n+1 · rocks n+2
-##     eye inside the air:   sheet 0 · rocks 1 · air 2 · decks 3 … n+2
+##     eye outside the air:  air 0 · decks 1 … n · volume n+1 · sheet n+2 · rocks n+3
+##     eye inside the air:   sheet 0 · rocks 1 · air 2 · decks 3 … n+2 · volume n+3
 ##
 ## **A RING IS TWO SLOTS.** `StoichonRingView.set_priority` writes the dust sheet one below its rocks, so a band
 ## that reserved one slot put the sheet on the slot underneath the ring — the planet's topmost cloud deck — and two
@@ -278,8 +278,8 @@ const BAND_MAX := 7
 ## overtake need the band to run out — which is `BAND_SLOTS` 16 against a body with thirteen decks, and content
 ## decides that, so it is bounded rather than impossible.
 static func band_layout(inside: bool, decks: int) -> Dictionary:
-	# What a band spends besides its decks: the air, and the ring's sheet and rocks.
-	var reserved := 3
+	# What a band spends besides its decks: the air, the local volume, and the ring's sheet and rocks.
+	var reserved := 4
 	var first := 3 if inside else 1
 	var stack := clampi(decks, 0, BAND_SLOTS - reserved)
 	var slots: Array[int] = []
@@ -288,7 +288,10 @@ static func band_layout(inside: bool, decks: int) -> Dictionary:
 	return {
 		"decks": slots,
 		"air": 2 if inside else 0,
-		"ring": 1 if inside else first + stack + 1,
+		# **The volume sits immediately above the deck stack in both cases** — it draws the same cloud the decks
+		# do and it replaces them as they fade, so nothing may be interleaved between them.
+		"volume": first + stack,
+		"ring": 1 if inside else first + stack + 2,
 	}
 
 
@@ -344,6 +347,12 @@ func _assign_transparent_bands(bodies: Array, observer: Vector3) -> void:
 		for view in rings.views:
 			if view.get_parent() == body.node:
 				view.set_priority(base + int(layout["ring"]))
+		# **The volume is a transparent layer of the same body**, so it takes the slot `band_layout` reserves for
+		# it. Two materials at one priority are ordered by nothing — the fault the ring's sheet had until
+		# 2026-12-12 — and this is the same class of layer, added the same way.
+		for deck in body.decks:
+			if deck.volume != null:
+				deck.volume.set_priority(base + int(layout["volume"]))
 
 
 ## The ring views the system built, for tests and for anything that needs to see what a ring is drawn as.
@@ -1568,6 +1577,30 @@ func _publish_body_frame(
 	# them gets the same rule, which is the best a static depth sort can do. The decks' order against the AIR is
 	# untouched: this only ever ranges inside the band `DECK_PRIORITY_BASE - n … DECK_PRIORITY_BASE`.
 	var eye_radius := eye_model.length()
+	# **The volume, when the eye is near its slab.** The weight is the handover: 1 while the eye's radius is inside the
+	# slab, ramping to 0 over the deck's own `near_range` outside it — the same distance at which the shell has
+	# already gone see-through, so this asks the question the deck already asks rather than inventing a window.
+	#
+	# **Neither mechanism may fade before the other is drawing.** Three flights went into a deck fade handed to a pass
+	# that was itself gated off inside the band: the cloud vanished between 1.5 and 3 km while both looked correct in
+	# isolation (`10-volumetrics-and-atmospheres.md` §9). Here both are on across the whole window — at `w = 1` the
+	# deck is faded but the volume is unconditionally drawing, and at `w = 0` the reverse.
+	#
+	# The deck's alpha is scaled through `veil`, the multiplier it already carries for exactly this kind of scaling,
+	# so the deck's own law is untouched.
+	for deck in body.decks:
+		if deck.volume == null:
+			continue
+		var deck_base := body.radius + deck.height
+		var outside := maxf(maxf(deck_base - eye_radius, eye_radius - (deck_base + deck.thickness)), 0.0)
+		var near := StoichonDeckStack.fade_range(deck.thickness, deck.tau)
+		var weight := StoichonCloudVolume.weight_at(outside, near)
+		var centre := (eye_model / maxf(eye_radius, 1.0)) * (deck_base + deck.thickness * 0.5)
+		deck.volume.publish(centre, eye_model, weight)
+		# **The deck keeps `tau · (1 − weight)`, not `alpha · (1 − weight)`** — see the `fade` uniform's note. The alpha
+		# weight looks the same and is not: it crushes an opaque slab's depth, so the cloud goes clear in the middle of
+		# the handover rather than being handed over.
+		deck.material.set_shader_parameter("tau_share", 1.0 - weight)
 	for deck in body.decks:
 		var reach := absf(body.radius + deck.height - eye_radius)
 		var rank := 0

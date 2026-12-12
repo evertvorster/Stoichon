@@ -184,6 +184,22 @@ func build(body: StoichonSceneBody, materials: StoichonMaterialTable, light: Vec
 	# is built AFTER the stack it sits on, so the append order is not that order.
 	body.decks.sort_custom(func(a: StoichonSceneBody.Deck, b: StoichonSceneBody.Deck) -> bool:
 		return a.height > b.height)
+	# **The lowest deck gets the volume**, and only if it is a slab at all. A haze states `thickness` 0 by design
+	# (`_haze_level`), so there is nothing for a medium to fill; and the lowest deck is the one a landing passes
+	# through, which is the case the volume exists for. `shortcut: one volume per body, on the lowest deck — a
+	# second one for an upper deck costs another march and can wait for a flight that needs it`.
+	if not body.decks.is_empty():
+		var lowest: StoichonSceneBody.Deck = body.decks[body.decks.size() - 1]
+		if not lowest.haze and lowest.thickness > 0.0:
+			lowest.volume = StoichonCloudVolume.of(lowest)
+			# **The prism's reach is the deck's own `near_range`** — the distance over which a ray through this slab
+			# accumulates one optical depth, which is exactly the distance at which the shell has stopped being a
+			# surface. Derived rather than picked, and the same number the handover ramps over, so the volume covers
+			# precisely the ground the shell gave up. Whether it is *affordable* is what the sweep is for.
+			lowest.volume.set_slab(
+				body.radius, lowest, StoichonDeckStack.fade_range(lowest.thickness, lowest.tau)
+			)
+			body.node.add_child(lowest.volume)
 
 
 ## **Where a HAZE sits: the top of the highest deck in the stack.**
@@ -438,6 +454,13 @@ func update(
 		StoichonBodyRenderer.apply_cloud_map(
 			deck.material, texture, width, threshold, gain.value, 1.0, deck.tau
 		)
+		# **The volume is handed the same map, through the same publisher** — one call, so the two cannot come to
+		# disagree about the threshold, the gain or the optical depth. It also gets `veil`, which it has no uniform
+		# for: a parameter with no consumer is a no-op, and naming it here would be a second place to keep in step.
+		if deck.volume != null:
+			StoichonBodyRenderer.apply_cloud_map(
+				deck.volume.material, texture, width, threshold, gain.value, 1.0, deck.tau
+			)
 		_publish_deck_shadow(body, deck, texture, threshold, width)
 
 

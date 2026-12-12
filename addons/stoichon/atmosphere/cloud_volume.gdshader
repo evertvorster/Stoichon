@@ -1,0 +1,141 @@
+shader_type spatial;
+// **The cloud you are inside, as a medium.** The deck beside this file is a shell carrying a coverage map; it stops
+// being a surface once the eye is within its own `near_range`, and until now a screen-space veil (`fog_for`, driven
+// into the exposure pass) covered the hole that left. This marches the same map instead, through the deck's own slab,
+// over a few kilometres around the eye.
+//
+// **The field is the SAME map the shell draws**, sampled through the same `cloud_coverage` include, so the two cannot
+// disagree about where the cloud is. That is the property the design rests on — `Unified atmosphere and clouds`
+// §10.4: *"a map that disagrees with σ is a bug in the LOD, not a second source of weather."*
+//
+// **A separate material is not tidiness, it is capability.** `render_mode` is per-material, not per-fragment, and the
+// two regimes want opposite depth behaviour: the deck is `depth_draw_always` because the air's shell clips its march
+// at the first thing drawn, while a marched medium must write no depth at all. One shader cannot be both.
+//
+// `blend_premul_alpha` — a marched medium is premultiplied: transmittance in the alpha, in-scatter in the colour.
+// Straight alpha would darken the composite wherever a step's coverage is partial. `cull_front` so the FAR faces
+// rasterise, which is what puts a fragment behind the eye even when the eye is inside the prism. `depth_test` stays
+// on, so the ground in front of the cloud hides it. `unshaded` because the in-scatter is computed here — this slice
+// draws it unlit on purpose; the sun march is the next one.
+render_mode blend_premul_alpha, cull_front, depth_draw_never, unshaded, fog_disabled;
+
+#include "res://addons/stoichon/render/cloud_coverage.gdshaderinc"
+
+// The same uniform names, and the same publisher (`StoichonBodyRenderer.apply_cloud_map`), as the deck — so the two
+// draw one field with one set of numbers. The declared defaults are a rendering path, not a placeholder, so they
+// match the host's constants and `tests/test_cloud_volume.gd` pins them against the shader source.
+uniform sampler2D cover : filter_linear_mipmap, repeat_enable;
+uniform int cover_width = 512;
+uniform float threshold : hint_range(0.0, 1.0) = 0.0;
+uniform float softness : hint_range(0.001, 0.5) = 0.05;
+uniform float tau_full = 0.0;
+uniform vec3 cloud_color = vec3(1.0);
+uniform float ramp_gain : hint_range(0.0, 1.0) = 1.0;
+
+// **The slab, in the body's model space, in metres** — the deck's own `radius + height` and `+ thickness`, so the
+// volume and the shell are one slab measured one way.
+uniform float base_radius = 1.0;
+uniform float top_radius = 1.0;
+
+// **The volume's own frame.** A `float` here has ~7 digits and Titan is 2.574e6 m in radius, so a body-scale position
+// arrives quantised to about a quarter of a metre — and a ray difference of a few kilometres, taken between two such
+// numbers, would lose twice that again. `volume_centre` is coarse ON PURPOSE; everything the march touches is an
+// OFFSET from it, already subtracted in GDScript's doubles.
+uniform vec3 volume_centre = vec3(0.0);
+uniform vec3 eye_offset = vec3(0.0, 0.0, 2000.0);
+
+// **The prism's horizontal reach, in metres** — the number under measurement, not a tuned literal. It is the balance
+// between what the shell can still resolve and what the march costs, and `tests/probe_cloud_volume.gd` sweeps it.
+uniform float window_radius = 3000.0;
+// The slab's own thickness in metres, which the unit mesh is scaled by.
+uniform float span = 1.0;
+
+// **How much of this frame's cloud the volume is responsible for.** The host ramps it and fades the deck by
+// `1 - weight` over the same window; nothing here knows why, which is what keeps this shader one purpose.
+uniform float weight : hint_range(0.0, 1.0) = 0.0;
+uniform int steps : hint_range(1, 64) = 12;
+
+varying vec3 v_offset;
+
+void vertex() {
+	// **The mesh is a UNIT cylinder on purpose**, so one mesh serves every deck and the prism's size is a uniform
+	// rather than a rebuild. `VERTEX` is model space before `MODEL_MATRIX`, so it is still the unit form here and
+	// the metres are made in one place.
+	v_offset = vec3(VERTEX.x * window_radius, VERTEX.y * span, VERTEX.z * window_radius);
+}
+
+float volume_hash(vec2 p) {
+	return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+}
+
+void fragment() {
+	vec3 to_far = v_offset - eye_offset;
+	float far = length(to_far);
+	if (far > 1.0) {
+		vec3 ray = to_far / far;
+		// **The pixel's angle, from the smooth node-local position, and OUTSIDE the loop** — a derivative taken in
+		// divergent flow is undefined, and the mip must come from the sphere's own footprint rather than from a
+		// derivative of the wrapping `u` (`cloud_uv_lod` carries that measurement and its one-pixel seam).
+		float footprint = length(fwidth(v_offset)) / max(length(volume_centre), 1.0);
+		float thickness = max(top_radius - base_radius, 1.0);
+		// **Extinction per metre**: the layer's optical depth at a full column, spread over its own thickness — and
+		// **weighted on the DEPTH, not on the output alpha**. That is what makes the handover exact: the deck keeps
+		// `tau · (1 − w)` (`body_deck.gdshader`'s `fade`) and this takes `tau · w`, so the two transmittances
+		// multiply back to `exp(-tau)` — the slab's own. Weighting the alpha instead leaves a hole in an opaque
+		// cloud (measured: a slab at T 0.05 read 0.28 half-way through).
+		float extinction = tau_full * weight / thickness;
+		vec3 axis = normalize(volume_centre);
+		float dt = far / float(steps);
+		// **Jitter, or the steps are visible rings** — banding is a coherent error and the eye finds it, where noise
+		// is incoherent and the eye averages it. One hash per pixel; nothing accumulates across frames.
+		float jitter = volume_hash(FRAGCOORD.xy + vec2(TIME));
+		float transmittance = 1.0;
+		vec3 inscatter = vec3(0.0);
+		for (int i = 0; i < steps; i++) {
+			float t = (float(i) + jitter) * dt;
+			if (t > far) {
+				break;
+			}
+			vec3 offset = eye_offset + ray * t;
+			vec3 p = volume_centre + offset;
+			// **The vertical profile**: nothing outside the slab, and inside it a ramp that is sharp at the base and
+			// soft at the top — the shape a convective deck has from the side. `shortcut: a skewed smoothstep, not
+			// the buoyancy profile from N — the derived term replaces this one function when the seam is proven`.
+			float altitude = (length(p) - base_radius) / thickness;
+			float profile = smoothstep(0.0, 0.12, altitude) * (1.0 - smoothstep(0.45, 1.0, altitude));
+			if (profile <= 0.0) {
+				continue;
+			}
+			// **The window is in the DENSITY, not only in the mesh.** That is what lets the prism have no edge: the
+			// medium fades to nothing at its own boundary, so a coarser mesh, a larger prism or an eye outside it
+			// cannot produce a cut. It is also why the geometry may overshoot harmlessly.
+			float axial = length(offset - axis * dot(offset, axis));
+			float window = 1.0 - smoothstep(window_radius * 0.5, window_radius, axial);
+			if (window <= 0.0) {
+				continue;
+			}
+			vec3 direction = normalize(p);
+			float lod = cloud_uv_lod(direction, footprint, float(cover_width));
+			// **One tap, not the sixteen-tap Catmull-Rom** the shell uses. `shortcut: one bilinear tap — a step carries
+			// a fraction of an optical depth, so its staircase is weighted away; upgrade to cloud_coverage() if an
+			// edge shows`. The LOD is still explicit, so nothing aliases and no wrapping derivative reaches the
+			// sampler.
+			float field = textureLod(cover, cloud_map_uv(direction), lod).r;
+			float density = cloud_covered(field, threshold, softness) * profile * window;
+			if (density <= 0.0) {
+				continue;
+			}
+			float step_transmittance = exp(-density * extinction * dt);
+			// **The in-scatter is the layer's own colour at its own reflectance** — unlit for now, so this is the
+			// `ALBEDO` the deck would have drawn, and the two cannot disagree about the hue either.
+			inscatter += transmittance * (1.0 - step_transmittance) * cloud_color * ramp_gain;
+			transmittance *= step_transmittance;
+			// A real early-out: past this there is nothing left to see and every step still costs a fetch.
+			if (transmittance < 0.01) {
+				break;
+			}
+		}
+		ALBEDO = inscatter;
+		ALPHA = 1.0 - transmittance;
+	}
+}

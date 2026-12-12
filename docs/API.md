@@ -60,7 +60,7 @@ deliberate. Everything else is a feature, and the folder it lives in is its own.
 
 | feature | the files it is |
 |---|---|
-| **the air and the clouds** | content `content/{atmosphere,clouds,cloud_layer}.gd` · derivation `model/{atmosphere_model,cloud_model,cloud_band,cloud_field,cloud_gpu,cloud_maps}.gd` · **the air** `atmosphere/air.gd` (`StoichonAir`: derive, shell, publish, gate, frame) · **the decks** `atmosphere/decks.gd` (`StoichonDeckStack`: the stack's build, the map cache, the per-frame publish and the near-deck query) · drawing `atmosphere/{air_shell,body_deck}.gdshader`, with `render/{cloud_coverage,deck_shadow}.gdshaderinc` staying in `render/` because the ground and the sea include them · state on the body: `air`, `sky_top`, `air_shell`, `air_shell_material`, `decks`, `Deck` · switches `render.atmosphere_volume`, `render.cloud_decks` |
+| **the air and the clouds** | content `content/{atmosphere,clouds,cloud_layer}.gd` · derivation `model/{atmosphere_model,cloud_model,cloud_band,cloud_field,cloud_gpu,cloud_maps}.gd` · **the air** `atmosphere/air.gd` (`StoichonAir`: derive, shell, publish, gate, frame) · **the decks** `atmosphere/decks.gd` (`StoichonDeckStack`: the stack's build, the map cache, the per-frame publish and the near-deck query) · **the near regime** `atmosphere/cloud_volume.gd` (`StoichonCloudVolume`: a prism through the lowest deck's slab, the weight it is handed, and the handover law) · drawing `atmosphere/{air_shell,body_deck,cloud_volume}.gdshader`, with `render/{cloud_coverage,deck_shadow}.gdshaderinc` staying in `render/` because the ground and the sea include them · state on the body: `air`, `sky_top`, `air_shell`, `air_shell_material`, `decks`, `Deck`, `Deck.volume` · switches `render.atmosphere_volume`, `render.cloud_decks` |
 | **the ground** | `render/{body_surface,body_ocean,body_interior}.gdshader`, `render/body_renderer.gd`, and the surface set in `model/`: `surface_model`, `surface_field`, `surface_gpu`, `surface_distribution`, with their `.gdshaderinc`s |
 | **a ring** | the machine `system/scene_rings.gd` (`StoichonSceneRings`: the bands, their rock managers, the belts) · derivation `system/ring_model.gd`, `system/particle_cloud.gd` · drawing `render/ring_view.gd`, `render/shaders/{ring_sheet,ring_splats}.gdshader` · the frame call is `StoichonSystemScene.update_rings`, a one-line delegate that supplies the star, the light and the material table |
 | **the star field** | `sky/{star_catalogue,star_sky}.gd`, `celestial/` (the dome and the deep-sky bands), `render/sky_stars.gdshader` |
@@ -936,8 +936,20 @@ the farthest band first, the nearest last. Inside a band, with `n` the body's ow
 |---|---|---|
 | the air shell | **+0** | **+2** |
 | cloud decks, one per condensed species | **+1 … +n**, in the order the eye gave them | **+3 … +n+2** |
-| a ring's dust sheet | **+n+1** | **+0** |
-| a ring's rocks, and a belt's | **+n+2** | **+1** |
+| **the local cloud volume** | **+n+1** | **+n+3** |
+| a ring's dust sheet | **+n+2** | **+0** |
+| a ring's rocks, and a belt's | **+n+3** | **+1** |
+
+**The volume sits immediately above the deck stack, in both cases** — it draws the same cloud the decks do and it
+is handed that cloud as they fade, so nothing may be interleaved between them. `StoichonCloudVolume` is the near
+regime: a prism through one deck's slab, a few kilometres across, around the observer.
+
+**And the handover between them is optical depth, not alpha.** The deck keeps `τ · (1 − weight)` (`tau_share`, a
+uniform on `body_deck.gdshader`) and the volume marches `τ · weight`, so the two transmittances multiply back to
+`exp(−τ)` — the slab's own, exactly, at every weight. Scaling the *alpha* instead reads the same and is a hole: an
+opaque slab at T 0.05 came back 28 % transmissive half-way through, because `1 − (1 − e^{−τ})(1 − w)` is not
+`1 − e^{−τ(1−w)}`. `StoichonCloudVolume.composite_transmittance` is the law, and the suite asserts it to float
+noise.
 
 **A ring takes TWO slots, not one.** `StoichonRingView.set_priority(base)` writes the dust sheet at `base − 1` and
 the rocks at `base`, so the band has to reserve the pair. Reserving one put the sheet on the slot directly under the

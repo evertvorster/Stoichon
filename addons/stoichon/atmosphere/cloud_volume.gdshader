@@ -38,6 +38,16 @@ render_mode blend_premul_alpha, cull_front, depth_draw_never, depth_test_disable
 uniform float detail_scale = 300.0;
 uniform float detail_strength : hint_range(0.0, 1.0) = 0.35;
 uniform int detail_seed = 0;
+// **Where the star is, in the body's frame** — published every frame by `face_surface_star`, the same number the
+// deck, the shell and the surface get, so the light inside the cloud and the light on it cannot disagree.
+uniform vec3 body_sun = vec3(0.0, 1.0, 0.0);
+// Steps along the star's ray, per step of the view ray. Four is the cheapest that shows a cloud's own shadow;
+// the light is low-frequency by nature and does not want the density's resolution.
+const int LIGHT_STEPS = 4;
+// **A floor, standing in for the multiple scattering nothing here models** — the role the deck's `UNDERSIDE_FLOOR`
+// plays, and the same 0.12: a cloud's interior is never as black as single scattering predicts, because light that
+// has bounced around inside it is light it still has.
+const float MULTIPLE_SCATTER_FLOOR = 0.12;
 
 
 // The same uniform names, and the same publisher (`StoichonBodyRenderer.apply_cloud_map`), as the deck — so the two
@@ -142,10 +152,12 @@ void fragment() {
 			// **The window is in the DENSITY, not only in the mesh.** That is what lets the prism have no edge: the
 			// medium fades to nothing at its own boundary, so a coarser mesh, a larger prism or an eye outside it
 			// cannot produce a cut. It is also why the geometry may overshoot harmlessly.
-			// **The deck's near fade INVERTED.** The deck is transparent at the eye and fully drawn at `near_range`;
-			// if the volume faded the other way round the two would both be half-present somewhere, or both full, and
-			// the handover would show as a ring. Complement for complement, summed, they are the slab.
-			float window = 1.0 - smoothstep(0.0, window_radius, length(offset));
+			// **Full strength through the ball, and only the last fifteenth of it fades.** The first version ran
+			// `1 - smoothstep(0, r, d)` — the deck's fade inverted, which is right as a weight but wrong as a DENSITY:
+			// the light a ray accumulates is then `σ·r/2` instead of `σ·thickness`, and on Earth's water deck that is
+			// **22 %** of the slab. The hole in the deck was left three-quarters empty, which is exactly how faint it
+			// looked. The deck's own fade is what makes the handover smooth; this only has to end cleanly.
+			float window = 1.0 - smoothstep(window_radius * 0.85, window_radius, length(offset));
 			if (window <= 0.0) {
 				continue;
 			}
@@ -183,10 +195,37 @@ void fragment() {
 			if (density <= 0.0) {
 				continue;
 			}
+			// **How much of the star reaches this point, through the cloud between it and the star.** Four steps along
+			// the star's own ray, sampling the same coverage and the same vertical profile — the coarse terms only:
+			// the light's shape is low-frequency, and giving it the 3D detail would cost the detail's price again for
+			// something a pixel cannot see.
+			//
+			// This is what a volumetric has that a surface cannot: the interior is DARKER than the edge because light
+			// is absorbed on the way in, and the edge facing the star is brighter than the one facing away. Without it
+			// the medium is a coloured shape — shape with no shading, which is what it was.
+			float lit = MULTIPLE_SCATTER_FLOOR;
+			float light_dt = thickness / float(LIGHT_STEPS);
+			float light_tau = 0.0;
+			// **`ray_step`, not `step`**: `step()` is a GLSL built-in, and a local that shadows one is the same
+			// namespace collision that made `fade` fail to compile (`noise.gdshaderinc` owns that name).
+			for (int ray_step = 1; ray_step <= LIGHT_STEPS; ray_step++) {
+				vec3 q = p + body_sun * (light_dt * float(ray_step));
+				float q_altitude = (length(q) - base_radius) / thickness;
+				float q_thinning = max(1.0 - q_altitude, 0.0);
+				float q_profile = smoothstep(0.0, 0.05, q_altitude) * q_thinning * q_thinning;
+				if (q_profile <= 0.0) {
+					break;
+				}
+				float q_field = textureLod(
+					cover, cloud_map_uv(normalize(q)),
+					cloud_uv_lod(normalize(q), footprint, float(cover_width))
+				).r;
+				light_tau += cloud_covered(q_field, threshold, softness) * q_profile * light_dt;
+			}
+			lit = max(lit, exp(-light_tau * extinction));
 			float step_transmittance = exp(-density * extinction * dt);
-			// **The in-scatter is the layer's own colour at its own reflectance** — unlit for now, so this is the
-			// `ALBEDO` the deck would have drawn, and the two cannot disagree about the hue either.
-			inscatter += transmittance * (1.0 - step_transmittance) * cloud_color * ramp_gain;
+			// **The in-scatter is the layer's own colour at its own reflectance, times what the star gets to it.**
+			inscatter += transmittance * (1.0 - step_transmittance) * cloud_color * ramp_gain * lit;
 			transmittance *= step_transmittance;
 			// A real early-out: past this there is nothing left to see and every step still costs a fetch.
 			if (transmittance < 0.01) {

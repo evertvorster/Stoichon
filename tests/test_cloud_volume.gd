@@ -289,6 +289,11 @@ func _test_the_volume_draws_where_the_deck_has_given_up(h, root: Node) -> void:
 		h.check(scale_m > 0.0, "and a billow size in metres (%.0f)" % scale_m)
 		var strength := float(volume.material.get_shader_parameter("detail_strength"))
 		h.check(strength > 0.0 and strength <= 1.0, "with the 3D detail switched on (%.2f)" % strength)
+		# **And the star**, published by the same call that publishes it to the ground and the decks — a volume that
+		# missed it would be lit by the shader's default instead of by the light the rest of the body has.
+		var sun: Variant = volume.material.get_shader_parameter("body_sun")
+		h.check(sun is Vector3 and (sun as Vector3).length() > 0.5,
+			"and the star's own direction (%s)" % str(sun))
 	StoichonSettings.set_value("render.cloud_decks", was_on)
 	root.remove_child(camera)
 	camera.free()

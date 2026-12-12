@@ -1538,6 +1538,10 @@ func _publish_body_frame(
 		materials.append(body.interior_material)
 	for deck in body.decks:
 		materials.append(deck.material)
+		# **And its volume**, so the star reaches the medium inside the cloud through the same call that reaches the
+		# cloud. A volume that missed this would be lit from a default rather than from the star.
+		if deck.volume != null:
+			materials.append(deck.volume.material)
 	for material in materials:
 		StoichonBodyRenderer.face_surface_star(material, sun_model, star_angle, eye_radii, pixel_angle)
 	# **Each deck's eye is divided by ITS OWN radius** — `eye_radius < 1` is the test for being inside that

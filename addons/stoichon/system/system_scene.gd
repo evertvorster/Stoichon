@@ -1565,24 +1565,20 @@ func _publish_body_frame(
 	# them gets the same rule, which is the best a static depth sort can do. The decks' order against the AIR is
 	# untouched: this only ever ranges inside the band `DECK_PRIORITY_BASE - n … DECK_PRIORITY_BASE`.
 	var eye_radius := eye_model.length()
-	# **The volume, when the eye is in the body's AIR — or close enough to the slab that the shell has given up.**
-	# Drawn AFTER every other layer of the body (`depth_test_disabled` in its shader, top band slot), and entirely
-	# local: the prism's own geometry, its own radial window and its own vertical profile bound it to a few kilometres
-	# around the eye. **The deck takes no part in this.**
+	# **The volume, when the eye is in reach of its slab** — and only there. Evert, 2026-12-12: *"it reads as a flat disk,
+	# and has the artifacts of something being drawn at exactly the same height as something else."* That was the gate:
+	# with the volume drawn anywhere in the AIR, it drew a second copy of a cloud the deck was already drawing correctly
+	# — the same cloud, twice, at the same height, one lit and one not. Above its `near_range` the deck has it.
 	#
-	# **`sky_top` and not only `near_range`.** Evert, 2026-12-12: *"when I first entered the atmosphere, nothing below
-	# me. Then at about 12 km a cylinder appeared below me"* — the slab's own reach opens the gate at 11.6 km, which is
-	# most of a descent with nothing drawn. The volume is a medium at a POSITION, so it can be drawn for the whole
-	# descent; its own geometry is what limits it, not a proximity test. Evert: *"position needs to continually update
-	# with the position of the player, as the player is moving through the atmosphere."* It does, every frame — the
-	# gate was what kept it off screen.
+	# Drawn AFTER every other layer of the body (`depth_test_disabled`, top band slot) and entirely local: the prism's
+	# own geometry, its own radial window and its own vertical profile bound it to a few kilometres around the eye.
+	# **The deck takes no part in the handover** — its near fade is per-fragment and already local.
 	for deck in body.decks:
 		if deck.volume == null:
 			continue
 		var deck_base := body.radius + deck.height
 		var outside := maxf(maxf(deck_base - eye_radius, eye_radius - (deck_base + deck.thickness)), 0.0)
-		var in_air := body.sky_top > 0.0 and eye_radius < body.radius + body.sky_top
-		var reachable := in_air or outside < StoichonDeckStack.fade_range(deck.thickness, deck.tau)
+		var reachable := outside < StoichonDeckStack.fade_range(deck.thickness, deck.tau)
 		deck.volume.visible = reachable
 		if reachable:
 			var centre := (eye_model / maxf(eye_radius, 1.0)) * (deck_base + deck.thickness * 0.5)

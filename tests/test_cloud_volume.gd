@@ -219,18 +219,16 @@ func _test_the_volume_is_visible_inside_its_slab(h, root: Node) -> void:
 	scene.container.free()
 
 
-## **The volume draws through the whole descent, not only within a slab's reach.**
+## **The volume draws where the deck has given up, and nowhere else.**
 ##
-## Evert, 2026-12-12: *"when I first entered the atmosphere, nothing below me. Then at about 12 km a cylinder appeared
-## below me… position needs to continually update with the position of the player, as the player is moving through the
-## atmosphere."* The position always did; the gate was the slab's own reach, which on Earth opens at 11.6 km — most of a
-## descent with nothing drawn. In the air, every volume draws.
+## Evert, 2026-12-12: *"it reads as a flat disk, and has the artifacts of something being drawn at exactly the same
+## height as something else."* That was this gate, set to the body's whole air: twelve kilometres up, the deck is
+## drawing that cloud correctly and the volume drew a second copy of it in the same place — one lit, one not. Above
+## its `near_range` the deck has it, and the volume stays off.
 ##
-## **And none of them is BLACK.** The cylinder Evert saw from outside was black and turned red only because the
-## diagnostic overrode it — so the shader was drawing something with alpha and no light in it. `cloud_color` and
-## `ramp_gain` are asserted non-zero and non-black for every volume, because `ALBEDO = colour · gain · (1 − T)` and a
-## zero in either is a black cloud rather than an absent one.
-func _test_the_volume_is_drawn_through_the_air(h, root: Node) -> void:
+## **And the third axis is present.** `detail_scale` and `detail_strength` are what make the density a function of a
+## point rather than of a direction and a height; with strength at zero the picture is exactly the disc it replaced.
+func _test_the_volume_draws_where_the_deck_has_given_up(h, root: Node) -> void:
 	var scene := StoichonSystemScene.from_content(load("res://systems/sol.tres"))
 	if scene == null or scene.build(root) == null:
 		return
@@ -244,29 +242,41 @@ func _test_the_volume_is_drawn_through_the_air(h, root: Node) -> void:
 	root.add_child(camera)
 	var up := earth.node.global_transform.basis.y.normalized()
 	var across := earth.node.global_transform.basis.x.normalized()
-	# Twelve kilometres up: above both of Earth's decks, and well inside its air.
-	var observer := earth.position + up * (earth.radius + 12_000.0)
-	camera.global_position = observer
+
+	# Twelve kilometres up: above both decks, and the deck's frame. Nothing of the volume belongs here.
+	var high := earth.position + up * (earth.radius + 12_000.0)
+	camera.global_position = high
 	camera.look_at(earth.position, across)
-	scene.update_lod(camera, observer)
-	var drawn := 0
+	scene.update_lod(camera, high)
+	var showing := 0
 	for deck in earth.decks:
-		if deck.volume == null:
-			continue
-			# A haze or a zero-thickness deck has no volume and is not expected to draw.
-		drawn += 1
-		h.check(deck.volume.visible, "deck %d's volume draws 12 km up (%s)" % [deck.index, earth.id])
-		var colour: Variant = deck.volume.material.get_shader_parameter("cloud_color")
+		if deck.volume != null and deck.volume.visible:
+			showing += 1
+	h.check(showing == 0, "12 km up, no volume draws — the deck is drawing that cloud (%d of %d)"
+		% [showing, earth.decks.size()])
+
+	# In the top deck's own slab: there, and with a colour and a gain, because a black cloud is worse than none.
+	var ice: StoichonSceneBody.Deck = earth.decks[0]
+	var inside := earth.position + up * (earth.radius + ice.height + ice.thickness * 0.5)
+	camera.global_position = inside
+	camera.look_at(earth.position, across)
+	scene.update_lod(camera, inside)
+	var volume: StoichonCloudVolume = ice.volume
+	h.check(volume != null and volume.visible, "inside the slab the volume draws")
+	if volume != null:
+		var colour: Variant = volume.material.get_shader_parameter("cloud_color")
 		var rgb := Vector3(1.0, 1.0, 1.0)
 		if colour is Color:
 			rgb = Vector3(colour.r, colour.g, colour.b)
 		elif colour is Vector3:
 			rgb = colour as Vector3
-		# **A black cloud is worse than no cloud**: it is drawn, opaque, and unlit.
-		h.check(rgb.length() > 0.01, "and its colour is not black (%s)" % str(colour))
-		var gain := float(deck.volume.material.get_shader_parameter("ramp_gain"))
-		h.check(gain > 0.0, "with a real ramp gain (%.4f)" % gain)
-	h.check(drawn == 2, "both of Earth's decks have a volume and draw (%d)" % drawn)
+		h.check(rgb.length() > 0.01, "with a colour that is not black (%s)" % str(colour))
+		h.check(float(volume.material.get_shader_parameter("ramp_gain")) > 0.0, "and a real ramp gain")
+		# The third axis: a billow size in metres and a strength that is on.
+		var scale_m := float(volume.material.get_shader_parameter("detail_scale"))
+		h.check(scale_m > 0.0, "and a billow size in metres (%.0f)" % scale_m)
+		var strength := float(volume.material.get_shader_parameter("detail_strength"))
+		h.check(strength > 0.0 and strength <= 1.0, "with the 3D detail switched on (%.2f)" % strength)
 	StoichonSettings.set_value("render.cloud_decks", was_on)
 	root.remove_child(camera)
 	camera.free()
@@ -278,4 +288,4 @@ func run(h, root: Node) -> void:
 	_test_the_band_reserves_the_volumes_slot(h)
 	_test_the_volume_stands_for_the_decks_own_slab(h, root)
 	_test_the_volume_is_visible_inside_its_slab(h, root)
-	_test_the_volume_is_drawn_through_the_air(h, root)
+	_test_the_volume_draws_where_the_deck_has_given_up(h, root)

@@ -27,6 +27,17 @@ shader_type spatial;
 render_mode blend_premul_alpha, cull_front, depth_draw_never, depth_test_disabled, unshaded, fog_disabled;
 
 #include "res://addons/stoichon/render/cloud_coverage.gdshaderinc"
+// **The third axis.** `fnl_fbm3_banded` is FastNoiseLite's own OpenSimplex2S in 3D, vendored from Godot's source and
+// already included by `body_deck.gdshader` — so the volume's structure comes from the same generator the deck's
+// eddies do, evaluated at a POINT in metres instead of at a direction. No new noise system, and it declares no
+// `shared` memory, which is what makes it legal in a fragment shader at all.
+#include "res://addons/stoichon/system/model/noise.gdshaderinc"
+
+// **How big one billow is, in metres**, and **how hard it erodes the coverage**. Zero strength is exactly the
+// picture before the detail term existed, which is what makes the change diffable.
+uniform float detail_scale = 300.0;
+uniform float detail_strength : hint_range(0.0, 1.0) = 0.35;
+uniform int detail_seed = 0;
 
 
 // The same uniform names, and the same publisher (`StoichonBodyRenderer.apply_cloud_map`), as the deck — so the two
@@ -80,6 +91,10 @@ float volume_hash(vec2 p) {
 	return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
 }
 
+// **Three octaves at gain 0.5 sum to 1.75**, so the bounding is what lands `fnl_fbm3_banded` in [-1, 1] and makes
+// `* 0.5 + 0.5` a real [0, 1] rather than something that clamps at one end.
+const float DETAIL_BOUND = 1.0 / 1.75;
+
 void fragment() {
 
 	vec3 to_far = v_offset - eye_offset;
@@ -89,7 +104,8 @@ void fragment() {
 		// **The pixel's angle, from the smooth node-local position, and OUTSIDE the loop** — a derivative taken in
 		// divergent flow is undefined, and the mip must come from the sphere's own footprint rather than from a
 		// derivative of the wrapping `u` (`cloud_uv_lod` carries that measurement and its one-pixel seam).
-		float footprint = length(fwidth(v_offset)) / max(length(volume_centre), 1.0);
+		float pixel_metres = length(fwidth(v_offset));
+		float footprint = pixel_metres / max(length(volume_centre), 1.0);
 		float thickness = max(top_radius - base_radius, 1.0);
 		// **Extinction per metre**: the layer's optical depth at a full column, spread over its own thickness, so the
 		// integral down the vertical is exactly `tau_full`. **There is no weight and no fade**: this is a medium at a
@@ -133,6 +149,22 @@ void fragment() {
 			// edge shows`. The LOD is still explicit, so nothing aliases and no wrapping derivative reaches the
 			// sampler.
 			float field = textureLod(cover, cloud_map_uv(direction), lod).r;
+			// **THE THIRD AXIS: the coverage is ERODED by 3D noise at the sample point.** `direction` carries the
+			// weather and `altitude` the slab; this is what makes the density a function of a POINT rather than of a
+			// direction and a height, which was the difference between a flat disc seen from above and a cloud.
+			//
+			// **Eroded *before* the coverage ramp and not multiplied after it.** The ramp is a threshold on the field,
+			// so shifting the field carves holes and bulges exactly at the cloud's EDGE — where a cloud has its
+			// structure — instead of mottling a solid interior. It is also the standard architecture: a 2D weather map
+			// for where clouds are, 3D noise for what they look like.
+			//
+			// **`p` is in metres here, not a direction**, so `frequency = 1/detail_scale` makes the generator's own
+			// feature `detail_scale` metres across, and the `footprint` it band-limits against must be the pixel's size
+			// in the same units. Getting those two mixed is how a noise term either aliases or vanishes.
+			float detail = clamp((fnl_fbm3_banded(
+				offset, detail_seed, 1.0 / max(detail_scale, 1.0), 3, 0.5, 2.0, DETAIL_BOUND, pixel_metres
+			) + 1.0) * 0.5, 0.0, 1.0);
+			field += (detail - 0.5) * detail_strength;
 			float density = cloud_covered(field, threshold, softness) * profile * window;
 			if (density <= 0.0) {
 				continue;

@@ -24,6 +24,16 @@ const SHADER := preload("res://addons/stoichon/atmosphere/cloud_volume.gdshader"
 const RADIAL_SEGMENTS := 32
 ## The march's step count until a measurement asks for another. Small on purpose: this is the affordable regime.
 const DEFAULT_STEPS := 12
+## **How big one billow is, in metres** — the third axis, sampled at the point rather than the direction. In metres the
+## number means something: 300 m is a cumulus-sized lump on a deck a kilometre deep, and the generator's feature is
+## made this wide by `frequency = 1/scale`.
+const DETAIL_SCALE := 300.0
+## **How hard the 3D detail erodes the coverage.** Zero is exactly the picture before the detail term existed, which is
+## what makes the change diffable; the shader's `covered` ramp does the shaping, so this is an amount of erode and not
+## a brightness.
+const DETAIL_STRENGTH := 0.35
+## One seed for every volume: the structure must be the same cloud from either side of it.
+const DETAIL_SEED := 0
 ## **The prism's reach is not a constant here** — it is `StoichonDeckStack.fade_range(thickness, tau)`, the deck's own
 ## `near_range`, published per body by `decks.gd::build`. That is the distance over which a ray through the slab
 ## accumulates one optical depth: the same number the handover ramps over and the same one the shell's near fade
@@ -57,6 +67,12 @@ static func of(deck: StoichonSceneBody.Deck) -> StoichonCloudVolume:
 	volume.material_override = volume.material
 	volume.visible = false
 	volume.material.set_shader_parameter("steps", DEFAULT_STEPS)
+	# **The third axis, published here so it is tuned in one place.** A shader's declared default is invisible to a
+	# material that never set it — `get_shader_parameter` returns null — so the host owns the value and the shader
+	# carries only a fallback.
+	volume.material.set_shader_parameter("detail_scale", DETAIL_SCALE)
+	volume.material.set_shader_parameter("detail_strength", DETAIL_STRENGTH)
+	volume.material.set_shader_parameter("detail_seed", DETAIL_SEED)
 	return volume
 
 

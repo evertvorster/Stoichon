@@ -195,20 +195,7 @@ void fragment() {
 		//
 		// This is the same one-expression dither `body_surface.gdshader` uses for its ground grain: **static per
 		// pixel**, so it breaks the steps up without crawling. Same law, and the two are worth keeping in step.
-		// **A SOFTENED jitter: the span is the knob, because there is nothing to blur.**
-		//
-		// Evert, 2026-12-12: *"Why does the dither pixels have to be so hard? Can't we blur them a little?"* The dither
-		// is a per-pixel OFFSET in the sample position, not a buffer, so it cannot be blurred after the fact — and the
-		// hardness has a specific cause: the offset spans a whole step, and `density` is gated on a threshold, so a
-		// full-step shift flips coverage outright on every pixel whose sample sits near it. That is the hard dot.
-		//
-		// So the equivalent of a blur is the SPAN. At 0.5 a sample never moves more than a quarter step either way, so
-		// far fewer pixels cross the threshold and the dots go from a hard scatter to a soft grain — while the offsets
-		// are still decorrelated enough to break the steps up. 0.0 is the deterministic version that banded; 1.0 is
-		// what made the dots.
-		const float JITTER_SPAN = 0.5;
-		float ign = fract(52.9829189 * fract(0.06711056 * FRAGCOORD.x + 0.00583715 * FRAGCOORD.y));
-		float jitter = 0.5 + (ign - 0.5) * JITTER_SPAN;
+		float jitter = fract(52.9829189 * fract(0.06711056 * FRAGCOORD.x + 0.00583715 * FRAGCOORD.y));
 		float transmittance = 1.0;
 		vec3 inscatter = vec3(0.0);
 		for (int i = 0; i < steps; i++) {

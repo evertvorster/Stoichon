@@ -1565,23 +1565,24 @@ func _publish_body_frame(
 	# them gets the same rule, which is the best a static depth sort can do. The decks' order against the AIR is
 	# untouched: this only ever ranges inside the band `DECK_PRIORITY_BASE - n … DECK_PRIORITY_BASE`.
 	var eye_radius := eye_model.length()
-	# **The volume, when the eye is in reach of its slab.** Drawn AFTER the deck — its band slot is above the stack —
-	# and entirely local: the prism's own geometry, its own radial window and its own vertical profile bound it to a
-	# few kilometres around the eye. **The deck takes no part in this.** Its near fade is per-fragment and already
-	# local, so the far cloud of the same layer keeps drawing while the near part hands over; a global uniform cannot
-	# express a local fade, and the first version's `tau_share` faded the entire layer out.
+	# **The volume, when the eye is in the body's AIR — or close enough to the slab that the shell has given up.**
+	# Drawn AFTER every other layer of the body (`depth_test_disabled` in its shader, top band slot), and entirely
+	# local: the prism's own geometry, its own radial window and its own vertical profile bound it to a few kilometres
+	# around the eye. **The deck takes no part in this.**
 	#
-	# **IN REACH OR NOT — there is no fade.** It is a medium at a position, so once it is drawn it is as opaque as the
-	# slab it stands for. Evert, 2026-12-12: *"the volumetric is not supposed to be faded in and out, its supposed to
-	# be in the right position."* The reach is the deck's own `near_range` — where the shell has already stopped being a
-	# surface — rather than `sky_top`, which is 194 km on Titan against a `near_range` of 8.8: gating on the whole
-	# atmosphere would draw a 8.8 km prism while the deck still draws that cloud, and from above it reads as a spot.
+	# **`sky_top` and not only `near_range`.** Evert, 2026-12-12: *"when I first entered the atmosphere, nothing below
+	# me. Then at about 12 km a cylinder appeared below me"* — the slab's own reach opens the gate at 11.6 km, which is
+	# most of a descent with nothing drawn. The volume is a medium at a POSITION, so it can be drawn for the whole
+	# descent; its own geometry is what limits it, not a proximity test. Evert: *"position needs to continually update
+	# with the position of the player, as the player is moving through the atmosphere."* It does, every frame — the
+	# gate was what kept it off screen.
 	for deck in body.decks:
 		if deck.volume == null:
 			continue
 		var deck_base := body.radius + deck.height
 		var outside := maxf(maxf(deck_base - eye_radius, eye_radius - (deck_base + deck.thickness)), 0.0)
-		var reachable := outside < StoichonDeckStack.fade_range(deck.thickness, deck.tau)
+		var in_air := body.sky_top > 0.0 and eye_radius < body.radius + body.sky_top
+		var reachable := in_air or outside < StoichonDeckStack.fade_range(deck.thickness, deck.tau)
 		deck.volume.visible = reachable
 		if reachable:
 			var centre := (eye_model / maxf(eye_radius, 1.0)) * (deck_base + deck.thickness * 0.5)

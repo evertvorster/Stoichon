@@ -203,8 +203,11 @@ func _test_the_volume_is_visible_inside_its_slab(h, root: Node) -> void:
 	h.check(volume_span > 0.0, "and a slab to march (%.0f m)" % volume_span)
 	var volume_steps := int(volume.material.get_shader_parameter("steps"))
 	h.check(volume_steps > 0, "and a step count (%d)" % volume_steps)
-	# Far outside its reach: the gate closes rather than the volume fading.
-	var away := titan.position + up * (titan.radius + deck.height + deck.thickness + 200_000.0)
+	# Outside the air entirely — `sky_top` is what the gate reads now, so the test has to clear it rather than clear
+	# the slab. Titan's air is taller than a naive 200 km above the deck.
+	var away := titan.position + up * (
+		titan.radius + maxf(titan.sky_top, 100_000.0) * 2.0 + deck.height + deck.thickness
+	)
 	camera.global_position = away
 	camera.look_at(titan.position, across)
 	scene.update_lod(camera, away)
@@ -216,7 +219,63 @@ func _test_the_volume_is_visible_inside_its_slab(h, root: Node) -> void:
 	scene.container.free()
 
 
+## **The volume draws through the whole descent, not only within a slab's reach.**
+##
+## Evert, 2026-12-12: *"when I first entered the atmosphere, nothing below me. Then at about 12 km a cylinder appeared
+## below me… position needs to continually update with the position of the player, as the player is moving through the
+## atmosphere."* The position always did; the gate was the slab's own reach, which on Earth opens at 11.6 km — most of a
+## descent with nothing drawn. In the air, every volume draws.
+##
+## **And none of them is BLACK.** The cylinder Evert saw from outside was black and turned red only because the
+## diagnostic overrode it — so the shader was drawing something with alpha and no light in it. `cloud_color` and
+## `ramp_gain` are asserted non-zero and non-black for every volume, because `ALBEDO = colour · gain · (1 − T)` and a
+## zero in either is a black cloud rather than an absent one.
+func _test_the_volume_is_drawn_through_the_air(h, root: Node) -> void:
+	var scene := StoichonSystemScene.from_content(load("res://systems/sol.tres"))
+	if scene == null or scene.build(root) == null:
+		return
+	var earth: StoichonSceneBody = scene.body_by_id("planet:earth")
+	if earth == null or earth.decks.is_empty():
+		h.check(false, "Earth has decks")
+		return
+	var was_on: bool = StoichonSettings.get_value("render.cloud_decks")
+	StoichonSettings.set_value("render.cloud_decks", true)
+	var camera := Camera3D.new()
+	root.add_child(camera)
+	var up := earth.node.global_transform.basis.y.normalized()
+	var across := earth.node.global_transform.basis.x.normalized()
+	# Twelve kilometres up: above both of Earth's decks, and well inside its air.
+	var observer := earth.position + up * (earth.radius + 12_000.0)
+	camera.global_position = observer
+	camera.look_at(earth.position, across)
+	scene.update_lod(camera, observer)
+	var drawn := 0
+	for deck in earth.decks:
+		if deck.volume == null:
+			continue
+			# A haze or a zero-thickness deck has no volume and is not expected to draw.
+		drawn += 1
+		h.check(deck.volume.visible, "deck %d's volume draws 12 km up (%s)" % [deck.index, earth.id])
+		var colour: Variant = deck.volume.material.get_shader_parameter("cloud_color")
+		var rgb := Vector3(1.0, 1.0, 1.0)
+		if colour is Color:
+			rgb = Vector3(colour.r, colour.g, colour.b)
+		elif colour is Vector3:
+			rgb = colour as Vector3
+		# **A black cloud is worse than no cloud**: it is drawn, opaque, and unlit.
+		h.check(rgb.length() > 0.01, "and its colour is not black (%s)" % str(colour))
+		var gain := float(deck.volume.material.get_shader_parameter("ramp_gain"))
+		h.check(gain > 0.0, "with a real ramp gain (%.4f)" % gain)
+	h.check(drawn == 2, "both of Earth's decks have a volume and draw (%d)" % drawn)
+	StoichonSettings.set_value("render.cloud_decks", was_on)
+	root.remove_child(camera)
+	camera.free()
+	root.remove_child(scene.container)
+	scene.container.free()
+
+
 func run(h, root: Node) -> void:
 	_test_the_band_reserves_the_volumes_slot(h)
 	_test_the_volume_stands_for_the_decks_own_slab(h, root)
 	_test_the_volume_is_visible_inside_its_slab(h, root)
+	_test_the_volume_is_drawn_through_the_air(h, root)

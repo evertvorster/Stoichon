@@ -29,35 +29,36 @@ func _test_the_band_reserves_the_volumes_slot(h) -> void:
 	var ties := 0
 	var out_of_band := 0
 	for inside in [false, true]:
-		# **Up to the clamp, not past it.** `band_layout` fits twelve decks in a sixteen-slot band; a thirteenth is a
-		# deliberate limitation and it ties, which `band_layout`'s own note states rather than hides.
-		for decks in 13:
-			cases += 1
-			var layout: Dictionary = StoichonSystemScene.band_layout(inside, decks)
-			var slots: Array[int] = layout["decks"]
-			var ring: int = int(layout["ring"])
-			# The five kinds of layer a body can wear: the air, each deck, the volume, and the ring's pair.
-			var taken: Array[int] = [int(layout["air"]), int(layout["volume"]), ring, ring - 1]
-			taken.append_array(slots)
-			var seen := {}
-			for slot in taken:
-				if slot < 0 or slot >= StoichonSystemScene.BAND_SLOTS:
-					out_of_band += 1
-				if seen.has(slot):
-					ties += 1
-				seen[slot] = true
+		for volumes in [0, 1, 2]:
+			# **Up to the clamp and not past it**: a band is sixteen slots and each volume spends one, so a body with
+			# volumes carries fewer decks before two of them must tie. That limit is stated in `band_layout`, not hidden.
+			for decks in (14 - volumes):
+				cases += 1
+				var layout: Dictionary = StoichonSystemScene.band_layout(inside, decks, volumes)
+				var ring: int = int(layout["ring"])
+				# Every kind of layer a body can wear: the air, each deck, each volume, and the ring's pair.
+				var taken: Array[int] = [int(layout["air"]), ring, ring - 1]
+				taken.append_array(layout["decks"])
+				taken.append_array(layout["volumes"])
+				var seen := {}
+				for slot in taken:
+					if slot < 0 or slot >= StoichonSystemScene.BAND_SLOTS:
+						out_of_band += 1
+					if seen.has(slot):
+						ties += 1
+					seen[slot] = true
 	h.check(ties == 0, "no two transparent layers of a body share a priority (%d cases)" % cases)
-	h.check(out_of_band == 0, "and every slot is inside the band, including the volume's and the ring's pair")
-	# The volume is the LAST layer of the body, in both cases — it is the medium the eye is inside, and anything
-	# drawn after it would be behind it.
-	var outside: Dictionary = StoichonSystemScene.band_layout(false, 2)
-	var highest_out := int((outside["decks"] as Array).max())
-	h.check(int(outside["volume"]) > highest_out, "from outside, the volume draws after every deck")
-	h.check(int(outside["volume"]) > int(outside["ring"]), "and after the ring's rocks too, last of all")
-	var inside: Dictionary = StoichonSystemScene.band_layout(true, 2)
-	var highest_in := int((inside["decks"] as Array).max())
-	h.check(int(inside["volume"]) > highest_in and int(inside["volume"]) > int(inside["ring"]),
-		"and from inside the air it is last as well")
+	h.check(out_of_band == 0, "and every slot is inside the band, including the volumes' and the ring's pair")
+	# The volumes are the LAST layers of the body, in both cases, and each has its own slot.
+	for inside in [false, true]:
+		var layout: Dictionary = StoichonSystemScene.band_layout(inside, 3, 2)
+		var volumes: Array = layout["volumes"]
+		h.check(volumes.size() == 2, "two volumes take two slots")
+		var highest := int(layout["ring"])
+		for slot in layout["decks"]:
+			highest = maxi(highest, int(slot))
+		h.check(int(volumes[0]) > highest and int(volumes[1]) > int(volumes[0]),
+			"both above every deck and the ring, and in order after each other (%s)" % str(volumes))
 
 
 ## **The volume's slab is the deck's slab.** Both come from `radius + height` and `+ thickness` — the same two

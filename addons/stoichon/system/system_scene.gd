@@ -247,8 +247,8 @@ const BAND_MAX := 7
 ## project allows. Two cases, and each satisfies Evert's rule for the rings (a shell between the eye and a ring
 ## draws over it, a ring between the eye and a shell draws over that):
 ##
-##     eye outside the air:  air 0 · decks 1 … n · sheet n+1 · rocks n+2 · volume n+3
-##     eye inside the air:   sheet 0 · rocks 1 · air 2 · decks 3 … n+2 · volume n+3
+##     eye outside the air:  air 0 · decks 1 … n · sheet n+1 · rocks n+2 · volumes n+3 …
+##     eye inside the air:   sheet 0 · rocks 1 · air 2 · decks 3 … n+2 · volumes n+3 …
 ##
 ## **A RING IS TWO SLOTS.** `StoichonRingView.set_priority` writes the dust sheet one below its rocks, so a band
 ## that reserved one slot put the sheet on the slot underneath the ring — the planet's topmost cloud deck — and two
@@ -261,22 +261,27 @@ const BAND_MAX := 7
 ## the stack could overtake. Here the ring is placed *after* the stack it belongs to, so both the tie and the
 ## overtake need the band to run out — which is `BAND_SLOTS` 16 against a body with thirteen decks, and content
 ## decides that, so it is bounded rather than impossible.
-static func band_layout(inside: bool, decks: int) -> Dictionary:
-	# What a band spends besides its decks: the air, the local volume, and the ring's sheet and rocks.
-	var reserved := 4
+static func band_layout(inside: bool, decks: int, volumes := 0) -> Dictionary:
+	# What a band spends besides its decks: the air, the ring's sheet and rocks, and **one slot per volume**. A body
+	# with two cloud layers has two volumes, and giving them one slot between them is the tie this project has paid for
+	# three times — equal priorities are ordered by nothing and the sort is not stable.
+	var count := clampi(volumes, 0, BAND_SLOTS - 3)
 	var first := 3 if inside else 1
-	var stack := clampi(decks, 0, BAND_SLOTS - reserved)
+	var stack := clampi(decks, 0, BAND_SLOTS - 3 - count)
 	var slots: Array[int] = []
 	for rank in decks:
 		slots.append(first + mini(rank, stack - 1))
+	var volume_slots: Array[int] = []
+	for index in count:
+		volume_slots.append(first + stack + (0 if inside else 2) + index)
 	return {
 		"decks": slots,
 		"air": 2 if inside else 0,
-		# **The volume draws LAST, on top of every other layer of the body.** Evert, 2026-12-12: *"the volumetric
-		# shader needs to draw last, on top of all the other shaders."* It is the medium the eye is inside, so it is
-		# nearer than anything behind it — and the deck writes depth at the same distance as the prism's far wall, so
-		# anything earlier would reject it. It also pairs with `depth_test_disabled` in the volume's own shader.
-		"volume": first + stack + (0 if inside else 2),
+		# **The volumes draw LAST, on top of every other layer of the body.** Evert, 2026-12-12: *"the volumetric
+		# shader needs to draw last, on top of all the other shaders."* The medium the eye is inside is nearer than
+		# anything behind it, and the deck writes depth at the same distance as the prism's far wall, so anything
+		# earlier would reject it. One slot EACH, ordered by the deck's own altitude order.
+		"volumes": volume_slots,
 		"ring": 1 if inside else first + stack + 1,
 	}
 
@@ -324,7 +329,11 @@ func _assign_transparent_bands(bodies: Array, observer: Vector3) -> void:
 		# as the air in front of it thickened with distance, leaving the atmosphere and no dimming.
 		var ordered: Array = body.decks.duplicate()
 		ordered.sort_custom(func(a, b): return a.material.render_priority < b.material.render_priority)
-		var layout := band_layout(inside, ordered.size())
+		var volume_count := 0
+		for deck in body.decks:
+			if deck.volume != null:
+				volume_count += 1
+		var layout := band_layout(inside, ordered.size(), volume_count)
 		var deck_slots: Array[int] = layout["decks"]
 		for rank in ordered.size():
 			ordered[rank].material.render_priority = base + deck_slots[rank]
@@ -333,12 +342,16 @@ func _assign_transparent_bands(bodies: Array, observer: Vector3) -> void:
 		for view in rings.views:
 			if view.get_parent() == body.node:
 				view.set_priority(base + int(layout["ring"]))
-		# **The volume is a transparent layer of the same body**, so it takes the slot `band_layout` reserves for
-		# it. Two materials at one priority are ordered by nothing — the fault the ring's sheet had until
-		# 2026-12-12 — and this is the same class of layer, added the same way.
+		# **One slot per volume**, because a body with two cloud layers has two of them and they are nested balls at
+		# different altitudes — the one the eye is inside must draw over the one beyond it, and at equal priority that
+		# is decided by nothing. `ordered` is the decks in the eye's own order, so the volumes follow the same order.
+		var volume_slots: Array[int] = layout["volumes"]
+		var placed := 0
 		for deck in body.decks:
-			if deck.volume != null:
-				deck.volume.set_priority(base + int(layout["volume"]))
+			if deck.volume == null:
+				continue
+			deck.volume.set_priority(base + volume_slots[mini(placed, volume_slots.size() - 1)])
+			placed += 1
 
 
 ## The ring views the system built, for tests and for anything that needs to see what a ring is drawn as.

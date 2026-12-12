@@ -134,10 +134,6 @@ void vertex() {
 	VERTEX = v_offset;
 }
 
-float volume_hash(vec2 p) {
-	return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
-}
-
 // **Three octaves at gain 0.5 sum to 1.75**, so the bounding is what lands `fnl_fbm3_banded` in [-1, 1] and makes
 // `* 0.5 + 0.5` a real [0, 1] rather than something that clamps at one end.
 const float DETAIL_BOUND = 1.0 / 1.75;
@@ -184,7 +180,16 @@ void fragment() {
 		).r;
 		float in_cloud = cloud_covered(eye_field, threshold, softness);
 		float presence = in_cloud * approach;
-		float jitter = volume_hash(FRAGCOORD.xy + vec2(TIME));
+		// **Interleaved gradient noise — and NOT a hash keyed on `TIME`.**
+		//
+		// Jitter is still needed: without it the steps are visible rings, because banding is a coherent error and the
+		// eye finds it. But a hash of `FRAGCOORD + TIME` gives every pixel a different offset on every FRAME, and
+		// nothing here accumulates across frames, so that noise never converges — it shimmers. That is the dithering
+		// Evert saw near the base of the clouds, where the profile is steepest and the steps matter most.
+		//
+		// This is the same one-expression dither `body_surface.gdshader` uses for its ground grain: **static per
+		// pixel**, so it breaks the steps up without crawling. Same law, and the two are worth keeping in step.
+		float jitter = fract(52.9829189 * fract(0.06711056 * FRAGCOORD.x + 0.00583715 * FRAGCOORD.y));
 		float transmittance = 1.0;
 		vec3 inscatter = vec3(0.0);
 		for (int i = 0; i < steps; i++) {

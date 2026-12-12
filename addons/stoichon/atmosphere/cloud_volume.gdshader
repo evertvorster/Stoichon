@@ -68,9 +68,16 @@ varying vec3 v_offset;
 
 void vertex() {
 	// **The mesh is a UNIT cylinder on purpose**, so one mesh serves every deck and the prism's size is a uniform
-	// rather than a rebuild. `VERTEX` is model space before `MODEL_MATRIX`, so it is still the unit form here and
-	// the metres are made in one place.
+	// rather than a rebuild. `VERTEX` is model space before `MODEL_MATRIX`, so it is still the unit form here.
+	//
+	// **`VERTEX = v_offset` is not optional, and leaving it out is why this drew nothing.** The varying carries the
+	// prism for the march, but a varying does not MOVE anything: the rasteriser still drew a two-metre cylinder at
+	// the node's origin, which at 1.5 km altitude is a speck at the camera's near plane — invisible, and costing
+	// nothing. `custom_aabb` does not save it either; that declares where the instance *may* draw, it does not
+	// displace a vertex. Evert flew three times against this: *"no sign of the volumetric cloud"*, and an opaque-red
+	// diagnostic showed no red anywhere.
 	v_offset = vec3(VERTEX.x * window_radius, VERTEX.y * span, VERTEX.z * window_radius);
+	VERTEX = v_offset;
 }
 
 float volume_hash(vec2 p) {

@@ -146,6 +146,26 @@ func _test_the_volume_is_visible_inside_its_slab(h, root: Node) -> void:
 			"and not the white the shader declares as its default (%s)" % str(colour))
 	h.check(volume.material.get_shader_parameter("softness") != null,
 		"and its edge softness, which `apply_cloud_map` does not carry")
+	# **The five things that make a `MeshInstance3D` not draw at all**, none of which the other checks touch. A node
+	# that is out of the tree, on no layer, or carrying an empty mesh submits nothing — and nothing is exactly what a
+	# red diagnostic showed, so these are the suspects that remain.
+	h.check(volume.is_inside_tree(), "it is in the tree")
+	h.check(volume.get_parent() == titan.node, "parented to the body it belongs to")
+	h.check(volume.layers != 0, "and on a layer (0 is how this project hides a mesh, so it is never drawn)")
+	var mesh: Mesh = volume.mesh
+	h.check(mesh != null, "with a mesh")
+	if mesh != null:
+		h.check(mesh.get_surface_count() > 0, "that has a surface to draw (%d)" % mesh.get_surface_count())
+		var bounds := mesh.get_aabb()
+		h.check(bounds.size.x > 0.0 and bounds.size.y > 0.0 and bounds.size.z > 0.0,
+			"whose own bounds are not degenerate (%s)" % str(bounds))
+	# **The bound the engine culls by.** The unit mesh is expanded kilometres wide by the vertex shader, so this is what
+	# has to cover the prism; a two-metre box at the eye is culled against the camera's near plane.
+	var cull := volume.custom_aabb
+	h.check(cull.size.x > 0.0 and cull.size.y > 0.0 and cull.size.z > 0.0,
+		"and a custom bound that covers the prism, not the unit mesh (%s)" % str(cull))
+	h.check(cull.size.x >= float(volume.material.get_shader_parameter("window_radius")) * 1.9,
+		"wide enough for the window it is scaled to")
 	var camera := Camera3D.new()
 	root.add_child(camera)
 	# **A test that depends on a player setting must set it.** `test_cloud_decks` toggles `render.cloud_decks` off and the

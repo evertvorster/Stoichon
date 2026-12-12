@@ -100,9 +100,10 @@ func set_slab(body_radius: float, deck: StoichonSceneBody.Deck, window_radius: f
 ##
 ## **No weight and no fade.** It is a medium at a position: whether it is drawn is `visible`, decided by the scene, and
 ## once drawn it is as opaque as the slab it stands for.
-func publish(eye: Vector3) -> void:
+func publish(eye: Vector3, approach: float) -> void:
 	position = eye
 	material.set_shader_parameter("volume_centre", eye)
+	material.set_shader_parameter("approach", clampf(approach, 0.0, 1.0))
 
 
 ## **The cloud's LIT RADIANCE in the frame's own currency** — `albedo · gain · sun_intensity / π`, a Lambertian of

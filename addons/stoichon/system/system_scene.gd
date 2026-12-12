@@ -1589,12 +1589,16 @@ func _publish_body_frame(
 			continue
 		var deck_base := body.radius + deck.height
 		var outside := maxf(maxf(deck_base - eye_radius, eye_radius - (deck_base + deck.thickness)), 0.0)
-		var reachable := outside < StoichonDeckStack.fade_range(deck.thickness, deck.tau)
+		# **A BAND, not a gate.** Approaching the slab from above or below used to switch the volume on between one
+		# frame and the next. Evert, 2026-12-12: *"there should be a fade in band for the volume effect itself too."*
+		var near := StoichonDeckStack.fade_range(deck.thickness, deck.tau)
+		var approach := 1.0 - clampf(outside / maxf(near, 1.0), 0.0, 1.0)
+		var reachable := approach > 0.01
 		deck.volume.visible = reachable
 		if reachable:
 			# **The ball goes on the EYE**, because that is where the deck's near fade has hollowed it out — its fade
 			# is a function of the distance from the eye, so the hole is a ball around the eye and nothing else fits.
-			deck.volume.publish(eye_model)
+			deck.volume.publish(eye_model, approach)
 	for deck in body.decks:
 		var reach := absf(body.radius + deck.height - eye_radius)
 		var rank := 0

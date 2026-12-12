@@ -46,6 +46,10 @@ render_mode blend_premul_alpha, cull_front, depth_draw_never, depth_test_disable
 uniform float detail_scale = 300.0;
 uniform float detail_strength : hint_range(0.0, 1.0) = 0.35;
 uniform int detail_seed = 0;
+// **How far into the slab's reach the eye is** — 0 at `near_range` outside it, 1 once the eye's radius is inside the
+// slab. Evert, 2026-12-12: *"approaching from the top and the bottom, the effect is off on the one frame, and on on the
+// next frame… there should be a fade in band for the volume effect itself too."* A binary gate pops; this is the band.
+uniform float approach : hint_range(0.0, 1.0) = 1.0;
 // The body's own radius, so a sample's altitude is `length(p) - planet_radius` — the input the air's law needs and
 // the only thing here the `air_*` set does not already carry.
 uniform float planet_radius = 1.0;
@@ -168,6 +172,18 @@ void fragment() {
 		float dt = far / float(steps);
 		// **Jitter, or the steps are visible rings** — banding is a coherent error and the eye finds it, where noise
 		// is incoherent and the eye averages it. One hash per pixel; nothing accumulates across frames.
+		// **Is the eye itself in a cloud?** Evert, 2026-12-12: *"when I am in absolutely clear areas between the clouds on
+		// the cloud deck, there should be no clouds drawn in the volume"* and *"flying out sideways out of a cloud should
+		// diminish the whole effect into nothing."* Both are the same question, asked of the map at the eye: inside a
+		// gap the medium is not drawn at all, and leaving a cloud sideways takes the whole effect to nothing. The ball
+		// cannot answer this — it is a bounding proxy and travels with the camera — so the field has to.
+		vec3 eye_direction = normalize(volume_centre);
+		float eye_field = textureLod(
+			cover, cloud_map_uv(eye_direction),
+			cloud_uv_lod(eye_direction, footprint, float(cover_width))
+		).r;
+		float in_cloud = cloud_covered(eye_field, threshold, softness);
+		float presence = in_cloud * approach;
 		float jitter = volume_hash(FRAGCOORD.xy + vec2(TIME));
 		float transmittance = 1.0;
 		vec3 inscatter = vec3(0.0);
@@ -252,8 +268,13 @@ void fragment() {
 			float detail = clamp((fnl_fbm3_banded(
 				p, detail_seed, 1.0 / max(detail_scale, 1.0), 3, 0.5, 2.0, DETAIL_BOUND, pixel_metres
 			) + 1.0) * 0.5, 0.0, 1.0);
-			field += (detail - 0.5) * detail_strength * (1.0 - solid);
-			float density = cloud_covered(field, threshold, softness) * profile * window;
+			// **Subtractive, never additive.** A symmetric erode `(detail - 0.5)` lifts a sub-threshold field over the
+			// threshold as readily as it hollows one below it — so clear air grew wisps of cloud that the weather map
+			// does not contain, which is Evert's *"lesser amount of clouds being drawn everywhere for both cloud
+			// layers."* Scaling by `(1 − solid)` already means this bites only where the cloud is marginal; taking the
+			// positive half away keeps its edge structure and leaves a gap a gap.
+			field -= (1.0 - detail) * detail_strength * (1.0 - solid);
+			float density = cloud_covered(field, threshold, softness) * profile * window * presence;
 			if (density <= 0.0) {
 				continue;
 			}

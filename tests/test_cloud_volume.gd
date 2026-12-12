@@ -181,6 +181,10 @@ func _test_the_volume_is_visible_inside_its_slab(h, root: Node) -> void:
 	camera.look_at(titan.position, across)
 	scene.update_lod(camera, observer)
 	h.check(volume.visible, "the volume draws with the eye inside its slab")
+	# **The approach band, not a gate.** Evert, 2026-12-12: *"there should be a fade in band for the volume effect
+	# itself too."* Inside the slab it is 1; the point of it is what happens either side of that.
+	h.check_near(float(volume.material.get_shader_parameter("approach")), 1.0,
+		"at full presence, because the eye's radius is inside the slab", 1.0e-6)
 	# **The same map, or it draws a different cloud from the one the deck draws.**
 	var volume_cover: Variant = volume.material.get_shader_parameter("cover")
 	var deck_cover: Variant = deck.material.get_shader_parameter("cover")

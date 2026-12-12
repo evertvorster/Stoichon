@@ -50,6 +50,8 @@ uniform int detail_seed = 0;
 // slab. Evert, 2026-12-12: *"approaching from the top and the bottom, the effect is off on the one frame, and on on the
 // next frame… there should be a fade in band for the volume effect itself too."* A binary gate pops; this is the band.
 uniform float approach : hint_range(0.0, 1.0) = 1.0;
+// Evert, 2026-12-12: *"the 'eye factor' can be twice as strong."*
+const float EYE_GAIN = 2.0;
 // The body's own radius, so a sample's altitude is `length(p) - planet_radius` — the input the air's law needs and
 // the only thing here the `air_*` set does not already carry.
 uniform float planet_radius = 1.0;
@@ -179,7 +181,11 @@ void fragment() {
 			cloud_uv_lod(eye_direction, footprint, float(cover_width))
 		).r;
 		float in_cloud = cloud_covered(eye_field, threshold, softness);
-		float presence = in_cloud * approach;
+		// **Twice as strong, at Evert's request** (2026-12-12): the factor reaches full presence on half the coverage it
+		// used to need, so a cloud the eye is genuinely inside is not thinned by a coarse texel of the map. Clamped at
+		// 1 because presence multiplies the slab's own optical depth — above 1 the medium would be denser than the
+		// layer it stands for, which is a fudge rather than a fix.
+		float presence = clamp(in_cloud * EYE_GAIN, 0.0, 1.0) * approach;
 		// **Interleaved gradient noise — and NOT a hash keyed on `TIME`.**
 		//
 		// Jitter is still needed: without it the steps are visible rings, because banding is a coherent error and the

@@ -168,18 +168,18 @@ void fragment() {
 		float dt = far / float(steps);
 		// **Jitter, or the steps are visible rings** — banding is a coherent error and the eye finds it, where noise
 		// is incoherent and the eye averages it. One hash per pixel; nothing accumulates across frames.
-		// **No "am I in cloud" factor, and it was tried.** Multiplying the whole medium by the map at the eye's own
-		// position looked right and cost two things at once: the map is coarse — 4.9 km a texel at 512 wide on Earth —
-		// so inside a real cloud the eye's sample often lands below the threshold, which thinned everything and let
-		// the DECK's own near-fade ring show through the volume that exists to fill it. Evert, 2026-12-12: *"Now
-		// we've lost the full density at the bottom of the cloud layer, and I can see the ring hole in the cloud shell
-		// again."*
-		//
-		// **What actually stopped cloud appearing in a clear gap was making the erode subtractive.** The coverage
-		// already says where cloud is; the medium only had to stop inventing more of it. A gap has no coverage, so the
-		// march accumulates nothing there and the effect falls away on its own as you fly out of a cloud — which is
-		// what the eye factor was being asked to do, more bluntly.
-		float presence = approach;
+		// **Is the eye itself in a cloud?** Evert, 2026-12-12: *"when I am in absolutely clear areas between the clouds on
+		// the cloud deck, there should be no clouds drawn in the volume"* and *"flying out sideways out of a cloud should
+		// diminish the whole effect into nothing."* Both are the same question, asked of the map at the eye: inside a
+		// gap the medium is not drawn at all, and leaving a cloud sideways takes the whole effect to nothing. The ball
+		// cannot answer this — it is a bounding proxy and travels with the camera — so the field has to.
+		vec3 eye_direction = normalize(volume_centre);
+		float eye_field = textureLod(
+			cover, cloud_map_uv(eye_direction),
+			cloud_uv_lod(eye_direction, footprint, float(cover_width))
+		).r;
+		float in_cloud = cloud_covered(eye_field, threshold, softness);
+		float presence = in_cloud * approach;
 		// **Interleaved gradient noise — and NOT a hash keyed on `TIME`.**
 		//
 		// Jitter is still needed: without it the steps are visible rings, because banding is a coherent error and the

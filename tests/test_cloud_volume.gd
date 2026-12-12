@@ -96,19 +96,78 @@ func _test_the_volume_stands_for_the_decks_own_slab(h, root: Node) -> void:
 	h.check(not hazy, "no haze layer gets a volume, because it has no thickness to march")
 	root.remove_child(scene.container)
 	scene.container.free()
-## **The gate, and it is `near_range`** — the same distance at which the deck's own near fade has already made the
-## shell see-through. Zero at the far end and one inside the slab, so walking through gives 1 for the crossing
-## rather than a ramp with a peak in the middle.
-func _test_the_volume_is_off_away_from_its_slab(h) -> void:
-	var near := 8825.0
-	h.check_near(StoichonCloudVolume.weight_at(0.0, near), 1.0, "inside the slab the volume owns the cloud", 1.0e-9)
-	h.check_near(StoichonCloudVolume.weight_at(near, near), 0.0, "and at its reach it owns none of it", 1.0e-9)
-	h.check_near(StoichonCloudVolume.weight_at(near * 4.0, near), 0.0, "and stays off beyond it", 1.0e-9)
-	h.check_near(StoichonCloudVolume.weight_at(10.0, 0.0), 0.0,
-		"a deck with no reach hands over to nothing, rather than to everything", 1.0e-9)
+
+
+## **The gate, end to end, with the eye actually inside the slab — and then outside it.**
+##
+## Every one of these has to hold before the volume can draw anything at all, and each is a publish somebody has to
+## make: a closed gate is invisible, and an invisible volume looks exactly like a shader that does not work.
+## Evert, 2026-12-12: *"cloud decks are back as they were, but I see no sign of the volumetric cloud."* The cause was
+## here — `apply_cloud_map` carries the map, the threshold, the gain and the optical depth, and nothing else, so the
+## hue and the softness had to come from the deck's own build or the volume drew white and hard-edged.
+##
+## **And the gate is on or off, never faded.** Evert: *"the volumetric is not supposed to be faded in and out, its
+## supposed to be in the right position."*
+func _test_the_volume_is_visible_inside_its_slab(h, root: Node) -> void:
+	var scene := StoichonSystemScene.from_content(load("res://systems/sol.tres"))
+	if scene == null or scene.build(root) == null:
+		return
+	var titan: StoichonSceneBody = scene.body_by_id("moon:titan")
+	if titan == null or titan.decks.is_empty():
+		h.check(false, "Titan has a deck to stand in")
+		return
+	var deck: StoichonSceneBody.Deck = titan.decks[0]
+	var volume: StoichonCloudVolume = deck.volume
+	h.check(volume != null, "Titan's deck has a volume")
+	if volume == null:
+		return
+	# **The build-time constants.** A shader's declared default is a rendering path, and the volume's is white.
+	# `deck_material` hands the deck's own material a `Color` for this `vec3`, and Godot converts; the volume gets the
+	# same call, so the assertion accepts either form.
+	var colour: Variant = volume.material.get_shader_parameter("cloud_color")
+	h.check(colour is Color or colour is Vector3, "the volume is given its own hue at build")
+	if colour is Color or colour is Vector3:
+		var as_rgb := Vector3(colour.r, colour.g, colour.b) if colour is Color else colour as Vector3
+		h.check(not as_rgb.is_equal_approx(Vector3.ONE),
+			"and not the white the shader declares as its default (%s)" % str(colour))
+	h.check(volume.material.get_shader_parameter("softness") != null,
+		"and its edge softness, which `apply_cloud_map` does not carry")
+	var camera := Camera3D.new()
+	root.add_child(camera)
+	# **A test that depends on a player setting must set it.** `test_cloud_decks` toggles `render.cloud_decks` off and the
+	# suite keeps that value, so without this the deck stack returns before it publishes anything — and a volume with no
+	# map draws nothing, which is indistinguishable from a volume that does not work. Restored afterwards; the rig may
+	# change the world for one frame, it may not change the player's settings.
+	var was_on: bool = StoichonSettings.get_value("render.cloud_decks")
+	StoichonSettings.set_value("render.cloud_decks", true)
+	var up := titan.node.global_transform.basis.y.normalized()
+	var across := titan.node.global_transform.basis.x.normalized()
+	# Inside the slab.
+	var observer := titan.position + up * (titan.radius + deck.height + deck.thickness * 0.5)
+	camera.global_position = observer
+	camera.look_at(titan.position, across)
+	scene.update_lod(camera, observer)
+	h.check(volume.visible, "the volume draws with the eye inside its slab")
+	# **The same map, or it draws a different cloud from the one the deck draws.**
+	var volume_cover: Variant = volume.material.get_shader_parameter("cover")
+	var deck_cover: Variant = deck.material.get_shader_parameter("cover")
+	h.check(volume_cover != null and volume_cover == deck_cover,
+		"and it samples the map the deck samples, not a second one (volume %s / deck %s)" % [
+			str(volume_cover), str(deck_cover)])
+	# Far outside its reach: the gate closes rather than the volume fading.
+	var away := titan.position + up * (titan.radius + deck.height + deck.thickness + 200_000.0)
+	camera.global_position = away
+	camera.look_at(titan.position, across)
+	scene.update_lod(camera, away)
+	h.check(not volume.visible, "and it is off, not faint, once the eye leaves its reach")
+	StoichonSettings.set_value("render.cloud_decks", was_on)
+	root.remove_child(camera)
+	camera.free()
+	root.remove_child(scene.container)
+	scene.container.free()
 
 
 func run(h, root: Node) -> void:
 	_test_the_band_reserves_the_volumes_slot(h)
 	_test_the_volume_stands_for_the_decks_own_slab(h, root)
-	_test_the_volume_is_off_away_from_its_slab(h)
+	_test_the_volume_is_visible_inside_its_slab(h, root)

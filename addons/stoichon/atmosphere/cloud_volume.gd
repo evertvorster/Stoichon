@@ -43,7 +43,10 @@ static func of(deck: StoichonSceneBody.Deck) -> StoichonCloudVolume:
 	mesh.bottom_radius = 1.0
 	mesh.height = 1.0
 	mesh.radial_segments = RADIAL_SEGMENTS
-	mesh.rings = 0
+	# **`rings` 0 builds NO SIDE AT ALL** — the side is `rings` bands, so zero leaves only the two caps, and an eye
+	# looking horizontally inside the prism then has nothing to rasterise. That is the whole of "I see no sign of the
+	# volumetric cloud". One ring is one band, which is all a prism whose shading is a march needs.
+	mesh.rings = 1
 	mesh.cap_top = true
 	mesh.cap_bottom = true
 	volume.mesh = mesh
@@ -64,19 +67,28 @@ func set_slab(body_radius: float, deck: StoichonSceneBody.Deck, window_radius: f
 	material.set_shader_parameter("top_radius", body_radius + deck.height + deck.thickness)
 	material.set_shader_parameter("span", maxf(deck.thickness, 1.0))
 	material.set_shader_parameter("window_radius", window_radius)
+	# **The mesh is a unit cylinder and the SHADER is what makes it kilometres wide**, so the engine's own bounds are
+	# two metres across and its frustum test would be about a box at the eye rather than about the prism. `custom_aabb`
+	# is the declaration that this instance draws where its vertices are told to, not where its mesh says.
+	custom_aabb = AABB(
+		Vector3(-window_radius, -deck.thickness * 0.5, -window_radius),
+		Vector3(window_radius * 2.0, maxf(deck.thickness, 1.0), window_radius * 2.0)
+	)
 
 
-## **Per frame**: where the volume is, where the eye is inside it, and how much of the cloud it owns.
+## **Per frame**: where the volume is, and where the eye is inside it.
 ##
 ## `centre` and `eye` are in the body's model space and both are large; the shader gets the **offset**, subtracted
 ## here in double precision, because a subtraction done in a 32-bit shader at 2.6e6 m loses the metres the march is
 ## made of.
-func publish(centre: Vector3, eye: Vector3, weight: float) -> void:
+##
+## **No weight and no fade.** It is a medium at a position: whether it is drawn is `visible`, decided by the scene, and
+## once drawn it is as opaque as the slab it stands for. Evert, 2026-12-12: *"the volumetric is not supposed to be
+## faded in and out, its supposed to be in the right position."*
+func publish(centre: Vector3, eye: Vector3) -> void:
 	position = centre
 	material.set_shader_parameter("volume_centre", centre)
 	material.set_shader_parameter("eye_offset", eye - centre)
-	material.set_shader_parameter("weight", weight)
-	visible = weight > 0.0
 
 
 ## Where this volume sits in the frame's transparent order — the band slot `band_layout` reserves for it.
@@ -84,15 +96,3 @@ func set_priority(base: int) -> void:
 	material.render_priority = base
 
 
-## **The handover, as arithmetic rather than as a set of magic numbers in two places.**
-##
-## The volume takes over as the eye approaches the slab, and the deck must fade by the same amount or the cloud is
-## drawn twice and doubles. The window is `near_range` — the distance at which the deck's own near fade has already
-## made the shell see-through — so this asks the same question the shell already asks.
-##
-## `distance_to_slab` is zero when the eye's radius lies inside the slab, so walking through it gives a weight of 1
-## for the whole crossing rather than a ramp with a peak in the middle.
-static func weight_at(distance_to_slab: float, near_range: float) -> float:
-	if near_range <= 0.0:
-		return 0.0
-	return 1.0 - smoothstep(0.0, near_range, maxf(distance_to_slab, 0.0))

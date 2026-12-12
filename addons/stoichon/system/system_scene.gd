@@ -1563,25 +1563,27 @@ func _publish_body_frame(
 	# them gets the same rule, which is the best a static depth sort can do. The decks' order against the AIR is
 	# untouched: this only ever ranges inside the band `DECK_PRIORITY_BASE - n … DECK_PRIORITY_BASE`.
 	var eye_radius := eye_model.length()
-	# **The volume, when the eye is near its slab.** It is drawn AFTER the deck (its band slot is above the stack) and
-	# it is entirely local: the prism's own geometry, its own radial window and its own vertical profile bound it to a
-	# few kilometres around the eye. **The deck takes no part in this** — its near fade is per-fragment and already
-	# local, so the far cloud of the same layer keeps drawing while the near part hands over.
+	# **The volume, when the eye is in reach of its slab.** Drawn AFTER the deck — its band slot is above the stack —
+	# and entirely local: the prism's own geometry, its own radial window and its own vertical profile bound it to a
+	# few kilometres around the eye. **The deck takes no part in this.** Its near fade is per-fragment and already
+	# local, so the far cloud of the same layer keeps drawing while the near part hands over; a global uniform cannot
+	# express a local fade, and the first version's `tau_share` faded the entire layer out.
 	#
-	# **The first version did make the deck take part**, by publishing a `tau_share` of `1 − weight` on its material —
-	# and a material is one object for the whole sphere, so flying into a cloud faded the ENTIRE layer out. Evert flew
-	# it: *"when I fly through the clouds, the entire layer fades out... its only the local part that should fade out,
-	# like before, and then volumetric shader should be drawn last, ie: over the far clouds."* A global uniform cannot
-	# express a local fade; the per-fragment fade already in the deck shader is the mechanism, and it stays untouched.
+	# **IN REACH OR NOT — there is no fade.** It is a medium at a position, so once it is drawn it is as opaque as the
+	# slab it stands for. Evert, 2026-12-12: *"the volumetric is not supposed to be faded in and out, its supposed to
+	# be in the right position."* The reach is the deck's own `near_range` — where the shell has already stopped being a
+	# surface — rather than `sky_top`, which is 194 km on Titan against a `near_range` of 8.8: gating on the whole
+	# atmosphere would draw a 8.8 km prism while the deck still draws that cloud, and from above it reads as a spot.
 	for deck in body.decks:
 		if deck.volume == null:
 			continue
 		var deck_base := body.radius + deck.height
 		var outside := maxf(maxf(deck_base - eye_radius, eye_radius - (deck_base + deck.thickness)), 0.0)
-		var near := StoichonDeckStack.fade_range(deck.thickness, deck.tau)
-		var weight := StoichonCloudVolume.weight_at(outside, near)
-		var centre := (eye_model / maxf(eye_radius, 1.0)) * (deck_base + deck.thickness * 0.5)
-		deck.volume.publish(centre, eye_model, weight)
+		var reachable := outside < StoichonDeckStack.fade_range(deck.thickness, deck.tau)
+		deck.volume.visible = reachable
+		if reachable:
+			var centre := (eye_model / maxf(eye_radius, 1.0)) * (deck_base + deck.thickness * 0.5)
+			deck.volume.publish(centre, eye_model)
 	for deck in body.decks:
 		var reach := absf(body.radius + deck.height - eye_radius)
 		var rank := 0

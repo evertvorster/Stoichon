@@ -50,9 +50,6 @@ uniform float window_radius = 3000.0;
 // The slab's own thickness in metres, which the unit mesh is scaled by.
 uniform float span = 1.0;
 
-// **How much of this frame's cloud the volume is responsible for.** The host ramps it and fades the deck by
-// `1 - weight` over the same window; nothing here knows why, which is what keeps this shader one purpose.
-uniform float weight : hint_range(0.0, 1.0) = 0.0;
 uniform int steps : hint_range(1, 64) = 12;
 
 varying vec3 v_offset;
@@ -78,12 +75,11 @@ void fragment() {
 		// derivative of the wrapping `u` (`cloud_uv_lod` carries that measurement and its one-pixel seam).
 		float footprint = length(fwidth(v_offset)) / max(length(volume_centre), 1.0);
 		float thickness = max(top_radius - base_radius, 1.0);
-		// **Extinction per metre**: the layer's optical depth at a full column, spread over its own thickness — and
-		// **weighted on the DEPTH, not on the output alpha**. That is what makes the handover exact: the deck keeps
-		// `tau · (1 − w)` (`body_deck.gdshader`'s `fade`) and this takes `tau · w`, so the two transmittances
-		// multiply back to `exp(-tau)` — the slab's own. Weighting the alpha instead leaves a hole in an opaque
-		// cloud (measured: a slab at T 0.05 read 0.28 half-way through).
-		float extinction = tau_full * weight / thickness;
+		// **Extinction per metre**: the layer's optical depth at a full column, spread over its own thickness, so the
+		// integral down the vertical is exactly `tau_full`. **There is no weight and no fade**: this is a medium at a
+		// position and the eye is either in it or not. Evert, 2026-12-12: *"the volumetric is not supposed to be
+		// faded in and out, its supposed to be in the right position."*
+		float extinction = tau_full / thickness;
 		vec3 axis = normalize(volume_centre);
 		float dt = far / float(steps);
 		// **Jitter, or the steps are visible rings** — banding is a coherent error and the eye finds it, where noise

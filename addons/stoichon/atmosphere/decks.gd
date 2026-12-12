@@ -199,6 +199,11 @@ func build(body: StoichonSceneBody, materials: StoichonMaterialTable, light: Vec
 			lowest.volume.set_slab(
 				body.radius, lowest, StoichonDeckStack.fade_range(lowest.thickness, lowest.tau)
 			)
+			# **The two constants `apply_cloud_map` does not carry.** It publishes the map, the threshold, the gain and the
+			# optical depth; the hue and the edge softness are set once, by `deck_material`, on the deck's own material.
+			# A volume that missed them would draw WHITE and hard-edged — a declared default is a rendering path.
+			lowest.volume.material.set_shader_parameter("cloud_color", lowest.palette.srgb_to_linear())
+			lowest.volume.material.set_shader_parameter("softness", StoichonBodyRenderer.DECK_SOFTNESS)
 			body.node.add_child(lowest.volume)
 
 
@@ -307,14 +312,22 @@ func update(
 		if width == deck.published_width:
 			continue
 		deck.published_width = width
+		# **Both materials, in EVERY branch below.** The volume is handed the deck's own map through the deck's own
+		# publisher, so the two cannot come to disagree about the threshold, the gain or the optical depth — and no
+		# branch can update one and forget the other. That is exactly what happened while a bake was still in flight:
+		# the deck got the white texel through the veil path below and the volume got nothing, so it drew nothing.
+		var targets: Array = [deck.material]
+		if deck.volume != null:
+			targets.append(deck.volume.material)
 		# **A haze is drawn from the white texel, never from a map.** It has no field of its own to bake, and a
 		# baked one would give it the cream and brown fine bands it exists to span. Its structure is the latitude
 		# envelope published on its material; its opacity is `1 - e^-tau` on a uniform sheet.
 		if deck.haze:
 			var haze_gain := StoichonBodyRenderer.cloud_gain(deck.albedo, deck.palette, 1.0)
-			StoichonBodyRenderer.apply_cloud_map(
-				deck.material, StoichonBodyRenderer.white_texel(), 0, 0.0, haze_gain.value, 1.0, deck.tau
-			)
+			for target: Material in targets:
+				StoichonBodyRenderer.apply_cloud_map(
+					target, StoichonBodyRenderer.white_texel(), 0, 0.0, haze_gain.value, 1.0, deck.tau
+				)
 			_publish_deck_shadow(body, deck, StoichonBodyRenderer.white_texel(), 0.0, 0)
 			continue
 		if texture == null or width <= 0:
@@ -322,10 +335,11 @@ func update(
 			# `threshold = 0` and the whole disc is cloud — the recipe's rule, and the reason a hazy world
 			# reads as a shroud rather than as an absent deck.
 			var veil := StoichonBodyRenderer.cloud_gain(deck.albedo, deck.palette, 1.0)
-			StoichonBodyRenderer.apply_cloud_map(
-				deck.material, StoichonBodyRenderer.white_texel(), 0, 0.0, veil.value, deck.coverage,
-				deck.tau
-			)
+			for target: Material in targets:
+				StoichonBodyRenderer.apply_cloud_map(
+					target, StoichonBodyRenderer.white_texel(), 0, 0.0, veil.value, deck.coverage,
+					deck.tau
+				)
 			# **A uniform veil casts a uniform shadow**: a one-texel white map with `threshold = 0` is a single
 			# thickness everywhere, which is what a deck the model calls FEATURELESS actually is.
 			_publish_deck_shadow(body, deck, StoichonBodyRenderer.white_texel(), 0.0, 0)
@@ -336,15 +350,9 @@ func update(
 		var mean := maps.opacity_mean_of(body.id, deck.index)
 		var gain := StoichonBodyRenderer.cloud_gain(deck.albedo, deck.palette, mean)
 		var threshold := maps.threshold_of(body.id, deck.index)
-		StoichonBodyRenderer.apply_cloud_map(
-			deck.material, texture, width, threshold, gain.value, 1.0, deck.tau
-		)
-		# **The volume is handed the same map, through the same publisher** — one call, so the two cannot come to
-		# disagree about the threshold, the gain or the optical depth. It also gets `veil`, which it has no uniform
-		# for: a parameter with no consumer is a no-op, and naming it here would be a second place to keep in step.
-		if deck.volume != null:
+		for target: Material in targets:
 			StoichonBodyRenderer.apply_cloud_map(
-				deck.volume.material, texture, width, threshold, gain.value, 1.0, deck.tau
+				target, texture, width, threshold, gain.value, 1.0, deck.tau
 			)
 		_publish_deck_shadow(body, deck, texture, threshold, width)
 

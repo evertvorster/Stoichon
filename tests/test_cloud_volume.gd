@@ -146,14 +146,15 @@ func _test_the_volume_is_visible_inside_its_slab(h, root: Node) -> void:
 		"the volume's coverage ramp saturates AT the threshold, which is the white-out")
 	h.check(not source.contains("float density = cloud_covered("),
 		"and the density does not go through the deck's symmetric ramp")
-	# **Its own ramp, wider than the deck's** — the ramp is what the ray's jitter crosses, and at the deck's 0.05 a
-	# one-step shift takes a sample from no-cloud to cloud, which is the hard dot.
+	# **THE GAP GUARD.** The ramp's LOWER edge is the cloud's silhouette — `threshold - softness` — so the volume must not
+	# use a wider one than the deck's. It did, at 0.2, and Evert flew through the clear patches it invented: *"Now I am
+	# getting volumetric clouds when flying through clear patches in between clouds on both layers."* The white-out is
+	# the ramp's upper edge, which `volume_covered` puts at the threshold; the width itself stays the deck's.
 	var softness := float(volume.material.get_shader_parameter("softness"))
-	h.check_near(softness, StoichonCloudVolume.SOFTNESS,
-		"and its own coverage ramp, which `apply_cloud_map` does not carry (%.2f)" % softness, 1.0e-6)
-	h.check(softness > StoichonBodyRenderer.DECK_SOFTNESS,
-		"wider than the deck's, which is what stops the jitter flipping coverage (%.2f > %.2f)"
-			% [softness, StoichonBodyRenderer.DECK_SOFTNESS])
+	h.check_near(softness, StoichonBodyRenderer.DECK_SOFTNESS,
+		"the volume's coverage width is the deck's, so its silhouette is not widened (%.2f)" % softness, 1.0e-6)
+	h.check(source.contains("smoothstep(cover_threshold - feather, cover_threshold, field)"),
+		"and only the ramp's FORM differs — it saturates at the threshold")
 	# **The five things that make a `MeshInstance3D` not draw at all**, none of which the other checks touch. A node
 	# that is out of the tree, on no layer, or carrying an empty mesh submits nothing — and nothing is exactly what a
 	# red diagnostic showed, so these are the suspects that remain.

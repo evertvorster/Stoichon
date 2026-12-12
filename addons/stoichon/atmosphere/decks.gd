@@ -206,11 +206,12 @@ func build(body: StoichonSceneBody, materials: StoichonMaterialTable, light: Vec
 		deck.volume.set_slab(
 			body.radius, deck, 4.0 * StoichonDeckStack.fade_range(deck.thickness, deck.tau)
 		)
-		# **`softness` is the one constant `apply_cloud_map` does not carry**, and the volume does not use the deck's:
-		# `StoichonCloudVolume.SOFTNESS` is wider, because the ramp is what the ray's jitter crosses and a narrow one
-		# turns that into the hard dots. (The volume's colour is `cloud_radiance`, a lit radiance in the frame's
+		# **`softness` is the one constant `apply_cloud_map` does not carry** — the coverage ramp's width, and the
+		# volume takes the deck's own. Its lower edge is the cloud's silhouette and its upper edge must reach full
+		# coverage, so widening it does two wrong things at once; the volume's ramp differs in FORM, not width, and
+		# `volume_covered` is where that lives. (The volume's colour is `cloud_radiance`, a lit radiance in the frame's
 		# currency; `cloud_color` is the deck's reflectance and the volume does not read it.)
-		deck.volume.material.set_shader_parameter("softness", StoichonCloudVolume.SOFTNESS)
+		deck.volume.material.set_shader_parameter("softness", StoichonBodyRenderer.DECK_SOFTNESS)
 		# **The third axis, sized by the layer itself.** A billow is a fraction of this deck's own depth, and how hard
 		# it erodes follows from how opaque the deck is — so a thin cirrus sheet stays fine and feathery while a thick
 		# cumulus reads as lumps. Both are the deck's derived numbers, not look constants.

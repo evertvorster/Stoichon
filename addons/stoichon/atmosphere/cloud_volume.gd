@@ -47,13 +47,17 @@ const DETAIL_STRENGTH := 0.35
 const DETAIL_STRENGTH_MAX := 0.85
 ## One seed for every volume: the structure must be the same cloud from either side of it.
 const DETAIL_SEED := 0
-## **The coverage ramp's width, and it is deliberately NOT the deck's.** `cloud_covered` is a `smoothstep` of width
-## `2 · softness` on the field, and the deck's 0.05 makes that ramp narrow enough that a single step of ray jitter takes
-## a sample from no-cloud to cloud. That flip is the hard dot Evert saw: *"The jitter blends blue dots from the ocean
-## with white dots from the clouds."* At 0.2 the same shift changes coverage gradually, so neighbouring pixels differ
-## slightly instead of being on opposite sides of a decision. A marched medium's edge is soft anyway, which is why the
-## deck's value does not apply here.
-const SOFTNESS := 0.2
+## **The coverage ramp's width — the deck's own, 0.05, and that is on purpose.**
+##
+## It was 0.2 for a while, to soften the dots the ray jitter makes. Widening it was wrong twice over: `cloud_covered` is
+## symmetric, so widening moves the SATURATION point outward and a thick cloud stops blocking (the white-out); and the
+## ramp's lower edge IS the cloud's silhouette, so widening it reaches cloud into every clear patch — `threshold - 0.2`
+## against `threshold - 0.05` is a much bigger cloud, and Evert flew straight through the gaps it invented: *"Now I am
+## getting volumetric clouds when flying through clear patches in between clouds on both layers."*
+##
+## So the WIDTH stays the deck's. What differs is the ramp's FORM — `volume_covered` saturates at the threshold instead
+## of straddling it — and that alone buys the white-out without touching the silhouette. The dots are the jitter's, and
+## the jitter's knobs are the jitter's; a coverage ramp is not one of them.
 ## **The prism's reach is not a constant here** — it is `StoichonDeckStack.fade_range(thickness, tau)`, the deck's own
 ## `near_range`, published per body by `decks.gd::build`. That is the distance over which a ray through the slab
 ## accumulates one optical depth: the same number the handover ramps over and the same one the shell's near fade

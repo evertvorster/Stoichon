@@ -929,18 +929,25 @@ against each other by distance: hence bands.
 
 **And the stack is per BODY, not one list for the system.** `StoichonSystemScene._assign_transparent_bands()`
 sorts every body that is actually *drawn* by its distance to the eye and gives it a **band** of sixteen slots:
-the farthest band first, the nearest last. Inside a band:
+the farthest band first, the nearest last. Inside a band, with `n` the body's own number of cloud decks —
+`StoichonSystemScene.band_layout()` is the record, and this table is its reader:
 
-| Draw | Slot |
-|---|---|
-| a ring's dust sheet | **+0** |
-| a ring's rocks, and a belt's | **+1** (`StoichonRingView.set_priority(base)`) |
-| a body's air shell | **+2** with the eye inside that body's air, **+8** with it outside |
-| cloud decks, one per condensed species | **+3 … +6**, in the order the eye gave them |
+| Draw | Eye outside the body's air | Eye inside it |
+|---|---|---|
+| the air shell | **+0** | **+2** |
+| cloud decks, one per condensed species | **+1 … +n**, in the order the eye gave them | **+3 … +n+2** |
+| a ring's dust sheet | **+n+1** | **+0** |
+| a ring's rocks, and a belt's | **+n+2** | **+1** |
 
-**The rings flip on the eye, and only the rings.** A shell between the eye and a ring must composite over it
-(`air +2`, rings after), and a ring between the eye and a shell must composite over that (`rings +0/+1`, air +8).
-That is exact: the test is `distance to the centre < radius + sky_top`.
+**A ring takes TWO slots, not one.** `StoichonRingView.set_priority(base)` writes the dust sheet at `base − 1` and
+the rocks at `base`, so the band has to reserve the pair. Reserving one put the sheet on the slot directly under the
+ring — the planet's topmost cloud deck — and two materials at one priority are ordered by nothing, so the clouds
+composited over the sheet and only the rocks stayed on top. Evert, 2026-12-12: *"its the cloud layer that is drawn
+over the rings."* A belt has no sheet (`tau` 0), so it leaves that slot empty.
+
+**The rings flip on the eye, and only the rings.** A shell between the eye and a ring must composite over it (the
+ring draws before the air), and a ring between the eye and a shell must composite over that (the ring draws after
+it). That is exact: the test is `distance to the centre < radius + sky_top`.
 
 **The decks never flip: they are drawn after the air in both cases.** With the deck below the air, Saturn is a
 blue ball — one shell carries the whole column at an alpha near 1 and covers the deck entirely. Evert flew that

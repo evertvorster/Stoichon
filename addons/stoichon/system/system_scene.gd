@@ -250,13 +250,8 @@ func fog() -> Dictionary:
 ## So each body that wears anything transparent gets its own **band**, assigned from its distance to the eye: the
 ## farthest band first, the nearest last, which is the back-to-front order a single stack would have had.
 ##
-## Inside a band, the order is the one the layers already had, with one flip:
-##
-## | slot | layer | |
-## |---|---|---|
-## | +0 … +3 | decks, deepest index lowest | unchanged |
-## | +5 / +11 | rings — **+5 if the eye is inside this body's air, +11 if it is outside** | a shell between the eye and the ring must draw over it; a ring between the eye and the shell must draw over that |
-## | +8 | the air shell | |
+## Inside a band, the order is the one the layers already had, with one flip. **`band_layout()` below is the record of
+## it** — a second copy of the table here is the copy that went stale.
 ##
 ## Sixteen slots a band, eight bands; bodies wearing transparent layers are a handful at once, and the clamp is named
 ## rather than silent.
@@ -268,24 +263,32 @@ const BAND_MAX := 7
 ## project allows. Two cases, and each satisfies Evert's rule for the rings (a shell between the eye and a ring
 ## draws over it, a ring between the eye and a shell draws over that):
 ##
-##     eye outside the air:  air 0 … decks 1 … n … ring n+1
-##     eye inside the air:   ring 0 … air 1 … decks 2 … n+1
+##     eye outside the air:  air 0 · decks 1 … n · sheet n+1 · rocks n+2
+##     eye inside the air:   sheet 0 · rocks 1 · air 2 · decks 3 … n+2
+##
+## **A RING IS TWO SLOTS.** `StoichonRingView.set_priority` writes the dust sheet one below its rocks, so a band
+## that reserved one slot put the sheet on the slot underneath the ring — the planet's topmost cloud deck — and two
+## materials at one priority are ordered by nothing (Godot's alpha sort is an introsort, not a stable sort). The
+## clouds then composited over the sheet, and the rocks were the only half of the ring left on top. Evert,
+## 2026-12-12: *"its the cloud layer that is drawn over the rings."*
 ##
 ## **The stack's height is derived, not clamped to a literal.** `mini(rank, 3)` tied the fifth deck onward on one
 ## priority, and their draw order was whatever the sort happened to be; the ring was then placed at a fixed +5 that
 ## the stack could overtake. Here the ring is placed *after* the stack it belongs to, so both the tie and the
-## overtake need the band to run out — which is `BAND_SLOTS` 16 against a body with fourteen layers, and content
+## overtake need the band to run out — which is `BAND_SLOTS` 16 against a body with thirteen decks, and content
 ## decides that, so it is bounded rather than impossible.
 static func band_layout(inside: bool, decks: int) -> Dictionary:
-	var first := 2 if inside else 1
-	var stack := clampi(decks, 0, BAND_SLOTS - first - 1)
+	# What a band spends besides its decks: the air, and the ring's sheet and rocks.
+	var reserved := 3
+	var first := 3 if inside else 1
+	var stack := clampi(decks, 0, BAND_SLOTS - reserved)
 	var slots: Array[int] = []
 	for rank in decks:
 		slots.append(first + mini(rank, stack - 1))
 	return {
 		"decks": slots,
-		"air": 1 if inside else 0,
-		"ring": 0 if inside else first + stack,
+		"air": 2 if inside else 0,
+		"ring": 1 if inside else first + stack + 1,
 	}
 
 

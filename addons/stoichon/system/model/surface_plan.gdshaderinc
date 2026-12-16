@@ -37,6 +37,11 @@ uniform float field_plate_phase = 0.0;
 uniform float field_mottle_plain_gain = 0.25;
 uniform float field_gain = 0.5;
 uniform float field_lacunarity = 2.0;
+// The air's numbers for the ground — wear (0 airless, 1 weathered), the share of crater cells that hold a
+// crater, and the angular radius below which the air blocks the smallest impacts.
+uniform float field_wear = 0.0;
+uniform float field_crater_density = 0.0;
+uniform float field_crater_floor = 0.0;
 
 SurfacePlan surface_plan() {
 	SurfacePlan plan;
@@ -62,5 +67,8 @@ SurfacePlan surface_plan() {
 	plan.mottle_plain_gain = field_mottle_plain_gain;
 	plan.gain = field_gain;
 	plan.lacunarity = field_lacunarity;
+	plan.wear = field_wear;
+	plan.crater_density = field_crater_density;
+	plan.crater_floor = field_crater_floor;
 	return plan;
 }

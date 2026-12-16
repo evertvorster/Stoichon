@@ -85,7 +85,10 @@ var _failed := false
 
 ## **Measure one body's field, once.** Called from `StoichonSystemScene._build_body`, inside `_ready` and therefore
 ## before the first frame — see the header for why that is not negotiable.
-func prepare(body_id: String, radius: float) -> Entry:
+##
+## **The plan is the caller's, not this class's**: the same object the draw material is built from, so the
+## measurement and the picture cannot be two fields once the plan carries the body's own air numbers.
+func prepare(body_id: String, plan: StoichonSurfaceField.Plan) -> Entry:
 	var entry: Entry = _entries.get(body_id)
 	if entry != null:
 		return entry
@@ -100,7 +103,6 @@ func prepare(body_id: String, radius: float) -> Entry:
 		_failed = true
 		entry.error = error()
 		return entry
-	var plan := StoichonSurfaceField.plan(body_id, radius)
 	var image := _gpu.bake(plan, BUILD_WIDTH, BUILD_WIDTH / 2)
 	if image == null:
 		# **One body's bake failing is not the device failing.** This used to set `_failed`, which turned a single

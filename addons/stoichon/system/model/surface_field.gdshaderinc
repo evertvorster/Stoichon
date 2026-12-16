@@ -72,6 +72,12 @@ struct SurfacePlan {
 	float region_share;
 	float region_bounding;
 	float mottle_plain_gain;
+	// The air's numbers for the ground: the wear (0 airless, 1 weathered), the share of crater cells that
+	// hold a crater (from the system's age) and the angular radius below which the air blocks the smallest
+	// impacts. See `Surface — atmosphere effects` in the vault.
+	float wear;
+	float crater_density;
+	float crater_floor;
 };
 
 // **How many plates.** Fourteen, which is Earth's count of major plates, and it is a *shape* number rather
@@ -214,6 +220,110 @@ float surface_ridged3(vec3 p, int seed, int octaves, float gain, float lacunarit
 }
 
 
+// ===== CRATERS =====================================================================================
+//
+// **The one mechanism whose relief is proportional to its own size, and that is what makes the field zoomable.**
+// Every fbm rung above carries `gain` of the one below it, so a doubling of frequency halves the amplitude and
+// the shape dies after a few hundred metres; an impact's depth is a fifth of *its own diameter*, so a size
+// distribution carries real relief at every scale and only stops where a pixel can no longer resolve it. It
+// is also what an airless body has instead of weather — and the air imposes its own smallest crater, in
+// `plan.crater_floor`, and wear raises the floor as `wear³`.
+//
+// **One candidate crater per cell of a jittered lattice, over the eight cells that can reach this point.** The
+// radius is at most half a cell and the centre is jittered by at most a quarter, so a crater's support reaches
+// one cell and no further — which is what makes eight hashes enough, rather than twenty-seven. **Saturation
+// comes from the LEVEL STACK**: each level is four times denser, so a body's surface is covered by the sum of
+// its levels, not by overlap inside one.
+//
+// **Carried from the abandoned craters branch** (its vault note: amplitude ∝ own diameter, a level sequence
+// built downward from the largest scale, prefilter sub-pixel features to zero, density from the radius).
+const int CRATER_MAX_LEVELS = 20;
+const float CRATER_FREQUENCY = 2.0;   // cells across the sphere at level 0 — a quarter-radian basin at the largest
+const float CRATER_RADIUS_MIN = 0.2;  // of a cell: the smallest a level holds
+const float CRATER_RADIUS_MAX = 0.5;  // of a cell: neighbours touch, and the level stack does the overlapping
+const float CRATER_JITTER = 0.25;     // of a cell
+const float CRATER_RIM_WIDTH = 0.25;  // of a radius
+const float CRATER_RIM_HEIGHT = 0.25; // of the depth — 0.04 D against a 0.2 D bowl, what a fresh crater measures
+// **The cap: real basins stop deepening at a few kilometres**, so the ratio must not be extrapolated to a
+// thousand-kilometre impact and out-scale the whole relief budget. 0.6 of ±1 is 6.4 km on Earth.
+const float CRATER_DEPTH_CAP = 0.6;
+// **The floor a fully worn body keeps, in radians of RADIUS** — a quarter of a radian, 1,593 km on Earth, so a
+// fully weathered body keeps nothing (the branch's Earth flight: a "plausible" 127 km floor left ~280 basins).
+const float CRATER_FLOOR_SHARE = 0.25;
+// **The depth of a fresh crater per radian of its radius, in FIELD units** — the depth is 0.2 of its diameter,
+// i.e. 0.4 of its radius, and one field unit is `RELIEF_FRACTION` (0.0010) of the body's radius, so the body's
+// radius cancels: `2 · 0.2 / 0.0010 = 400`. `tests/test_surface_field.gd` pins this against the two GDScript
+// constants it is computed from (it cannot ride the plan: the push-constant block is full).
+const float CRATER_DEPTH_PER_RADIAN = 400.0;
+
+
+// **Four numbers out of one hash**, decorrelated or the field is a lattice with a pattern in it. Two
+// Avalanche rounds after `fnl_hash`'s multiply, then a different byte for each quantity.
+int surface_crater_hash(int seed, ivec3 cell) {
+	int h = fnl_hash(seed, cell.x, cell.y, cell.z);
+	h ^= h >> 15;
+	h *= 0x27d4eb2d;
+	h ^= h >> 13;
+	return h;
+}
+
+
+// **The crater field.** A worn crater is shallower and its rim wider and lower; the floor is the larger of
+// the air's own smallest crater and `wear³` of the largest. A crater whose radius is below the pixel is
+// dropped, and one near it fades in smoothly, so nothing pops while the eye closes.
+float surface_craters(vec3 unit, int seed, float wear, float cover, float floor_radius, float footprint) {
+	float depth_scale = 1.0 - 0.75 * wear;
+	float rim_width = CRATER_RIM_WIDTH * (1.0 + 3.0 * wear);
+	float rim_scale = CRATER_RIM_HEIGHT * (1.0 - 0.8 * wear);
+	float floor_radius_eff = max(floor_radius, CRATER_FLOOR_SHARE * wear * wear * wear);
+	float sum = 0.0;
+	for (int level = 0; level < CRATER_MAX_LEVELS; level++) {
+		float cells = CRATER_FREQUENCY * exp2(float(level));
+		// **The level's largest crater against the pixel and the floor**: once it is below either, nothing
+		// below it can be drawn either, because the levels are ordered by size.
+		if (CRATER_RADIUS_MAX / cells < max(floor_radius_eff, 2.0 * footprint)) {
+			break;
+		}
+		vec3 pos = unit * cells;
+		vec3 base = floor(pos - 0.5);
+		for (int corner = 0; corner < 8; corner++) {
+			vec3 cell = base + vec3(
+				float(corner & 1), float((corner >> 1) & 1), float((corner >> 2) & 1));
+			int h = surface_crater_hash(seed + 4093 + level, ivec3(cell));
+			if (float((h >> 24) & 255) * (1.0 / 255.0) > cover) {
+				continue;
+			}
+			vec3 jitter = vec3(
+				float(h & 255), float((h >> 8) & 255), float((h >> 16) & 255));
+			// **A radius biased towards the small end**, which is the size distribution an impact field has:
+			// the square of a uniform draws from a density that rises towards zero.
+			float share = float((h >> 12) & 255) * (1.0 / 255.0);
+			float radius = mix(CRATER_RADIUS_MIN, CRATER_RADIUS_MAX, share * share) / cells;
+			if (radius < floor_radius_eff) {
+				continue;
+			}
+			vec3 centre_pos = cell + 0.5 + 2.0 * CRATER_JITTER * (jitter * (1.0 / 255.0) - 0.5);
+			// **The chord, which is the arc to within a percent** at any radius this field draws, and one
+			// `length` rather than an `acos`.
+			float t = length(centre_pos - pos) / (cells * radius);
+			if (t > 1.0 + rim_width) {
+				continue;
+			}
+			float depth = min(CRATER_DEPTH_PER_RADIAN * radius, CRATER_DEPTH_CAP) * depth_scale;
+			// The bowl: -1 at the centre, 0 at the rim. The rim: a triangular pulse just outside it.
+			float bowl = t < 1.0 ? (t * t - 1.0) : 0.0;
+			float rim = max(0.0, 1.0 - abs(t - 1.0) / rim_width);
+			// **Filtered by this crater's own size against the pixel**, the law every mechanism here obeys:
+			// a rim narrower than a pixel is drawn as the step it averages to, and a crater crosses from a
+			// shallow depression to a bowl with a rim continuously as the eye closes.
+			float fade = smoothstep(0.0, 2.0, radius / max(footprint, 1.0e-9));
+			sum += depth * fade * (bowl + rim_scale * rim);
+		}
+	}
+	return sum;
+}
+
+
 // **The field.** `unit` must be a unit vector; the return is the field's own value, about ±1.
 //
 // **`footprint` is the angle one pixel spans, and it is what lets this be the ground's ONLY height source**: every
@@ -291,5 +401,6 @@ float surface_height(vec3 unit, SurfacePlan plan, float footprint) {
 	// should have relief.
 	return plan.plate_bias_share * standing
 		+ plan.continent_share * mottle * variation
-		+ plan.ridge_strength * mountains * crest;
+		+ plan.ridge_strength * mountains * crest
+		+ surface_craters(unit, plan.seed, plan.wear, plan.crater_density, plan.crater_floor, footprint);
 }

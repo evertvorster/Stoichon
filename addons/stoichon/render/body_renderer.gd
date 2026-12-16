@@ -373,7 +373,12 @@ static func surface_material(
 	material.shader = SURFACE_SHADER
 	material.set_shader_parameter("colour_ramp", ramp)
 	material.set_shader_parameter("planet_radius", body.radius)
-	var plan := StoichonSurfaceField.plan(body.id, body.radius)
+	# **The plan the scene built**, not a second one: it carries the body's own air numbers, and the
+	# measurement that made the ramp was taken from this same object (`StoichonSurfaceDistribution.prepare`).
+	# A caller with no plan falls back to the body-only plan — the airless, un-aged body with no craters.
+	var plan: StoichonSurfaceField.Plan = body.surface_plan
+	if plan == null:
+		plan = StoichonSurfaceField.plan(body.id, body.radius)
 	# **The field's own numbers, and now the WHOLE plan** — the shader evaluates the field itself, so every number the
 	# bake compiles has to reach it or the two are different fields. Only the fields `surface_height` reads are here;
 	# a number in the struct that nothing reads would be a number nothing draws.
@@ -398,6 +403,9 @@ static func surface_material(
 	material.set_shader_parameter("field_belt_width", plan.belt_width)
 	material.set_shader_parameter("field_plate_phase", plan.plate_phase)
 	material.set_shader_parameter("field_mottle_plain_gain", plan.mottle_plain_gain)
+	material.set_shader_parameter("field_wear", plan.wear)
+	material.set_shader_parameter("field_crater_density", plan.crater_density)
+	material.set_shader_parameter("field_crater_floor", plan.crater_floor)
 	material.set_shader_parameter("field_gain", plan.gain)
 	material.set_shader_parameter("field_lacunarity", plan.lacunarity)
 	material.set_shader_parameter("land_roughness", SURFACE_ROUGHNESS)

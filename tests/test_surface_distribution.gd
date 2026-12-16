@@ -168,9 +168,9 @@ func _test_one_body_failing_does_not_fail_them_all(h) -> void:
 	var distribution := StoichonSurfaceDistribution.new()
 	var gpu := RefusingGpu.new()
 	distribution._gpu = gpu
-	var first := distribution.prepare("planet:earth", 6371000.0)
+	var first := distribution.prepare("planet:earth", StoichonSurfaceField.plan("planet:earth", 6371000.0))
 	h.check(first.error == "the plan was refused", "a refused bake reports the device's own reason")
-	var second := distribution.prepare("planet:mars", 3389500.0)
+	var second := distribution.prepare("planet:mars", StoichonSurfaceField.plan("planet:mars", 3389500.0))
 	h.check(gpu.bakes == 2,
 		"so the next body is still asked (%d bake(s) attempted)" % gpu.bakes)
 	h.check(second.error == "the plan was refused", "and it reports its own failure rather than inheriting one")
@@ -182,8 +182,8 @@ func _test_one_body_failing_does_not_fail_them_all(h) -> void:
 	var closed := RefusingGpu.new()
 	closed.opens = false
 	blind._gpu = closed
-	blind.prepare("planet:earth", 6371000.0)
-	var after := blind.prepare("planet:mars", 3389500.0)
+	blind.prepare("planet:earth", StoichonSurfaceField.plan("planet:earth", 6371000.0))
+	var after := blind.prepare("planet:mars", StoichonSurfaceField.plan("planet:mars", 3389500.0))
 	h.check(closed.bakes == 0, "a device that will not open is not asked to bake")
 	h.check(after.error == blind.error() and not blind.error().is_empty(),
 		"and every body after it is told why, without another attempt")

@@ -77,6 +77,27 @@ func run(h, root: Node) -> void:
 	h.check(highest - lowest > 1.0,
 		"and it spans the field's amplitude rather than a flattened read-back (%.3f to %.3f)" % [lowest, highest])
 
+	# **The craters are a mechanism in the field, not a uniform nobody reads.** A Moon given a crater density
+	# bakes a different ground from the same Moon with none — the air's numbers reach the kernel, and the crater
+	# loop runs there.
+	var cratered := StoichonSurfaceField.plan("moon:luna", 1.7374e6, 0.0, 0.632, 0.0)
+	var bare := StoichonSurfaceField.plan("moon:luna", 1.7374e6)
+	var cratered_image := gpu.bake(cratered, WIDTH, HEIGHT)
+	var bare_image := gpu.bake(bare, WIDTH, HEIGHT)
+	h.check(cratered_image != null and bare_image != null, "the cratered Moon and the bare Moon both bake")
+	if cratered_image != null and bare_image != null:
+		var changed := 0
+		var largest := 0.0
+		for y in HEIGHT:
+			for x in WIDTH:
+				var difference := absf(cratered_image.get_pixel(x, y).r - bare_image.get_pixel(x, y).r)
+				if difference > 0.01:
+					changed += 1
+				largest = maxf(largest, difference)
+		h.check(changed > (WIDTH * HEIGHT) / 10,
+			"and the craters change the ground (%d of %d texels, largest %.3f)"
+				% [changed, WIDTH * HEIGHT, largest])
+
 	h.check(gpu.live_rids() == 2,
 		"a bake gives back everything it created — only the shader and pipeline remain (%d live)"
 			% gpu.live_rids())

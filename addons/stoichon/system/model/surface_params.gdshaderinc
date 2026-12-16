@@ -3,9 +3,9 @@
 // per-direction heights (`surface_heights_kernel.gdshaderinc`).
 //
 // **A second copy of this block would be a second field.** The block's layout is byte-for-byte what
-// `StoichonSurfaceField.push_constants()` writes — 112 bytes, `ivec2`, two `vec2`, then twenty-two 4-byte fields —
+// `StoichonSurfaceField.push_constants()` writes — 124 bytes, `ivec2`, two `vec2`, then twenty-five 4-byte fields —
 // and the driver rejects both more and less, so a copy that drifted would fail loudly rather than quietly. The
-// assembly is the part that would not: twenty-two assignments, and one of them left out is a field with a zero.
+// assembly is the part that would not: twenty-five assignments, and one of them left out is a field with a zero.
 //
 // **`size` and the two `vec2`s belong to the BAKE**, not to the field: a heights dispatch passes zeros and never
 // reads them. They stay in the block because the offsets after them are the block's identity.
@@ -43,6 +43,9 @@ layout(push_constant, std430) uniform Params {
 	float region_share;
 	float region_bounding;
 	float mottle_plain_gain;
+	float wear;
+	float crater_density;
+	float crater_floor;
 } params;
 
 
@@ -70,5 +73,8 @@ SurfacePlan surface_plan_params() {
 	plan.region_share = params.region_share;
 	plan.region_bounding = params.region_bounding;
 	plan.mottle_plain_gain = params.mottle_plain_gain;
+	plan.wear = params.wear;
+	plan.crater_density = params.crater_density;
+	plan.crater_floor = params.crater_floor;
 	return plan;
 }

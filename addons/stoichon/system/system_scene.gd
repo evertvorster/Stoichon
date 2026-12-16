@@ -906,8 +906,36 @@ func _build_body(body: StoichonSceneBody) -> void:
 	# actually has. A body with no bands at all — a gas giant, whose visible surface is its deck — keeps its
 	# derived colour flat, which is what it was drawn in before.
 	var light := _light_at(body)
+	var materials := _materials()
 	var bands: Array = []
 	var entry: StoichonSurfaceDistribution.Entry = null
+	# **The field's plan, built once and before anything reads it.** The air's numbers come from the body's own
+	# derived state (`Surface — atmosphere effects` in the vault): wear from the surface pressure, the crater
+	# density from the system's age, and the smallest crater the air lets through from `p/g`. **The measurement
+	# below and the material both take this one object** — a second `plan()` call would be a second chance for
+	# the bake and the draw to be told different numbers.
+	var wear := 0.0
+	var crater_density := 0.0
+	var crater_floor := 0.0
+	if body.content != null and body.content.surface != null:
+		var pressure := 0.0
+		if body.content.atmosphere != null:
+			pressure = body.content.atmosphere.surface_pressure
+		wear = StoichonSurfaceModel.weathering(pressure)
+		crater_density = StoichonSurfaceModel.crater_density(content.age)
+		crater_floor = StoichonSurfaceModel.impact_floor(
+			pressure, StoichonAtmosphereModel.surface_gravity(body.content)
+		)
+	body.surface_plan = StoichonSurfaceField.plan(
+		body.id, body.radius, wear, crater_density, crater_floor
+	)
+	# **A body with no surface content has no field to displace.** The vertex sphere is still built, because the
+	# cloud decks are drawn on copies of it — but nothing moves it, and `amplitude` is the one scale both the
+	# translation and `StoichonScenePatches.cover_angle`'s basin term read. Without this a gas giant got Earth's relief law on a ball
+	# that is really the top of its atmosphere. Evert, 2026-11-02: *"we don't need to draw the displacement map on
+	# to it when the planet has no surface."*
+	if body.content == null or body.content.surface == null:
+		body.surface_plan.amplitude = 0.0
 	# **A star has no field**, so it gets no measurement: `material_for` picks the material by kind, and a star's is
 	# `body_star.gdshader`, which reads no `field_*` uniform at all — so a bake would measure a planet's field for a
 	# body that draws its own photosphere.
@@ -916,10 +944,10 @@ func _build_body(body: StoichonSceneBody) -> void:
 	# last version of this bug (`d57eb39`).
 	if body.content != null and body.content.kind != StoichonSystemBody.Kind.STAR:
 		body.surface_ocean_fraction = StoichonSurfaceModel.sea_level_percentile(
-			body.content, _materials(), light.x, light.y
+			body.content, materials, light.x, light.y
 		)
-		bands = StoichonSurfaceModel.bands(body.content, _materials(), light.x, light.y)
-		entry = _distributions.prepare(body.id, body.radius)
+		bands = StoichonSurfaceModel.bands(body.content, materials, light.x, light.y)
+		entry = _distributions.prepare(body.id, body.surface_plan)
 	var quantiles := StoichonSurfaceDistribution.linear_quantiles()
 	if entry != null and not entry.quantiles.is_empty():
 		quantiles = entry.quantiles
@@ -938,14 +966,6 @@ func _build_body(body: StoichonSceneBody) -> void:
 	# **Kept on the body as well as on the material**, because two consumers need the same number now: the shader colours
 	# the coast from it and the translation stands the land up from it. A second reading would be a second chance for
 	# them to disagree, and the fault when they do is a coastline that fights itself.
-	body.surface_plan = StoichonSurfaceField.plan(body.id, body.radius)
-	# **A body with no surface content has no field to displace.** The vertex sphere is still built, because the
-	# cloud decks are drawn on copies of it — but nothing moves it, and `amplitude` is the one scale both the
-	# translation and `StoichonScenePatches.cover_angle`'s basin term read. Without this a gas giant got Earth's relief law on a ball
-	# that is really the top of its atmosphere. Evert, 2026-11-02: *"we don't need to draw the displacement map on
-	# to it when the planet has no surface."*
-	if body.content == null or body.content.surface == null:
-		body.surface_plan.amplitude = 0.0
 	if entry != null and not entry.quantiles.is_empty():
 		body.sea_level = entry.value_at(body.surface_ocean_fraction)
 		# **The field's real extremes, not the ±1 it is nominally bounded by.** Measured on Earth: **-1.139 to +1.516**,

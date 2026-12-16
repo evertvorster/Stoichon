@@ -124,6 +124,12 @@ const RELIEF_FRACTION := 0.0010
 ## than left as a skeleton that looks like a decision.
 
 
+## **A crater's depth as a fraction of its diameter** — the standard fresh-crater ratio (a 2 km crater is
+## 400 m deep). The shader's `CRATER_DEPTH_PER_RADIAN` is computed from this and `RELIEF_FRACTION`, and
+## `tests/test_surface_field.gd` pins the two against each other.
+const CRATER_DEPTH_RATIO := 0.2
+
+
 ## Every number the bake and the shader share, derived once by [method plan].
 class Plan:
 	var seed := 0
@@ -150,6 +156,13 @@ class Plan:
 	var region_share := REGION_SHARE
 	var mottle_plain_gain := MOTTLE_PLAIN_GAIN
 	var region_bounding := 1.0
+	## **The air's numbers for the ground** — `Surface — atmosphere effects` in the vault. `wear` is 0 on an
+	## airless body and 1 when the air has worn the relief away; `crater_density` is the share of crater cells
+	## that hold a crater, from the system's age; `crater_floor` is the smallest crater the air lets through,
+	## in radians of arc (`0.5 · D_min / R`).
+	var wear := 0.0
+	var crater_density := 0.0
+	var crater_floor := 0.0
 	## The field's own value times this is metres. Zero for a body with no radius to speak of.
 	var amplitude := 0.0
 
@@ -192,7 +205,7 @@ static func _assemble(kernel_path: String) -> String:
 ##
 ## **Every number comes off the plan**, including the FBM normalisers — a constant typed into the GLSL would be
 ## a second copy of a number the plan already knows, and it would drift. The block is `ivec2`, two `vec2`,
-## then twenty-two 4-byte fields: **112 bytes, and it must be supplied at exactly that size** — the driver
+## then twenty-five 4-byte fields: **124 bytes, and it must be supplied at exactly that size** — the driver
 ## rejects both more and less (*"requires (76) bytes of push constant data, supplied: (80)"*), unlike a uniform
 ## block where padding is the caller's to choose.
 static func push_constants(
@@ -231,6 +244,9 @@ static func push_constants(
 	bytes.encode_float(100, plan_data.region_share)
 	bytes.encode_float(104, plan_data.region_bounding)
 	bytes.encode_float(108, plan_data.mottle_plain_gain)
+	bytes.encode_float(112, plan_data.wear)
+	bytes.encode_float(116, plan_data.crater_density)
+	bytes.encode_float(120, plan_data.crater_floor)
 	return bytes
 
 
@@ -242,8 +258,8 @@ const PARAMS_PATH := "res://addons/stoichon/system/model/surface_params.gdshader
 const KERNEL_PATH := "res://addons/stoichon/system/model/surface_kernel.gdshaderinc"
 ## **The heights kernel**: directions in, heights out. The geometry's source, and the reason no raster exists.
 const HEIGHTS_KERNEL_PATH := "res://addons/stoichon/system/model/surface_heights_kernel.gdshaderinc"
-## 112: `ivec2`, two `vec2`, then twenty-two 4-byte fields. Exact, not padded — see [method push_constants].
-const PUSH_CONSTANT_BYTES := 112
+## 124: `ivec2`, two `vec2`, then twenty-five 4-byte fields. Exact, not padded — see [method push_constants].
+const PUSH_CONSTANT_BYTES := 124
 
 
 ## A body's address, as the seed its surface grows from.
@@ -251,9 +267,14 @@ static func seed_for(body_id: String) -> int:
 	return hash(body_id)
 
 
-## The plan for a body: its seed from its id, its plate lattice's turn from the same seed, and its relief
-## amplitude from its size.
-static func plan(body_id: String, radius: float) -> Plan:
+## The plan for a body: its seed from its id, its plate lattice's turn from the same seed, its relief
+## amplitude from its size — and **the air's numbers**, which the caller derives from the body
+## (`StoichonSurfaceModel.weathering`, `.crater_density`, `.impact_floor`) and passes in. A caller with no
+## body to read leaves them zero: an airless, un-aged body with no craters.
+static func plan(
+	body_id: String, radius: float,
+	wear := 0.0, crater_density := 0.0, crater_floor_metres := 0.0
+) -> Plan:
 	var result := Plan.new()
 	result.seed = seed_for(body_id)
 	result.gain = NOISE_GAIN
@@ -267,6 +288,11 @@ static func plan(body_id: String, radius: float) -> Plan:
 	# continents jittered.
 	result.plate_phase = float(absi(result.seed) % 6283) * 0.001
 	result.amplitude = maxf(radius, 0.0) * RELIEF_FRACTION
+	result.wear = wear
+	result.crater_density = crater_density
+	# **The driver is a diameter in metres, the field works in radians of arc**: half the crater's diameter over
+	# the body's radius. The shader compares a crater's own radius against this, in the same unit.
+	result.crater_floor = 0.5 * crater_floor_metres / maxf(radius, 1.0)
 	return result
 
 

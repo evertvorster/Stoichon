@@ -20,7 +20,7 @@ const OCEAN := 0.71
 
 func _init() -> void:
 	var cache := StoichonSurfaceDistribution.new()
-	var entry := cache.prepare("planet:earth", RADIUS)
+	var entry := cache.prepare("planet:earth", StoichonSurfaceField.plan("planet:earth", RADIUS))
 	if not entry.error.is_empty():
 		print("no table: %s" % entry.error)
 		quit(1)

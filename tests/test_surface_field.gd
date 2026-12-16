@@ -70,6 +70,30 @@ func _test_plan(h) -> void:
 			earth.continent_bounding, earth.warp_bounding
 		])
 
+	# ===== THE AIR'S NUMBERS ==================================================================
+	#
+	# **Three of the four floats free in the push-constant block are spent here** (`Surface — atmosphere
+	# effects`): wear, the crater density and the floor the air puts on the smallest crater. An airless body is
+	# the default: zero of each, and a field with no craters.
+	var airless := StoichonSurfaceField.plan("moon:luna", 1.7374e6)
+	h.check(airless.wear == 0.0 and airless.crater_density == 0.0 and airless.crater_floor == 0.0,
+		"a body with no air given to the plan carries no wear, no craters and no floor")
+	# **The driver is in metres and the plan in radians of arc** — half a crater's diameter over the body's
+	# radius, so the shader can compare it with a crater's own angular radius.
+	var earth_air := StoichonSurfaceField.plan("planet:earth", 6.371e6, 1.0, 0.632, 77.0)
+	h.check_near(earth_air.wear, 1.0, "the plan carries the wear it is given", 0.0)
+	h.check_near(earth_air.crater_density, 0.632, "and the crater density", 0.0)
+	h.check_near(earth_air.crater_floor, 0.5 * 77.0 / 6.371e6,
+		"and the smallest crater as an angle (77 m of diameter on Earth = %s rad of radius)"
+			% str(earth_air.crater_floor), 1.0e-12)
+	# **The block is handed to the driver whole**, and it is 124 of the 128 bytes Vulkan guarantees.
+	var packed := StoichonSurfaceField.push_constants(earth_air, 0, 0)
+	h.check(packed.size() == StoichonSurfaceField.PUSH_CONSTANT_BYTES,
+		"the push-constant block is %d bytes, written at exactly its own size" % packed.size())
+	h.check(StoichonSurfaceField.PUSH_CONSTANT_BYTES == 124,
+		"which is 124 — the plan plus three, with one float still free for the channels")
+	h.check_near(packed.decode_float(112), 1.0, "with the wear at the block's first free offset", 0.0)
+
 	# ===== THE TWO KERNELS ARE ONE FIELD ======================================================
 	#
 	# **The compute sources are assembled by the field, and the two kernels must read the same plan block.** Nothing
@@ -103,6 +127,34 @@ func _test_plan(h) -> void:
 		"while the bake keeps its storage image and its 8x8 image launch")
 	h.check(heights_source.contains("local_size_x = 64, local_size_y = 1"),
 		"and the heights kernel is a flat 64-wide launch over a buffer, one dimension")
+
+	# ===== THE CRATERS ========================================================================
+	#
+	# **Amplitude proportional to the crater's own diameter** is the property that makes the field zoomable
+	# (the abandoned craters branch's note), and the level sequence must be built downward from the largest
+	# scale. What can be proved headless is that the source carries both, and that the depth constant agrees
+	# with the two GDScript numbers it is computed from.
+	var field_source := FileAccess.get_file_as_string(StoichonSurfaceField.FIELD_PATH)
+	var depth := 2.0 * StoichonSurfaceField.CRATER_DEPTH_RATIO / StoichonSurfaceField.RELIEF_FRACTION
+	h.check(field_source.contains("const float CRATER_DEPTH_PER_RADIAN = %s;" % str(depth)),
+		"the shader's crater depth per radian is 2·CRATER_DEPTH_RATIO/RELIEF_FRACTION (%.1f)" % depth)
+	h.check(field_source.contains(
+		"+ surface_craters(unit, plan.seed, plan.wear, plan.crater_density, plan.crater_floor, footprint)"),
+		"the craters are part of the field, asked at the pixel's own footprint")
+	h.check(field_source.contains("if (CRATER_RADIUS_MAX / cells < max(floor_radius_eff, 2.0 * footprint))"),
+		"with the level sequence built downward from the largest scale and cut at the floor and the pixel")
+	h.check(field_source.contains("float floor_radius_eff = max(floor_radius, CRATER_FLOOR_SHARE * wear * wear * wear)"),
+		"and the floor is the larger of the air's own and wear³ of the largest crater")
+	# **No field the struct carries is left unset in either assembly**: a missing assignment is a field that
+	# silently reads a zero in one of the two paths.
+	for field_name in ["wear", "crater_density", "crater_floor"]:
+		h.check(
+			bake_source.contains("plan.%s = params.%s;" % [field_name, field_name])
+				and FileAccess.get_file_as_string(StoichonSurfaceField.PARAMS_PATH).contains(
+					"plan.%s = params.%s;" % [field_name, field_name])
+				and FileAccess.get_file_as_string("res://addons/stoichon/system/model/surface_plan.gdshaderinc").contains(
+					"plan.%s = field_%s;" % [field_name, field_name]),
+			"`%s` is assembled in the bake, the heights and the draw alike" % field_name)
 
 	# ===== THE TRANSLATION'S ARITHMETIC =========================================================
 	#

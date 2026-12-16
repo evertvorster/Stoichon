@@ -9,6 +9,10 @@ extends Resource
 @export var content_version: int = 1
 ## ISO 8601. Every [member StoichonOrbit.mean_anomaly_at_epoch] is measured from here. Sol is J2000.
 @export var epoch: String = "2000-01-01T12:00:00"
+## Years since the system formed — one number for the whole system, because every body shares the star's age.
+## **Zero means unknown**, and a system with no age has no crater record to draw. Authored for Sol; a generator
+## will derive it from the star. See `Surface — atmosphere effects` in the vault.
+@export var age: float = 0.0
 @export var framing: StoichonFraming
 @export var start_body_id: String = ""
 @export var start_altitude: float = 1.0e7 ## metres above that body's surface

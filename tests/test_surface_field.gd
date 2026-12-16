@@ -141,10 +141,16 @@ func _test_plan(h) -> void:
 	h.check(field_source.contains(
 		"+ surface_craters(unit, plan.seed, plan.wear, plan.crater_density, plan.crater_floor, footprint)"),
 		"the craters are part of the field, asked at the pixel's own footprint")
-	h.check(field_source.contains("if (CRATER_RADIUS_MAX / cells < max(floor_radius_eff, 2.0 * footprint))"),
+	h.check(field_source.contains("if (CRATER_RADIUS_MAX / cells < max(floor_radius_eff, footprint))"),
 		"with the level sequence built downward from the largest scale and cut at the floor and the pixel")
-	h.check(field_source.contains("float floor_radius_eff = max(floor_radius, CRATER_FLOOR_SHARE * wear * wear * wear)"),
-		"and the floor is the larger of the air's own and wear³ of the largest crater")
+	h.check(field_source.contains("float floor_radius_eff = max(floor_radius, CRATER_FLOOR_SHARE * wear)"),
+		"and the floor is the larger of the air's own and the wear's linear share of the largest crater")
+	# **The crater's fade reaches zero exactly where the level break cuts** (the flight's ring of craters
+	# vanishing at full strength around the sub-eye point, as the footprint crossed a level's largest radius).
+	h.check(field_source.contains("float fade = 1.0 - smoothstep(radius * 0.5, radius, footprint);"),
+		"a crater fades by the field's own octave law — gone at footprint = its own radius")
+	h.check(field_source.contains("if (CRATER_RADIUS_MAX / cells < max(floor_radius_eff, footprint)) {"),
+		"and the level break cuts at the footprint, not at twice it, so it cuts nothing still drawn")
 	# **No field the struct carries is left unset in either assembly**: a missing assignment is a field that
 	# silently reads a zero in one of the two paths.
 	for field_name in ["wear", "crater_density", "crater_floor"]:

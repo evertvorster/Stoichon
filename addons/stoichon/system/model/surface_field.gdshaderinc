@@ -281,19 +281,26 @@ int surface_crater_hash(int seed, ivec3 cell) {
 
 
 // **The crater field.** A worn crater is shallower and its rim wider and lower; the floor is the larger of
-// the air's own smallest crater and `wear³` of the largest. A crater whose radius is below the pixel is
-// dropped, and one near it fades in smoothly, so nothing pops while the eye closes.
+// the air's own smallest crater and `wear` of the largest — **linear in the wear**: an eroded crater is gone
+// when the wear has taken more than its depth, and the depth goes as its radius (the abandoned branch used
+// `wear³` at the same endpoint; the flight said Mars at 0.18 still read as the Moon, and `wear³` is 0.6 % of
+// the largest floor there while `wear` is 18 %). A crater whose radius is below a pixel is dropped, and one
+// near it fades in smoothly, so nothing pops while the eye closes.
 float surface_craters(vec3 unit, int seed, float wear, float cover, float floor_radius, float footprint) {
 	float depth_scale = 1.0 - 0.75 * wear;
 	float rim_width = CRATER_RIM_WIDTH * (1.0 + 3.0 * wear);
 	float rim_scale = CRATER_RIM_HEIGHT * (1.0 - 0.8 * wear);
-	float floor_radius_eff = max(floor_radius, CRATER_FLOOR_SHARE * wear * wear * wear);
+	float floor_radius_eff = max(floor_radius, CRATER_FLOOR_SHARE * wear);
 	float sum = 0.0;
 	for (int level = 0; level < CRATER_MAX_LEVELS; level++) {
 		float cells = CRATER_FREQUENCY * exp2(float(level));
 		// **The level's largest crater against the pixel and the floor**: once it is below either, nothing
-		// below it can be drawn either, because the levels are ordered by size.
-		if (CRATER_RADIUS_MAX / cells < max(floor_radius_eff, 2.0 * footprint)) {
+		// below it can be drawn either, because the levels are ordered by size. **Against the footprint, not
+		// twice it**: the fade below is zero by the time the footprint reaches a crater's radius, so the break
+		// cuts nothing that is still drawn. The old `2.0 * footprint` cut through craters at FULL strength —
+		// the flight saw them "move in a circle around me": a ring around the sub-eye point where the footprint
+		// crossed a level's largest radius and the whole level vanished.
+		if (CRATER_RADIUS_MAX / cells < max(floor_radius_eff, footprint)) {
 			break;
 		}
 		vec3 pos = unit * cells;
@@ -325,10 +332,11 @@ float surface_craters(vec3 unit, int seed, float wear, float cover, float floor_
 			// The bowl: -1 at the centre, 0 at the rim. The rim: a triangular pulse just outside it.
 			float bowl = t < 1.0 ? (t * t - 1.0) : 0.0;
 			float rim = max(0.0, 1.0 - abs(t - 1.0) / rim_width);
-			// **Filtered by this crater's own size against the pixel**, the law every mechanism here obeys:
-			// a rim narrower than a pixel is drawn as the step it averages to, and a crater crosses from a
-			// shallow depression to a bowl with a rim continuously as the eye closes.
-			float fade = smoothstep(0.0, 2.0, radius / max(footprint, 1.0e-9));
+			// **Filtered by this crater's own size against the pixel**, the field's own octave law (feature =
+			// the crater's diameter): full while a pixel holds four samples of it, gone by two. It reaches
+			// ZERO at `footprint = radius` — which is what makes the level break above continuous; the old
+			// `smoothstep(0, 2, radius/footprint)` never reached zero, so every level cut at full strength.
+			float fade = 1.0 - smoothstep(radius * 0.5, radius, footprint);
 			sum += depth * fade * (bowl + rim_scale * rim);
 		}
 	}

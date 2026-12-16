@@ -175,10 +175,12 @@ void surface_plates(vec3 q, float phase, float belt_width, out float level, out 
 // feature is one unit of `p`, which is one radian of sphere-arc.
 // **The wear's damping scale: how many cycles across the sphere an octave loses 1/e of its amplitude to
 // weathering at `wear = 1`** — `exp(−(cycles/W)²)`, the diffusion-shaped law (fine detail goes first, the plate
-// scale barely moves). One number, and it is a shape number like `SURFACE_PLATES`: **A GUESS**, chosen so that
-// Earth's mountains keep ~15 % of their coarsest ridge at wear 1 and Mars (0.18) keeps ~70 %. `surface_height`
-// passes `wear/W²` to each mechanism's banded sum.
-const float WEAR_DAMPING_CYCLES = 8.0;
+// scale barely moves). One number, and it is a shape number like `SURFACE_PLATES`: **A GUESS**, and the flight
+// calibrated it — at W = 8 Earth's peaks lost every ridge octave above the coarsest and the ground read as
+// smooth ("most mountain peaks are sharp/rugged, and now everything looks smooth"). At 120 Earth keeps 87 % of
+// the 44-cycle ridge octave and 58 % of the 88-cycle one, so the crests stay sharp while their finest detail
+// is softened. `surface_height` passes `wear/W²` to each mechanism's banded sum.
+const float WEAR_DAMPING_CYCLES = 120.0;
 
 
 float surface_ridged3_banded(

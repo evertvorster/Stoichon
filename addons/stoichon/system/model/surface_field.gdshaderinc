@@ -173,8 +173,16 @@ void surface_plates(vec3 q, float phase, float belt_width, out float level, out 
 // **The ridged sum, band-limited by the pixel** — the same law as `fnl_fbm3_banded`, and full strength at
 // `footprint` 0 so a bake is untouched. `p` is already multiplied by the caller's `ridge_frequency`, so octave 0's
 // feature is one unit of `p`, which is one radian of sphere-arc.
+// **The wear's damping scale: how many cycles across the sphere an octave loses 1/e of its amplitude to
+// weathering at `wear = 1`** — `exp(−(cycles/W)²)`, the diffusion-shaped law (fine detail goes first, the plate
+// scale barely moves). One number, and it is a shape number like `SURFACE_PLATES`: **A GUESS**, chosen so that
+// Earth's mountains keep ~15 % of their coarsest ridge at wear 1 and Mars (0.18) keeps ~70 %. `surface_height`
+// passes `wear/W²` to each mechanism's banded sum.
+const float WEAR_DAMPING_CYCLES = 8.0;
+
+
 float surface_ridged3_banded(
-	vec3 p, int seed, int octaves, float gain, float lacunarity, float footprint
+	vec3 p, int seed, int octaves, float gain, float lacunarity, float footprint, float damping
 ) {
 	float sum = 0.0;
 	float amplitude = 1.0;
@@ -191,7 +199,11 @@ float surface_ridged3_banded(
 		}
 		float rung = fnl_fbm3(p, seed + octave, frequency, 1, gain, lacunarity, 1.0);
 		float ridge = 1.0 - abs(rung);
-		sum += amplitude * ridge * ridge * fade;
+		// **The wear damps the contribution and NOT the weight**: the weight normalises the footprint's fade (a
+		// pixel's law), while the wear must physically LOWER the relief — a eroded mountain is shorter, not a
+		// shorter mountain blown back up to full height.
+		float damp = damping > 0.0 ? exp(-damping * frequency * frequency) : 1.0;
+		sum += amplitude * ridge * ridge * fade * damp;
 		// **The divisor carries the fade TOO, and it did not until 2026-11-03.** This sum is NORMALISED, so a
 		// weight that ignored the fade made the normalised height a *discontinuous* function of the pixel's
 		// footprint: while an octave tapered out its contribution shrank but its weight did not, so the whole
@@ -216,7 +228,7 @@ float surface_ridged3_banded(
 
 
 float surface_ridged3(vec3 p, int seed, int octaves, float gain, float lacunarity) {
-	return surface_ridged3_banded(p, seed, octaves, gain, lacunarity, 0.0);
+	return surface_ridged3_banded(p, seed, octaves, gain, lacunarity, 0.0, 0.0);
 }
 
 
@@ -333,17 +345,21 @@ float surface_craters(vec3 unit, int seed, float wear, float cover, float floor_
 // a raster at all."* Before this, the height came from a baked map with a quadtree of tiles over the cap the eye could
 // see, and the raster's own texel grid decided where a coastline was.
 float surface_height(vec3 unit, SurfacePlan plan, float footprint) {
+	// **The wear's damping, once** — `wear / W²`, which an octave at `cycles` across the sphere takes as
+	// `exp(−damping·cycles²)`. The warp takes none (a warp moves detail, it is not relief); the plate LEVELS take
+	// none (a continent is not eroded away). The region, the interior variation and the mountain crests do.
+	float damping = plan.wear / (WEAR_DAMPING_CYCLES * WEAR_DAMPING_CYCLES);
 	// **The domain warp, as a vec3**: three samples of one generator through three different swizzles of
 	// the same position, which decorrelates them without a second generator (Planet 3D's trick). A scalar
 	// warp displaces everything along one direction and looks extruded. This is also what makes the plate
 	// cells irregular without jittering their centres.
 	vec3 warp = vec3(
 		fnl_fbm3_banded(unit.yzx, plan.seed + 101, plan.warp_frequency, plan.warp_octaves,
-			plan.gain, plan.lacunarity, plan.warp_bounding, footprint),
+			plan.gain, plan.lacunarity, plan.warp_bounding, footprint, 0.0),
 		fnl_fbm3_banded(unit.zxy, plan.seed + 211, plan.warp_frequency, plan.warp_octaves,
-			plan.gain, plan.lacunarity, plan.warp_bounding, footprint),
+			plan.gain, plan.lacunarity, plan.warp_bounding, footprint, 0.0),
 		fnl_fbm3_banded(unit.xyz, plan.seed + 307, plan.warp_frequency, plan.warp_octaves,
-			plan.gain, plan.lacunarity, plan.warp_bounding, footprint)
+			plan.gain, plan.lacunarity, plan.warp_bounding, footprint, 0.0)
 	);
 	// Back onto the sphere, because the field is a function of *direction* and nothing else may shift.
 	vec3 q = normalize(unit + plan.warp_strength * warp);
@@ -364,7 +380,7 @@ float surface_height(vec3 unit, SurfacePlan plan, float footprint) {
 	// them, which is the opposite of a plain.
 	float region = fnl_fbm3_banded(
 		q, plan.seed + 733, plan.region_frequency, plan.region_octaves,
-		plan.gain, plan.lacunarity, plan.region_bounding, footprint
+		plan.gain, plan.lacunarity, plan.region_bounding, footprint, damping
 	);
 	float standing = level * (1.0 + plan.region_share * region);
 
@@ -385,13 +401,15 @@ float surface_height(vec3 unit, SurfacePlan plan, float footprint) {
 	// fight them and produce a planet that is neither.
 	float variation = fnl_fbm3_banded(
 		q, plan.seed + 577, plan.continent_frequency, plan.continent_octaves,
-		plan.gain, plan.lacunarity, plan.continent_bounding, footprint
+		plan.gain, plan.lacunarity, plan.continent_bounding, footprint, damping
 	);
 	// The `ridge_frequency` scaling moves into the footprint too: octave 0 of the ridged sum has a feature of
-	// `1/ridge_frequency` radians, not one radian.
+	// `1/ridge_frequency` radians, not one radian. **The damping scales with it**: the ridged sum's own
+	// `frequency` starts at 1, so `damping·ridge_frequency²` makes its octave 0 carry the same wavenumber the
+	// rest of the field does.
 	float mountains = surface_ridged3_banded(
 		q * plan.ridge_frequency, plan.seed + 991, plan.ridge_octaves, plan.gain, plan.lacunarity,
-		footprint * plan.ridge_frequency
+		footprint * plan.ridge_frequency, damping * plan.ridge_frequency * plan.ridge_frequency
 	);
 	// Squared, so a belt is a *chain* with a crest rather than a wide band of hills.
 	float crest = belt * belt;

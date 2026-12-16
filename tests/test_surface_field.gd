@@ -156,6 +156,30 @@ func _test_plan(h) -> void:
 					"plan.%s = field_%s;" % [field_name, field_name]),
 			"`%s` is assembled in the bake, the heights and the draw alike" % field_name)
 
+	# ===== WEATHERING THE WHOLE RELIEF ========================================================
+	#
+	# **`exp(−wear·(cycles/W)²)` on the region, the interior variation and the mountain crests** — not on the
+	# warp (it moves detail, it is not relief) and not on the plate levels (a continent is not eroded away).
+	# Fine detail goes first, so the damping is a function of each octave's own wavenumber.
+	h.check(field_source.contains("float damping = plan.wear / (WEAR_DAMPING_CYCLES * WEAR_DAMPING_CYCLES)"),
+		"the field turns the wear into one damping coefficient, wear/W²")
+	h.check(field_source.contains("float damp = damping > 0.0 ? exp(-damping * frequency * frequency) : 1.0;"),
+		"the ridge sum damps each octave by exp(−damping·cycles²)")
+	h.check(field_source.contains("sum += amplitude * ridge * ridge * fade * damp;"),
+		"and the wear lowers the mountains — the damped term is NOT renormalised by the weight")
+	var noise_source := FileAccess.get_file_as_string(
+		"res://addons/stoichon/system/model/noise.gdshaderinc"
+	)
+	h.check(noise_source.contains("float damp = damping > 0.0 ? exp(-damping * cycles * cycles) : 1.0;"),
+		"the fbm's banded sum takes the same law on its own octave wavenumber")
+	h.check(field_source.count("plan.warp_bounding, footprint, 0.0)") == 3,
+		"while the warp is not damped — a warp moves detail, it is not relief")
+	h.check(field_source.contains("plan.region_bounding, footprint, damping")
+			and field_source.contains("plan.continent_bounding, footprint, damping"),
+		"and the region and the interior variation are damped")
+	h.check(field_source.contains("damping * plan.ridge_frequency * plan.ridge_frequency"),
+		"with the ridge sum's damping scaled by its own base frequency")
+
 	# ===== THE TRANSLATION'S ARITHMETIC =========================================================
 	#
 	# **What a vertex does when the geometry carries the terrain**, tested without a rendering device: the field's

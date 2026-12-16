@@ -257,9 +257,15 @@ float fnl_os2s3(int seed, vec3 p) {
 //
 // **The feature starts at `1/frequency`** because `p` is a direction: octave `i` samples the generator at
 // `direction * frequency * lacunarity^i`, so its feature is `1/(frequency * lacunarity^i)` radians across the sphere.
+//
+// **`damping` is weathering and nothing else**: octave `i`'s amplitude is multiplied by `exp(-damping · cycles²)`,
+// where `cycles = frequency · lacunarity^i` is that octave's wavenumber in cycles across the sphere — the
+// diffusion-shaped erosion, fine detail first. **`0.0` leaves the sum untouched**, which is the cloud field and an
+// airless body; the scale `1/W²` (and `wear`) is the surface's own constant, passed in pre-multiplied as
+// `wear/W²`, so this function knows nothing of wear beyond one number.
 float fnl_fbm3_banded(
 	vec3 p, int seed, float frequency, int octaves, float gain, float lacunarity,
-	float fractal_bounding, float footprint
+	float fractal_bounding, float footprint, float damping
 ) {
 	p *= frequency;
 	float feature = 1.0 / max(frequency, 1.0e-9);
@@ -269,15 +275,18 @@ float fnl_fbm3_banded(
 
 	float sum = 0.0;
 	float amp = fractal_bounding;
+	float cycles = frequency;
 	for (int octave = 0; octave < octaves; octave++) {
 		float fade = 1.0 - smoothstep(feature * 0.25, feature * 0.5, footprint);
 		if (fade <= 0.0) {
 			break;
 		}
-		sum += fnl_os2s3(seed + octave, p) * amp * fade;
+		float damp = damping > 0.0 ? exp(-damping * cycles * cycles) : 1.0;
+		sum += fnl_os2s3(seed + octave, p) * amp * fade * damp;
 		p *= lacunarity;
 		amp *= gain;
 		feature /= lacunarity;
+		cycles *= lacunarity;
 	}
 	return sum;
 }
@@ -286,5 +295,5 @@ float fnl_fbm3_banded(
 float fnl_fbm3(
 	vec3 p, int seed, float frequency, int octaves, float gain, float lacunarity, float fractal_bounding
 ) {
-	return fnl_fbm3_banded(p, seed, frequency, octaves, gain, lacunarity, fractal_bounding, 0.0);
+	return fnl_fbm3_banded(p, seed, frequency, octaves, gain, lacunarity, fractal_bounding, 0.0, 0.0);
 }

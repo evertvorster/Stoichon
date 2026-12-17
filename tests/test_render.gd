@@ -28,6 +28,7 @@ func run(h, root: Node) -> void:
 	var luna := scene.body_by_id("moon:luna")
 
 	_test_the_surface_is_the_field(h, earth, luna, scene)
+	_test_the_ramp_places_bands_by_value(h)
 	_test_a_body_without_a_surface_has_no_field(h, scene)
 	_test_the_frame_holds_every_radiance_it_is_given(h)
 	_test_the_star_is_a_source(h, scene)
@@ -179,9 +180,14 @@ func _test_the_surface_is_the_field(
 	h.check_near(float(material.get_shader_parameter("field_amplitude")),
 		earth.radius * StoichonSurfaceField.RELIEF_FRACTION,
 		"the relief amplitude is the derived fraction of the radius", 1.0)
-	h.check_near(float(material.get_shader_parameter("field_finest")),
-		StoichonSurfaceField.FINEST_METRES / earth.radius,
+	var finest := float(material.get_shader_parameter("field_finest"))
+	h.check_near(finest, StoichonSurfaceField.FINEST_METRES / earth.radius,
 		"and the field's floor is the float32 direction's own precision", 1.0e-12)
+	var octaves := log(1.0 / maxf(finest, 1.0e-9)) / log(2.0)
+	var bounding := (1.0 - StoichonSurfaceField.SPECTRUM_GAIN) \
+		/ maxf(1.0 - pow(StoichonSurfaceField.SPECTRUM_GAIN, maxf(octaves, 1.0)), 1.0e-6)
+	h.check_near(float(material.get_shader_parameter("field_bounding")), bounding,
+		"and the fBm normaliser is handed over, not recomputed on every evaluation", 1.0e-6)
 	var pressure := earth.content.atmosphere.surface_pressure
 	h.check_near(float(material.get_shader_parameter("field_wear")),
 		StoichonSurfaceModel.weathering(pressure),
@@ -247,6 +253,42 @@ func _test_the_surface_is_the_field(
 	h.check(code.contains("UV.x + detail"), "the height is the vertex's plus the detail")
 	h.check(not code.contains("relief_exaggeration"), "and there is no exaggeration knob")
 	h.check(not code.contains("height_map"), "and no height map: the geometry carries the height")
+
+
+## **The colour ramp maps field values, not percentiles** — a band edge is the measured quantile's value, the
+## colour above it the next band's, the transition soft rather than a step, and the snow line a value too.
+## Headless, because a ramp built from the wrong percentile is the class of bug the record already paid for.
+func _test_the_ramp_places_bands_by_value(h) -> void:
+	var table := StoichonQuantiles.linear_quantiles()    # -1 .. 1
+	var red := Color(1.0, 0.0, 0.0)
+	var blue := Color(0.0, 0.0, 1.0)
+	var bands := [
+		{"from": 0.0, "to": 0.5, "color": red, "roughness": 0.9, "specular": 0.1},
+		{"from": 0.5, "to": 1.0, "color": blue, "roughness": 0.2, "specular": 0.5},
+	]
+	var ramp := StoichonBodyRenderer.surface_ramp(bands, table, {}, red)
+	h.check_near(ramp.low, -1.0, "the ramp spans the measured extremes", 1.0e-9)
+	h.check_near(ramp.high, 1.0, "the ramp spans the measured extremes", 1.0e-9)
+	var colour := ramp.colour.get_image()
+	var shading := ramp.shading.get_image()
+	# Texel i is the value -1 + 2·(i + 0.5)/256; band B starts at value_at(0.5) = 0.0, between i=127 and i=128.
+	h.check(colour.get_pixel(32, 0).r > 0.9 and colour.get_pixel(32, 0).b < 0.1,
+		"below the band edge the first band's colour is drawn")
+	h.check(colour.get_pixel(160, 0).b > 0.9 and colour.get_pixel(160, 0).r < 0.1,
+		"above it the second band's")
+	h.check_near(shading.get_pixel(32, 0).r, 0.9, "with the first band's roughness", 1.0e-3)
+	h.check_near(shading.get_pixel(160, 0).r, 0.2, "and the second band's", 1.0e-3)
+	var edge := colour.get_pixel(128, 0)
+	h.check(edge.r > 0.15 and edge.r < 0.85 and edge.b > 0.15 and edge.b < 0.85,
+		"and the edge itself is a soft blend (%.2f, %.2f)" % [edge.r, edge.b])
+	var snow := {"value": 0.5, "color": Color(1.0, 1.0, 1.0), "roughness": 0.4, "specular": 0.35}
+	var snowy := StoichonBodyRenderer.surface_ramp(bands, table, snow, red)
+	var snowy_colour := snowy.colour.get_image()
+	h.check(snowy_colour.get_pixel(160, 0).b > 0.9,
+		"the snow line does not paint below its own value")
+	h.check(snowy_colour.get_pixel(200, 0).r > 0.9 and snowy_colour.get_pixel(200, 0).b > 0.9,
+		"and above it the snow colour is drawn")
+	h.check_near(snowy.shading.get_image().get_pixel(200, 0).r, 0.4, "with the snow's roughness", 1.0e-3)
 
 
 ## The sky: that the shader's inputs are the derivation's, and that the derivation agrees with

@@ -69,6 +69,8 @@ uniform float field_crater_density = 0.0;
 uniform float field_crater_floor = 0.0;
 uniform float field_channel = 0.0;
 uniform float field_finest = 1.0e-6;
+// The fBm normaliser, computed once in `StoichonSurfaceField.plan`.
+uniform float field_bounding = 0.2929;
 
 // **The colour ramp, built by the host from the measured distribution**: one row of RGBA, RGB the band colour
 // at that height and A unused; and the shading ramp — R roughness, G specular. Both indexed by the field value
@@ -130,6 +132,7 @@ void fragment() {
 		field.crater_floor = field_crater_floor;
 		field.channel = field_channel;
 		field.finest = field_finest;
+		field.bounding = field_bounding;
 
 		// `UV.y` is the vertex's own band limit, interpolated — so the detail shrinks to exactly zero as the
 		// pixel's footprint reaches the facet's, and the geometry alone is left.

@@ -227,6 +227,12 @@ var surface_quantiles := PackedFloat32Array()
 ## **The vertex footprints the last build produced**, parallel to `patch_arrays`'s vertices: each vertex's facet
 ## edge in radians, the band limit its height is evaluated at. Written on the worker beside the arrays.
 var patch_arrays_footprints := PackedFloat32Array()
+## The same selection's unit directions, parallel to the vertices — written on the worker, so the frame thread
+## does not walk the selection to find them.
+var patch_arrays_directions := PackedVector3Array()
+## The heights kernel's input buffer for that selection — `(direction, footprint)` per vertex, packed on the
+## worker. Empty for a body with no surface plan.
+var patch_arrays_heights := PackedByteArray()
 ## Whether this body's publish is waiting for the shared heights dispatch (one in flight, scene-wide).
 var surface_heights_waiting := false
 ## **The walk in flight, and the numbers it was asked with.** The selection is the expensive half of a frame and it is

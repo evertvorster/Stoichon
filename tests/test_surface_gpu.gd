@@ -36,6 +36,7 @@ layout(push_constant, std430) uniform Params {
 	float crater_floor;
 	float channel;
 	float finest;
+	float bounding;
 	float fine;
 	float coarse;
 } params;
@@ -60,6 +61,7 @@ void main() {
 	field.crater_floor = params.crater_floor;
 	field.channel = params.channel;
 	field.finest = params.finest;
+	field.bounding = params.bounding;
 	float direct = surface_height(p, params.fine, field);
 	float split = surface_height(p, params.coarse, field)
 		+ surface_detail(p, params.fine, params.coarse, field);
@@ -147,7 +149,6 @@ func _test_the_measurement(h, gpu: StoichonSurfaceGpu, luna: StoichonSurfaceFiel
 		earth_high = maxf(earth_high, value)
 	h.check(earth_values.size() == values.size(), "Earth measures to the same sample")
 	h.check(earth_high > earth_low, "with its own spread (%.3f .. %.3f)" % [earth_low, earth_high])
-	h.check(absf(earth_high - earth_low) > 0.0, "and its own numeric range")
 
 
 ## **The vertex heights**: one value and two slopes per vertex, finite; a coarse footprint is smoother than a fine
@@ -164,7 +165,7 @@ func _test_the_heights(h, gpu: StoichonSurfaceGpu, plan: StoichonSurfaceField.Pl
 		var phi := float(index) * 2.399963229728653
 		directions[index] = Vector3(cos(phi) * ring, y, sin(phi) * ring)
 		footprints[index] = FINE
-	var handle := gpu.heights_begin(plan, directions, footprints)
+	var handle := gpu.heights_begin(plan, StoichonSurfaceGpu.pack_heights(directions, footprints), DIRECTIONS)
 	h.check(not handle.is_empty(), "a heights dispatch starts (%s)" % gpu.error())
 	if handle.is_empty():
 		return
@@ -183,7 +184,7 @@ func _test_the_heights(h, gpu: StoichonSurfaceGpu, plan: StoichonSurfaceField.Pl
 	h.check(slope_sum > 0.0, "and the field has slope somewhere (%.3f summed)" % slope_sum)
 
 	# **The same input is the same answer** — the determinism a revisit relies on.
-	var again := gpu.heights_begin(plan, directions, footprints)
+	var again := gpu.heights_begin(plan, StoichonSurfaceGpu.pack_heights(directions, footprints), DIRECTIONS)
 	var repeat := gpu.heights_collect(again)
 	h.check(repeat == fine, "the same directions and footprints give the same numbers")
 
@@ -192,7 +193,9 @@ func _test_the_heights(h, gpu: StoichonSurfaceGpu, plan: StoichonSurfaceField.Pl
 	var coarse_footprints := PackedFloat32Array()
 	coarse_footprints.resize(DIRECTIONS)
 	coarse_footprints.fill(0.05)
-	var coarse_handle := gpu.heights_begin(plan, directions, coarse_footprints)
+	var coarse_handle := gpu.heights_begin(
+		plan, StoichonSurfaceGpu.pack_heights(directions, coarse_footprints), DIRECTIONS
+	)
 	var coarse := gpu.heights_collect(coarse_handle)
 	h.check(coarse.size() == fine.size(), "a coarse footprint reads back the same shape")
 	if coarse.size() == fine.size():
@@ -233,7 +236,7 @@ func _test_the_identity(h, gpu: StoichonSurfaceGpu, plan: StoichonSurfaceField.P
 	uniform.add_id(buffer)
 	var set := compute.uniform_set([uniform], pipeline)
 	var params := PackedByteArray()
-	params.resize(44)
+	params.resize(48)
 	params.encode_s32(0, DIRECTIONS)
 	params.encode_s32(4, plan.seed)
 	params.encode_float(8, plan.radius)
@@ -243,8 +246,9 @@ func _test_the_identity(h, gpu: StoichonSurfaceGpu, plan: StoichonSurfaceField.P
 	params.encode_float(24, plan.crater_floor)
 	params.encode_float(28, plan.channel)
 	params.encode_float(32, plan.finest)
-	params.encode_float(36, FINE)
-	params.encode_float(40, COARSE)
+	params.encode_float(36, plan.bounding)
+	params.encode_float(40, FINE)
+	params.encode_float(44, COARSE)
 	compute.dispatch(pipeline, set, params, ceili(float(DIRECTIONS) / 64.0), 1, 1)
 	compute.wait()
 	var values := compute.read_buffer(buffer).to_float32_array()

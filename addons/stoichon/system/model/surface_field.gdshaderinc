@@ -56,6 +56,8 @@
 //     crater_floor    metres: the smallest crater radius that survives (shielding or wear)
 //     channel         0..1, the liquid verdict
 //     finest          radians: the field's own smallest fbm feature (`FINEST_METRES / radius`)
+//     bounding        the fBm normaliser `(1-g)/(1-g^n)` over the octaves the floor gives — computed on the host
+//                     so no evaluation pays a `pow` for a number that is a constant of the body
 
 struct SurfaceField {
 	int seed;
@@ -66,6 +68,7 @@ struct SurfaceField {
 	float crater_floor;
 	float channel;
 	float finest;
+	float bounding;
 };
 
 const float SURFACE_TAU = 6.283185307179586;
@@ -73,19 +76,29 @@ const float SURFACE_TAU = 6.283185307179586;
 // **One spectrum law.** `a(s) ∝ s^H` with `H = 1/2` — amplitude `2^-1/2` per octave.
 const float SURFACE_GAIN = 0.7071067811865476;
 const float SURFACE_LACUNARITY = 2.0;
+// A guard from the finest feature and the base frequency (log2(1/finest) + slack), not a tuning knob.
 const int SURFACE_MAX_OCTAVES = 24;
-// The fbm's largest feature: one radian across, so the octave stack starts at the continent scale.
+// A GUESS: the largest feature is one radian across, so the octave stack starts at the continent scale.
+// Settled by the elevation histogram's shape against Earth's hypsometry.
 const float SURFACE_BASE_FREQUENCY = 1.0;
+// A GUESS: the fBm's share of the field's range — the plates carry the rest. Settled by the measured range
+// against Earth's ±9 km and by the flight.
 const float SURFACE_FBM_AMPLITUDE = 0.34;
 
 // The plate partition. `SURFACE_PLATE_SCALE` is the structure's own feature (its fade), the blend is how far
 // from a boundary the two levels average, the belt is how wide the mountain belt is — both in dot units, which
 // near a boundary are radians.
+// A GUESS: the plate count and the levels' spread — no plate model is derived yet. Settled by the elevation
+// histogram's bimodality (two modes, the sea level in the gap) against Earth's hypsometry.
 const int SURFACE_PLATE_COUNT = 16;
 const float SURFACE_PLATE_SCALE = 0.55;
 const float SURFACE_PLATE_BLEND = 0.035;
+// A GUESS: how wide a mountain belt is. Settled by a flight over a continent margin.
 const float SURFACE_BELT_WIDTH = 0.055;
-const float SURFACE_BELT_MIN = 0.34;
+// A GUESS: the share of plates that stand (continents). Settled by the derived sea-level percentile landing at
+// the foot of the standing mode rather than in the gap.
+const float SURFACE_STANDING_FRACTION = 0.34;
+// A GUESS: the warp's amplitude and frequency. Settled by how irregular the plate margins look in flight.
 const float SURFACE_WARP = 0.12;
 const float SURFACE_WARP_FREQUENCY = 1.7;
 
@@ -94,18 +107,26 @@ const float SURFACE_WARP_FREQUENCY = 1.7;
 // 1e5 rad^-1 is a 64 m feature on Earth, so Earth keeps its terrain down to a few tens of metres and loses the
 // very finest, while an airless body (wear 0) is untouched. (The record's 120 was that same choice for an octave
 // stack that topped out near 88 rad^-1; the stack now runs to the field's floor.)
+// A GUESS: settled by a flight at a few hundred metres over Earth — is the finest octave too rough or too smooth.
 const float SURFACE_WEAR_DAMPING_CYCLES = 100000.0;
 
 // Craters. Level `L`'s largest crater is `SURFACE_CRATER_MAX_RADIUS / 2^L` radians; its cell is twice that.
 // Depth is `0.2 · diameter = 0.4 · radius`, capped at a basin's depth. `SURFACE_CRATER_MAX_LEVELS` is where a
-// float32 direction stops resolving the lattice (level 17 is a 24 m crater on Earth, a 0.03 cell quantum).
+// float32 direction stops resolving the lattice (level 17 is a 24 m crater on Earth, a 0.03 cell quantum) —
+// measured, not chosen.
+// A GUESS: the top crater radius (a global basin size). Settled by the lunar crater count at a stated diameter.
 const float SURFACE_CRATER_MAX_RADIUS = 0.25;
 const int SURFACE_CRATER_MAX_LEVELS = 17;
+// Measured on the abandoned craters branch: depth is 0.2 × the crater's own diameter.
 const float SURFACE_CRATER_DEPTH_RATIO = 0.4;
+// A GUESS: a basin's depth cap ("a few km"). Settled by the measured depths of lunar and Martian basins.
 const float SURFACE_CRATER_MAX_DEPTH = 2500.0;
+// A GUESS: the rim's height as a share of the bowl's depth. Settled by a flight with the ground at metres.
 const float SURFACE_CRATER_RIM = 0.22;
 
 // Channels: the zero crossings of a slow noise, cut to a fixed depth where the liquid verdict allows.
+// A GUESS: the network's frequency, the canyon width and depth, and the width the band limit fades at — none
+// derived. Settled by a flight at a few kilometres over Earth and by a canyon's measured width.
 const float SURFACE_CHANNEL_FREQUENCY = 16.0;
 const float SURFACE_CHANNEL_WIDTH = 0.03;
 const float SURFACE_CHANNEL_DEPTH = 0.04;
@@ -208,11 +229,11 @@ float surface_plates(vec3 q, int seed, out float belt) {
 	// foot of the standing mode: continents stand ~1 km proud of the datum, not a whole mode above it — a
 	// 7 km freeboard is a planet with nothing but snow above the shoreline.
 	float u = surface_rand(seed, 2000 + best_index);
-	float l1 = (u < SURFACE_BELT_MIN)
+	float l1 = (u < SURFACE_STANDING_FRACTION)
 		? 0.10 + 0.14 * surface_rand(seed, 3000 + best_index)
 		: -0.42 + 0.12 * surface_rand(seed, 3000 + best_index);
 	float u2 = surface_rand(seed, 2000 + second_index);
-	float l2 = (u2 < SURFACE_BELT_MIN)
+	float l2 = (u2 < SURFACE_STANDING_FRACTION)
 		? 0.10 + 0.14 * surface_rand(seed, 3000 + second_index)
 		: -0.42 + 0.12 * surface_rand(seed, 3000 + second_index);
 
@@ -227,10 +248,8 @@ float surface_plates(vec3 q, int seed, out float belt) {
 
 // **The fbm, with the spectrum's one law** — damped by weathering, and ridged inside the mountain belts.
 float surface_fbm(vec3 q, float sp, float sc, SurfaceField f, float belt) {
-	float n_octaves = log2(1.0 / max(f.finest * SURFACE_BASE_FREQUENCY, 1.0e-9));
-	float bounding = (1.0 - SURFACE_GAIN) / max(1.0 - pow(SURFACE_GAIN, max(n_octaves, 1.0)), 1.0e-6);
 	float sum = 0.0;
-	float amp = bounding;
+	float amp = f.bounding;
 	float freq = SURFACE_BASE_FREQUENCY;
 	for (int i = 0; i < SURFACE_MAX_OCTAVES; i++) {
 		float feature = 1.0 / freq;

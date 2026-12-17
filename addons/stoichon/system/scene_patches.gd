@@ -60,6 +60,11 @@ func _open_surface_gpu() -> bool:
 
 func close() -> void:
 	_closed = true
+	# **A heights dispatch still in flight is collected before the device goes**, or its three RIDs never come
+	# back and the device's teardown reports them as leaked. The graceful exit drains the queue first, but a
+	# frame change that walked more bodies than `await_builds`' rounds can drain, or a direct close, lands here.
+	if not _heights_handle.is_empty() and _surface_gpu != null:
+		_surface_gpu.heights_collect(_heights_handle)
 	if _surface_gpu != null:
 		_surface_gpu.close()
 		_surface_gpu = null
@@ -257,8 +262,21 @@ func _build_patch_arrays(
 			body.patch_arrays_footprints = StoichonPatches.footprints_from_geometry(
 				base[0], base[1], radius, lines
 			)
+		# **The heights kernel's input, packed here on the worker** — the selection's unit directions and facet
+		# footprints as `vec4`s. Per-vertex arithmetic over the whole selection does not belong on a frame; the
+		# frame thread's share is the displacement write-back alone.
+		var base_vertices: PackedVector3Array = base[0]
+		var directions := PackedVector3Array()
+		directions.resize(base_vertices.size())
+		var inverse := 1.0 / maxf(radius, 1.0)
+		for index in base_vertices.size():
+			directions[index] = (base_vertices[index] + origin) * inverse
+		body.patch_arrays_directions = directions
+		body.patch_arrays_heights = SurfaceGpu.pack_heights(directions, body.patch_arrays_footprints)
 	else:
 		body.patch_arrays_footprints = PackedFloat32Array()
+		body.patch_arrays_directions = PackedVector3Array()
+		body.patch_arrays_heights = PackedByteArray()
 	if lines:
 		# **The datum lattice, untouched** — and the surface's copy of it. **Deep**,
 		# so the translation cannot write through: a `PackedVector3Array` is copy-on-write and would have survived
@@ -510,6 +528,8 @@ func _begin_publish(body: StoichonSceneBody, arrays: Array, lines: bool, publish
 		"chunks": published,
 		"origin": body.patch_arrays_origin,
 		"footprints": body.patch_arrays_footprints,
+		"directions": body.patch_arrays_directions,
+		"heights": body.patch_arrays_heights,
 		"ocean": body.ocean_arrays,
 		"ocean_origin": body.ocean_arrays_origin,
 		"interior": body.interior_arrays,
@@ -518,6 +538,8 @@ func _begin_publish(body: StoichonSceneBody, arrays: Array, lines: bool, publish
 		"decks": _capture_decks(body),
 	}
 	body.patch_arrays_footprints = PackedFloat32Array()
+	body.patch_arrays_directions = PackedVector3Array()
+	body.patch_arrays_heights = PackedByteArray()
 	body.ocean_arrays = []
 	body.interior_arrays = []
 	body.sphere_arrays = []
@@ -543,21 +565,9 @@ func _start_heights(body: StoichonSceneBody) -> void:
 	if record.is_empty() or body.surface_plan == null or _surface_gpu == null:
 		return
 	var arrays: Array = record["arrays"]
-	var vertices: PackedVector3Array = arrays[0]
-	var origin: Vector3 = record["origin"]
-	var radius := maxf(body.radius, 1.0)
-	var count := vertices.size()
-	var directions := PackedVector3Array()
-	directions.resize(count)
-	var inverse := 1.0 / radius
-	for index in count:
-		directions[index] = (vertices[index] + origin) * inverse
-	var footprints: PackedFloat32Array = record.get("footprints", PackedFloat32Array())
-	if footprints.size() != count:
-		footprints = PackedFloat32Array()
-		footprints.resize(count)
-		footprints.fill(1.0e-4)
-	var handle := _surface_gpu.heights_begin(body.surface_plan, directions, footprints)
+	var count := (arrays[0] as PackedVector3Array).size()
+	var packed: PackedByteArray = record.get("heights", PackedByteArray())
+	var handle := _surface_gpu.heights_begin(body.surface_plan, packed, count)
 	if handle.is_empty():
 		return
 	_heights_handle = handle
@@ -587,6 +597,10 @@ func poll_heights(bodies: Array[StoichonSceneBody]) -> void:
 			_start_heights(body)
 			if not _heights_handle.is_empty():
 				return
+			# **A dispatch that could not start publishes undisplaced** — the same fallback `_begin_publish`
+			# takes. Without this the body's record would stay non-empty and `poll_patch_builds` would skip it
+			# for the rest of the session: its ground would stop updating.
+			_finish_publish(body)
 
 
 ## **Move the vertices by the field they were asked for** — radially by `(height − sea_level) · amplitude`, and
@@ -604,13 +618,15 @@ func _displace(body: StoichonSceneBody, record: Dictionary, floats: PackedFloat3
 	var amplitude := body.surface_plan.amplitude
 	var sea := body.surface_sea_level
 	var footprints: PackedFloat32Array = record.get("footprints", PackedFloat32Array())
+	var directions: PackedVector3Array = record.get("directions", PackedVector3Array())
+	var known := directions.size() == count
 	var uv := PackedVector2Array()
 	uv.resize(count)
 	var uv2 := PackedVector2Array()
 	uv2.resize(count)
 	for index in count:
 		var height := floats[index * 4]
-		var direction := (vertices[index] + origin) * inverse
+		var direction := directions[index] if known else (vertices[index] + origin) * inverse
 		vertices[index] = vertices[index] + direction * ((height - sea) * amplitude)
 		var edge := 1.0e-4
 		if index < footprints.size():

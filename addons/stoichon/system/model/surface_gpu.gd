@@ -24,10 +24,10 @@ const Compute := preload("res://addons/stoichon/system/model/compute_device.gd")
 const NOISE_PATH := "res://addons/stoichon/system/model/noise.gdshaderinc"
 const FIELD_PATH := "res://addons/stoichon/system/model/surface_field.gdshaderinc"
 
-## The width of the measurement bake. 256 x 128 is 32 768 texels: ~500 per quantile of the 65-entry table, and
-## a fraction of a millisecond on the GPU. Bigger buys nothing — a percentile of a distribution is not a
-## resolution question.
-const MEASURE_WIDTH := 256
+## The width of the measurement bake. 128 x 64 is 8 192 texels: ~126 per quantile of the 65-entry table. The
+## histogram that reads it back runs in GDScript, once per body at scene build, so the sample is kept small —
+## a percentile of a distribution is not a resolution question, and a bigger map only costs load time.
+const MEASURE_WIDTH := 128
 
 ## Vertices per workgroup in the heights dispatch.
 const HEIGHTS_GROUP := 64
@@ -48,6 +48,7 @@ layout(push_constant, std430) uniform Params {
 	float crater_floor;
 	float channel;
 	float finest;
+	float bounding;
 } params;
 
 const float TAU = 6.283185307179586;
@@ -75,6 +76,7 @@ void main() {
 	field.crater_floor = params.crater_floor;
 	field.channel = params.channel;
 	field.finest = params.finest;
+	field.bounding = params.bounding;
 	// **Footprint zero**: the full field, every octave and every crater level. The distribution the sea level
 	// and the bands are measured from is the ground's own, not a band-limited version of it.
 	out_values.values[pos.y * params.width + pos.x] = surface_height(direction, 0.0, field);
@@ -99,6 +101,7 @@ layout(push_constant, std430) uniform Params {
 	float crater_floor;
 	float channel;
 	float finest;
+	float bounding;
 } params;
 
 void main() {
@@ -118,6 +121,7 @@ void main() {
 	field.crater_floor = params.crater_floor;
 	field.channel = params.channel;
 	field.finest = params.finest;
+	field.bounding = params.bounding;
 	float h = surface_height(p, footprint, field);
 	// **The slope of the same band-limited field**, by a forward difference at the footprint itself — the
 	// smallest scale the vertex is allowed to know about — and scaled to the surface's own slope,
@@ -197,7 +201,7 @@ func measure(plan: StoichonSurfaceField.Plan, width: int = MEASURE_WIDTH) -> Pac
 		_compute.release(buffer)
 		return PackedFloat32Array()
 	var params := PackedByteArray()
-	params.resize(40)
+	params.resize(44)
 	params.encode_s32(0, w)
 	params.encode_s32(4, h)
 	_encode_plan(params, 8, plan)
@@ -212,6 +216,25 @@ func measure(plan: StoichonSurfaceField.Plan, width: int = MEASURE_WIDTH) -> Pac
 	return bytes.to_float32_array()
 
 
+## **A selection's directions and footprints, as the heights kernel's input buffer** — `(x, y, z, footprint)`
+## per vertex. Static and pure, so the caller can run it on its own thread: packing a whole selection is
+## per-vertex arithmetic that does not belong on a frame.
+static func pack_heights(
+	directions: PackedVector3Array, footprints: PackedFloat32Array
+) -> PackedByteArray:
+	var bytes := PackedByteArray()
+	var count := mini(directions.size(), footprints.size())
+	bytes.resize(count * 16)
+	for index in count:
+		var d := directions[index]
+		var at := index * 16
+		bytes.encode_float(at, d.x)
+		bytes.encode_float(at + 4, d.y)
+		bytes.encode_float(at + 8, d.z)
+		bytes.encode_float(at + 12, footprints[index])
+	return bytes
+
+
 ## **The vertex heights and slopes** for one selection, in two halves: [method heights_begin] dispatches, and
 ## [method heights_collect] waits and reads back on a later frame.
 ##
@@ -219,26 +242,16 @@ func measure(plan: StoichonSurfaceField.Plan, width: int = MEASURE_WIDTH) -> Pac
 ## at 4-5 ms per publish. A local device runs one submit at a time, so the caller holds one handle in flight
 ## and dispatches the next after collecting the previous.
 ##
-## `directions` is a `PackedVector3Array` of unit directions, `footprints` their facet angles in radians, the
-## same length. The result is a `PackedFloat32Array` of four floats per vertex — `(height, slope_t1, slope_t2,
-## 0)` — where the slope is in the tangent frame of `surface_frame`.
-func heights_begin(
-	plan: StoichonSurfaceField.Plan, directions: PackedVector3Array, footprints: PackedFloat32Array
-) -> Dictionary:
-	if plan == null or directions.is_empty() or directions.size() != footprints.size():
+## `packed` is [method pack_heights]' output — a `vec4` a vertex, `(direction, footprint)` — built by the caller
+## on its own thread because packing a whole selection is per-vertex work that does not belong on a frame.
+## The result is a `PackedFloat32Array` of four floats per vertex — `(height, slope_t1, slope_t2, 0)` — where
+## the slope is in the tangent frame of `surface_frame`.
+func heights_begin(plan: StoichonSurfaceField.Plan, packed: PackedByteArray, count: int) -> Dictionary:
+	if plan == null or count <= 0 or packed.size() != count * 16:
 		return {}
 	if not open():
 		return {}
-	var count := directions.size()
-	var input := PackedByteArray()
-	input.resize(count * 16)
-	for index in count:
-		var d := directions[index]
-		var at := index * 16
-		input.encode_float(at, d.x)
-		input.encode_float(at + 4, d.y)
-		input.encode_float(at + 8, d.z)
-		input.encode_float(at + 12, footprints[index])
+	var input := packed
 	var in_buffer := _compute.storage_buffer(input)
 	if not in_buffer.is_valid():
 		return {}
@@ -260,7 +273,7 @@ func heights_begin(
 		_compute.release(in_buffer)
 		return {}
 	var params := PackedByteArray()
-	params.resize(36)
+	params.resize(40)
 	params.encode_s32(0, count)
 	_encode_plan(params, 4, plan)
 	_compute.dispatch(
@@ -286,7 +299,8 @@ func heights_collect(handle: Dictionary) -> PackedFloat32Array:
 
 
 ## The plan struct into a push block at `offset`: `seed`, `radius`, `amplitude`, `wear`, `crater_density`,
-## `crater_floor`, `channel`, `finest` — the same eight fields the GLSL's `SurfaceField` carries, in its order.
+## `crater_floor`, `channel`, `finest`, `bounding` — the same nine fields the GLSL's `SurfaceField` carries, in
+## its order.
 func _encode_plan(bytes: PackedByteArray, offset: int, plan: StoichonSurfaceField.Plan) -> void:
 	bytes.encode_s32(offset, plan.seed)
 	bytes.encode_float(offset + 4, plan.radius)
@@ -296,3 +310,4 @@ func _encode_plan(bytes: PackedByteArray, offset: int, plan: StoichonSurfaceFiel
 	bytes.encode_float(offset + 20, plan.crater_floor)
 	bytes.encode_float(offset + 24, plan.channel)
 	bytes.encode_float(offset + 28, plan.finest)
+	bytes.encode_float(offset + 32, plan.bounding)

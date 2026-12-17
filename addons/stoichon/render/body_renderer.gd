@@ -418,6 +418,7 @@ static func apply_surface(
 	surface.set_shader_parameter("field_crater_floor", plan.crater_floor)
 	surface.set_shader_parameter("field_channel", plan.channel)
 	surface.set_shader_parameter("field_finest", plan.finest)
+	surface.set_shader_parameter("field_bounding", plan.bounding)
 	surface.set_shader_parameter("sea_level", sea_level)
 	var ramp := surface_ramp(bands, quantiles, snow, fallback)
 	surface.set_shader_parameter("colour_ramp", ramp.colour)

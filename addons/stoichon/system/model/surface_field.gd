@@ -25,9 +25,10 @@ const FINEST_METRES := 6.0
 ## floor is stated in radii and needs the same number.
 const CRATER_MAX_RADIUS := 0.25
 
-## How long crater accumulation takes to saturate a surface, in years — `StoichonSurfaceModel`'s own constant,
-## repeated here only to document what [method StoichonSurfaceModel.crater_density] already returns.
-const CRATER_SATURATION_YEARS := 4.6e9
+## **The spectrum's law, mirrored from `surface_field.gdshaderinc`** — the fBm's octave gain and its largest
+## feature, needed here only for the normaliser the shader reads in the plan (see `Plan.bounding`).
+const SPECTRUM_GAIN := 0.7071067811865476
+const BASE_FREQUENCY := 1.0
 
 
 ## **One body's field parameters**, exactly the `SurfaceField` struct the GLSL reads.
@@ -45,14 +46,9 @@ class Plan:
 	var channel := 0.0
 	## Radians: the field's smallest fbm feature.
 	var finest := 1.0e-6
-
-	## The same numbers as a Dictionary — for tests and for a publish that logs what it handed a shader.
-	func values() -> Dictionary:
-		return {
-			"seed": seed, "radius": radius, "amplitude": amplitude, "wear": wear,
-			"crater_density": crater_density, "crater_floor": crater_floor, "channel": channel,
-			"finest": finest,
-		}
+	## **The fBm normaliser** `(1−g)/(1−g^n)` over the octaves the floor gives — a constant of the body, so it
+	## is computed here and not on every evaluation.
+	var bounding := 0.2929
 
 
 ## **A stable seed from the body's own id**, so the same world is the same ground and two bodies are different
@@ -76,6 +72,8 @@ static func plan(
 	result.radius = maxf(body.radius, 1.0)
 	result.amplitude = result.radius * RELIEF_FRACTION
 	result.finest = FINEST_METRES / result.radius
+	var octaves := log(1.0 / maxf(result.finest * BASE_FREQUENCY, 1.0e-9)) / log(2.0)
+	result.bounding = (1.0 - SPECTRUM_GAIN) / maxf(1.0 - pow(SPECTRUM_GAIN, maxf(octaves, 1.0)), 1.0e-6)
 	var pressure := 0.0
 	if body.atmosphere != null:
 		pressure = body.atmosphere.surface_pressure

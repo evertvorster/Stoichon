@@ -11,6 +11,7 @@ func run(h, _root: Node) -> void:
 	print("  quantiles")
 	_test_the_quantile_table(h)
 	_test_the_histogram(h)
+	_test_the_field_quantiles(h)
 
 
 ## **The table is the interface, and it is 65 numbers.** A band edge between two of them is a lerp rather than an
@@ -85,3 +86,38 @@ func _test_the_histogram(h) -> void:
 				below += 1
 		h.check_near(float(below) / 256.0, share,
 			"%.1f %% of the field lies below value_at(%.3f)" % [share * 100.0, share], 0.02)
+
+
+## **The surface field's own quantile table** — range-adaptive, because the field runs past ±1 with its plates
+## and craters, where `StoichonQuantiles.quantiles_of` assumes [-1, 1] and would pile everything outside into
+## the end bins.
+func _test_the_field_quantiles(h) -> void:
+	h.check(StoichonSurfaceField.quantiles_of_values(PackedFloat32Array()).size()
+		== StoichonQuantiles.QUANTILES, "an empty sample still gives a 65-entry table")
+	# **A skewed sample from -3 to 1**, so the fixed-range and observed-range conventions cannot coincide —
+	# the trap `_test_the_histogram` documents. Value = -3 + 4·t², t uniform in [0, 1]: half the sample is
+	# below t = 0.5, i.e. below -2.
+	var values := PackedFloat32Array()
+	values.resize(4096)
+	for index in values.size():
+		var t := float(index) / float(values.size() - 1)
+		values[index] = -3.0 + 4.0 * t * t
+	var table := StoichonSurfaceField.quantiles_of_values(values)
+	h.check_near(table[0], -3.0, "the table's lowest entry is the sample's own minimum", 1.0e-4)
+	h.check_near(table[table.size() - 1], 1.0, "and its highest is the sample's own maximum", 1.0e-4)
+	var monotone := true
+	for index in range(1, table.size()):
+		if table[index] < table[index - 1]:
+			monotone = false
+	h.check(monotone, "and it ascends throughout")
+	h.check_near(StoichonQuantiles.value_at(table, 0.5), -2.0,
+		"the median of -3 + 4·t² is -2 (%.3f)" % StoichonQuantiles.value_at(table, 0.5), 0.05)
+	# **The invariant the coastline rests on**: the value at an ocean fraction puts that fraction below it.
+	for share in [0.1, 0.5, 0.708, 0.9]:
+		var level := StoichonQuantiles.value_at(table, share)
+		var below := 0
+		for value in values:
+			if value < level:
+				below += 1
+		h.check_near(float(below) / float(values.size()), share,
+			"%.1f %% of the sample lies below value_at(%.3f)" % [share * 100.0, share], 0.02)

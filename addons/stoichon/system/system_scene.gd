@@ -891,11 +891,14 @@ func _build_body(body: StoichonSceneBody) -> void:
 		StoichonIrregularBody.build(body.node, body, _materials())
 		return
 
-	# **The ground draws its derived albedo on the bare sphere.** The surface implementation — the field, the
-	# bake, the map, the ramp and the vertex translation — was stripped on 2026-12-17 for a rewrite from scratch;
-	# the vault's `Surface Plan` is the brief. What a body needs to exist here is its colour and its mesh.
+	# **The ground's derived half** — the field's plan, the measured distribution and the colour ramp — for a
+	# body that has a ground. A star and a gas giant have none: the star's disc is its own shader, and a giant's
+	# visible face is its deck.
 	var light := _light_at(body)
 	body.mesh_material = StoichonBodyRenderer.material_for(body)
+	if body.content != null and body.content.surface != null \
+			and body.content.kind != StoichonSystemBody.Kind.STAR:
+		_build_surface(body, light)
 	body.mesh = _add_body_mesh(body.node, body.mesh_material, "%sSurface" % body.name)
 	# **The sea, when this body has a liquid on it.** Evert, 2026-11-01: *"lets do the ocean. We can use the sphere
 	# that we subdivide so we know we are lined up on the triangle faces."* Its node wears the GROUND's array at ratio
@@ -1145,6 +1148,48 @@ func _light_at(body: StoichonSceneBody) -> Vector2:
 	)
 
 
+## **The ground's derived half, built once per body**: the field's plan, the measured distribution, the sea level
+## and the colour ramp. The measurement is a small GPU bake of the field over the whole sphere — a percentile of
+## a distribution is not a resolution question — and it runs synchronously at scene build, the one place a bake
+## is allowed to be synchronous (`StoichonCloudMaps`' floor does the same).
+##
+## **No device means no measurement**, and the fallback is a nominal table (`StoichonQuantiles.linear_quantiles`)
+## rather than a guess at what the field's distribution is: the headless suite has no GPU, and a body built there
+## only ever needs the wiring to be right.
+func _build_surface(body: StoichonSceneBody, light: Vector2) -> void:
+	var materials := _materials()
+	var age := content.age if content != null else 0.0
+	var plan := StoichonSurfaceField.plan(body.content, materials, light.x, light.y, age)
+	body.surface_plan = plan
+	var values := patches.measure_surface(plan)
+	var quantiles: PackedFloat32Array
+	if values.is_empty():
+		quantiles = StoichonQuantiles.linear_quantiles()
+	else:
+		quantiles = StoichonSurfaceField.quantiles_of_values(values)
+	body.surface_quantiles = quantiles
+	var percentile := StoichonSurfaceModel.sea_level_percentile(body.content, materials, light.x, light.y)
+	body.surface_sea_level = StoichonQuantiles.value_at(quantiles, percentile)
+	var bands := StoichonSurfaceModel.bands(body.content, materials, light.x, light.y)
+	# **The snow line is a height above the datum** — `(T − T_freeze)/lapse` — so in field units it starts at the
+	# sea level plus that height over the amplitude, and the cap is the table's own ice. Nothing authored.
+	var snow := {}
+	var line := StoichonSurfaceModel.snow_line(body.content, materials, light.x, light.y)
+	if line > 0.0:
+		var ice := materials.by_name("ice_cap")
+		if ice != null:
+			var shading := StoichonSurfaceModel.band_shading(ice)
+			snow = {
+				"value": body.surface_sea_level + line / maxf(plan.amplitude, 1.0),
+				"color": StoichonSurfaceModel.band_color(ice),
+				"roughness": shading.x,
+				"specular": shading.y,
+			}
+	StoichonBodyRenderer.apply_surface(
+		body.mesh_material, plan, quantiles, bands, body.surface_sea_level, snow, body.color
+	)
+
+
 ## Point the sky at the camera and set how deep it is drawn.
 ##
 ## Called once a frame: the sky follows the **camera**, not the ship, because it is the eye that sees it
@@ -1245,6 +1290,7 @@ func update_lod(camera: Camera3D, eye: Variant = null) -> void:
 	deck_stack.poll()
 	# **And the walks next**, so a selection that lands this frame asks its rebuild in this frame rather than the next.
 	patches.poll_walks(bodies)
+	patches.poll_heights(bodies)
 	patches.poll_patch_builds(bodies)
 	for body in bodies:
 		if not is_instance_valid(body.node):

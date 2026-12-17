@@ -311,17 +311,119 @@ static func draws_reference_sphere(content: StoichonSystemBody) -> bool:
 	return content != null and content.surface != null
 
 
-## The surface material: **the body's derived albedo on the bare sphere.**
+## The surface material: **the ground's one compiled field**, with the derived parameters the shader reads.
 ##
-## The height field, the colour ramp, the air and the relief were stripped on 2026-12-17 (the vault's
-## `Surface Plan` is the brief for the rewrite); what is left is what `flat` mode always drew.
+## **The shader derives nothing.** Every number arrives as a uniform from one writer: the flat look from here, and
+## the field's parameters, the measured ramp and the sea level from `apply_surface` — which `StoichonSystemScene`
+## calls once the distribution has been measured. `tests/test_render.gd` asserts the wiring.
 static func surface_material(body: StoichonSceneBody) -> ShaderMaterial:
 	var material := ShaderMaterial.new()
 	material.shader = SURFACE_SHADER
 	material.set_shader_parameter("base_color", body.color)
 	material.set_shader_parameter("land_roughness", SURFACE_ROUGHNESS)
 	material.set_shader_parameter("land_specular", SURFACE_SPECULAR)
+	material.set_shader_parameter("planet_radius", body.radius)
+	material.set_shader_parameter("field_radius", body.radius)
 	return material
+
+
+## **The colour ramp, built from the measured distribution.** One row of RGBA, RGB the band colour at that height
+## — a value in the field's own units, not a percentile — and a second row for the shading. Both span the
+## measured extremes (`quantiles`' ends), so a band edge is an absolute *value*: every scale thresholds it to the
+## same place.
+##
+## Band edges are percentiles of the coverage, so they are placed by `StoichonQuantiles.value_at` against the
+## field's own measured table — a formula cannot tell you its own percentile. The snow line, when the body has
+## one, is a height above the datum and takes the same road.
+class Ramp:
+	extends RefCounted
+
+	var colour: ImageTexture
+	var shading: ImageTexture
+	var low := -1.0
+	var high := 1.0
+
+const RAMP_WIDTH := 256
+
+
+static func surface_ramp(
+	bands: Array, quantiles: PackedFloat32Array, snow: Dictionary, fallback: Color
+) -> Ramp:
+	var ramp := Ramp.new()
+	if quantiles.is_empty():
+		quantiles = StoichonQuantiles.linear_quantiles()
+	ramp.low = quantiles[0]
+	ramp.high = quantiles[quantiles.size() - 1]
+	var stops: Array = []
+	for band in bands:
+		stops.append({
+			"value": StoichonQuantiles.value_at(quantiles, float(band.get("from", 0.0))),
+			"color": band["color"],
+			"roughness": float(band["roughness"]),
+			"specular": float(band["specular"]),
+		})
+	if not snow.is_empty():
+		stops.append({
+			"value": float(snow["value"]),
+			"color": snow["color"],
+			"roughness": float(snow.get("roughness", 0.45)),
+			"specular": float(snow.get("specular", 0.35)),
+		})
+	if stops.is_empty():
+		stops.append({
+			"value": ramp.low, "color": fallback,
+			"roughness": SURFACE_ROUGHNESS, "specular": SURFACE_SPECULAR,
+		})
+	stops.sort_custom(func(a, b): return float(a["value"]) < float(b["value"]))
+
+	var colour_image := Image.create_empty(RAMP_WIDTH, 1, false, Image.FORMAT_RGBAH)
+	var shading_image := Image.create_empty(RAMP_WIDTH, 1, false, Image.FORMAT_RGBAH)
+	var span := maxf(ramp.high - ramp.low, 1.0e-9)
+	# Softened over a texel and a half: an anti-aliased band edge, never a long linear cross-fade between two
+	# materials — that would make a third material that exists nowhere.
+	var soft := span / float(RAMP_WIDTH) * 1.5
+	for index in RAMP_WIDTH:
+		var value := ramp.low + span * (float(index) + 0.5) / float(RAMP_WIDTH)
+		var colour: Color = stops[0]["color"]
+		var roughness := float(stops[0]["roughness"])
+		var specular := float(stops[0]["specular"])
+		for stop_index in range(1, stops.size()):
+			var stop: Dictionary = stops[stop_index]
+			var at := float(stop["value"])
+			var w := smoothstep(at - soft, at + soft, value)
+			colour = colour.lerp(stop["color"], w)
+			roughness = lerpf(roughness, float(stop["roughness"]), w)
+			specular = lerpf(specular, float(stop["specular"]), w)
+		colour_image.set_pixel(index, 0, Color(colour.r, colour.g, colour.b, 1.0))
+		shading_image.set_pixel(index, 0, Color(roughness, specular, 0.0, 1.0))
+	ramp.colour = ImageTexture.create_from_image(colour_image)
+	ramp.shading = ImageTexture.create_from_image(shading_image)
+	return ramp
+
+
+## **Hand the surface the derivation's numbers** — the field's plan, the measured distribution, the ramp and the
+## datum. One writer for all of it, so the shader's uniforms cannot come from two places.
+static func apply_surface(
+	material: Material, plan: StoichonSurfaceField.Plan, quantiles: PackedFloat32Array,
+	bands: Array, sea_level: float, snow: Dictionary = {}, fallback: Color = Color(0.5, 0.5, 0.5)
+) -> void:
+	var surface := material as ShaderMaterial
+	if surface == null or plan == null:
+		return
+	surface.set_shader_parameter("field_seed", plan.seed)
+	surface.set_shader_parameter("field_radius", plan.radius)
+	surface.set_shader_parameter("field_amplitude", plan.amplitude)
+	surface.set_shader_parameter("field_wear", plan.wear)
+	surface.set_shader_parameter("field_crater_density", plan.crater_density)
+	surface.set_shader_parameter("field_crater_floor", plan.crater_floor)
+	surface.set_shader_parameter("field_channel", plan.channel)
+	surface.set_shader_parameter("field_finest", plan.finest)
+	surface.set_shader_parameter("sea_level", sea_level)
+	var ramp := surface_ramp(bands, quantiles, snow, fallback)
+	surface.set_shader_parameter("colour_ramp", ramp.colour)
+	surface.set_shader_parameter("shading_ramp", ramp.shading)
+	surface.set_shader_parameter("ramp_min", ramp.low)
+	surface.set_shader_parameter("ramp_max", ramp.high)
 
 
 ## **The cloud deck's material** — the far regime's cloud, from the derivation and the layer's own numbers.

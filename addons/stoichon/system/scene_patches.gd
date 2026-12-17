@@ -32,16 +32,56 @@ var depth_tint := false
 ## the way out, and the container's `tree_exiting` then drains the pool.
 var _closed := false
 
+## **The surface's GPU work**: the measurement bake (at scene build) and the vertex heights (one dispatch per
+## publish, collected a frame later). One device for the scene — a local `RenderingDevice` lives on the main
+## thread and dies with the scene, so it is created here and closed in `close()`.
+const SurfaceGpu := preload("res://addons/stoichon/system/model/surface_gpu.gd")
+var _surface_gpu: SurfaceGpu = null
+## The heights dispatch in flight — one at a time, scene-wide — and the body whose publish is waiting on it.
+var _heights_handle: Dictionary = {}
+var _heights_body: StoichonSceneBody = null
+## The `flat_mode` last published, so the flag is written when the view changes and not every frame.
+var _flat_published := -1.0
+
+
+## **The field's distribution for one body**, measured on the GPU (a [constant MEASURE_WIDTH]-wide sample of the
+## sphere) — empty when there is no device, where the caller falls back to a nominal table.
+func measure_surface(plan: StoichonSurfaceField.Plan) -> PackedFloat32Array:
+	if plan == null or not _open_surface_gpu():
+		return PackedFloat32Array()
+	return _surface_gpu.measure(plan)
+
+
+func _open_surface_gpu() -> bool:
+	if _surface_gpu == null:
+		_surface_gpu = SurfaceGpu.new()
+	return _surface_gpu.open()
+
 
 func close() -> void:
 	_closed = true
+	if _surface_gpu != null:
+		_surface_gpu.close()
+		_surface_gpu = null
+	_heights_handle = {}
+	_heights_body = null
 
 
 ## **Whether the debug tint is on**, which the walk gate compares: a change of the setting rebuilds the arrays so
 ## the vertex colours carry it. The ground shader took no tint uniform after 2026-12-17's strip; the decks and the
 ## wireframe still read the vertex colours.
-func publish_surface_flags(bodies: Array[StoichonSceneBody], _flat: bool) -> void:
+##
+## **And the flat view**: `render.mode`'s `flat` draws the derived albedo on the bare sphere — `flat_mode` on the
+## surface material — while `rendered` draws the field. Written only when the view changes.
+func publish_surface_flags(bodies: Array[StoichonSceneBody], flat: bool) -> void:
 	depth_tint = bool(StoichonSettings.get_value("render.depth_tint"))
+	var wanted := 1.0 if flat else 0.0
+	if _flat_published == wanted:
+		return
+	_flat_published = wanted
+	for body in bodies:
+		if body.mesh_material is ShaderMaterial:
+			(body.mesh_material as ShaderMaterial).set_shader_parameter("flat_mode", wanted)
 
 
 ## **Ask for a walk, and let the pool do it.** The inputs are captured into the task's arguments rather than read off
@@ -206,6 +246,19 @@ func _build_patch_arrays(
 		StoichonPatches.lines_of(chunks, radius, origin) if lines
 		else StoichonPatches.arrays_of(chunks, radius, origin, tinted, lattice)
 	)
+	# **Each vertex's facet footprint** — the band limit its height is evaluated at (`Surface Plan` B10), parallel
+	# to the vertices. A vertex sampled finer than its own facets is a random draw that changes whenever the walk
+	# rebuilds; the facet's edge is the only footprint that is the same ground at every distance. A body with no
+	# ground plans nothing and pays nothing.
+	if body.surface_plan != null:
+		if lattice != null and not tinted and not lines:
+			body.patch_arrays_footprints = StoichonPatches.footprints_of(chunks, lattice)
+		else:
+			body.patch_arrays_footprints = StoichonPatches.footprints_from_geometry(
+				base[0], base[1], radius, lines
+			)
+	else:
+		body.patch_arrays_footprints = PackedFloat32Array()
 	if lines:
 		# **The datum lattice, untouched** — and the surface's copy of it. **Deep**,
 		# so the translation cannot write through: a `PackedVector3Array` is copy-on-write and would have survived
@@ -456,6 +509,7 @@ func _begin_publish(body: StoichonSceneBody, arrays: Array, lines: bool, publish
 		"lines": lines,
 		"chunks": published,
 		"origin": body.patch_arrays_origin,
+		"footprints": body.patch_arrays_footprints,
 		"ocean": body.ocean_arrays,
 		"ocean_origin": body.ocean_arrays_origin,
 		"interior": body.interior_arrays,
@@ -463,11 +517,109 @@ func _begin_publish(body: StoichonSceneBody, arrays: Array, lines: bool, publish
 		"sphere": body.sphere_arrays,
 		"decks": _capture_decks(body),
 	}
+	body.patch_arrays_footprints = PackedFloat32Array()
 	body.ocean_arrays = []
 	body.interior_arrays = []
 	body.sphere_arrays = []
 	body.patch_publish_record = record
+	# **The ground is displaced before it is published.** The heights go to the GPU — the same field, at each
+	# vertex's own facet footprint — and the mesh is translated when the read-back lands, a frame later. A
+	# body with no field (a star, a gas giant) publishes straight away; a failed dispatch does the same, so a
+	# missing device draws the bare datum sphere rather than nothing.
+	if body.surface_plan != null and _open_surface_gpu():
+		body.surface_heights_waiting = true
+		if _heights_handle.is_empty():
+			body.surface_heights_waiting = false
+			_start_heights(body)
+		if not _heights_handle.is_empty() or body.surface_heights_waiting:
+			return
 	_finish_publish(body)
+
+
+## **Dispatch one body's heights** — its vertices' unit directions and facet footprints to the GPU kernel, one
+## handle in flight scene-wide (a local device submits one thing at a time).
+func _start_heights(body: StoichonSceneBody) -> void:
+	var record := body.patch_publish_record
+	if record.is_empty() or body.surface_plan == null or _surface_gpu == null:
+		return
+	var arrays: Array = record["arrays"]
+	var vertices: PackedVector3Array = arrays[0]
+	var origin: Vector3 = record["origin"]
+	var radius := maxf(body.radius, 1.0)
+	var count := vertices.size()
+	var directions := PackedVector3Array()
+	directions.resize(count)
+	var inverse := 1.0 / radius
+	for index in count:
+		directions[index] = (vertices[index] + origin) * inverse
+	var footprints: PackedFloat32Array = record.get("footprints", PackedFloat32Array())
+	if footprints.size() != count:
+		footprints = PackedFloat32Array()
+		footprints.resize(count)
+		footprints.fill(1.0e-4)
+	var handle := _surface_gpu.heights_begin(body.surface_plan, directions, footprints)
+	if handle.is_empty():
+		return
+	_heights_handle = handle
+	_heights_body = body
+
+
+## **The main thread's half of the heights stage**, once a frame: collect what landed, translate that body's
+## vertices, and start the next body that is waiting. Called before `poll_patch_builds` so a publish that can
+## go out this frame does.
+func poll_heights(bodies: Array[StoichonSceneBody]) -> void:
+	if _closed:
+		return
+	if not _heights_handle.is_empty() and _surface_gpu != null:
+		var floats := _surface_gpu.heights_collect(_heights_handle)
+		_heights_handle = {}
+		var done := _heights_body
+		_heights_body = null
+		if done != null and done.patch_publish_record.size() > 0:
+			if not floats.is_empty():
+				_displace(done, done.patch_publish_record, floats)
+			_finish_publish(done)
+	if not _heights_handle.is_empty() or _surface_gpu == null:
+		return
+	for body in bodies:
+		if body.surface_heights_waiting and body.patch_publish_record.size() > 0:
+			body.surface_heights_waiting = false
+			_start_heights(body)
+			if not _heights_handle.is_empty():
+				return
+
+
+## **Move the vertices by the field they were asked for** — radially by `(height − sea_level) · amplitude`, and
+## carry the two attributes the fragment shader reads: `UV` = `(height, facet footprint)`, `UV2` = the surface
+## slope. The datum copies (`sphere`, `ocean`, each deck) were captured before this and stay on the sphere.
+func _displace(body: StoichonSceneBody, record: Dictionary, floats: PackedFloat32Array) -> void:
+	var arrays: Array = record["arrays"]
+	var vertices: PackedVector3Array = arrays[0]
+	var count := vertices.size()
+	if count == 0 or floats.size() < count * 4:
+		return
+	var origin: Vector3 = record["origin"]
+	var radius := maxf(body.radius, 1.0)
+	var inverse := 1.0 / radius
+	var amplitude := body.surface_plan.amplitude
+	var sea := body.surface_sea_level
+	var footprints: PackedFloat32Array = record.get("footprints", PackedFloat32Array())
+	var uv := PackedVector2Array()
+	uv.resize(count)
+	var uv2 := PackedVector2Array()
+	uv2.resize(count)
+	for index in count:
+		var height := floats[index * 4]
+		var direction := (vertices[index] + origin) * inverse
+		vertices[index] = vertices[index] + direction * ((height - sea) * amplitude)
+		var edge := 1.0e-4
+		if index < footprints.size():
+			edge = footprints[index]
+		uv[index] = Vector2(height, edge)
+		uv2[index] = Vector2(floats[index * 4 + 1], floats[index * 4 + 2])
+	arrays[0] = vertices
+	arrays.append(uv)
+	arrays.append(uv2)
 
 func _capture_decks(body: StoichonSceneBody) -> Array:
 	var list: Array = []
@@ -519,6 +671,8 @@ func await_builds(bodies: Array[StoichonSceneBody], rounds: int = 8) -> void:
 				OS.delay_usec(100)
 			if body.patch_task != -1:
 				waiting = true
+			if body.surface_heights_waiting or body.patch_publish_record.size() > 0:
+				waiting = true
 			# **And an irregular body's extraction**, for the same reason a walk is drained here: a pool task still
 			# running after teardown holds the object it writes into, and this project has already paid for that
 			# with a segfault at exit.
@@ -528,6 +682,7 @@ func await_builds(bodies: Array[StoichonSceneBody], rounds: int = 8) -> void:
 				waiting = true
 			StoichonIrregularBody.poll(body)
 		poll_walks(bodies)
+		poll_heights(bodies)
 		poll_patch_builds(bodies)
 		triangles = count_drawn_triangles(bodies)
 		if not waiting:

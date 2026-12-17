@@ -215,6 +215,20 @@ var patch_task_origin := Vector3.ZERO
 ## **This body's vertex lattice**, kept between walks so a merge is a memcpy of index blocks rather than a rebuild.
 ## Owned here because the slots are per body; see `StoichonPatches.Lattice`.
 var lattice := StoichonPatches.Lattice.new()
+## **The surface field's derived parameters**, or null for a body with no ground (a star, a gas giant, a rock).
+## Built once at scene build from the derivation — `StoichonSurfaceField.plan` — and read by the heights stage
+## (the displacement) and the material alike, so the triangles and the shader cannot describe two planets.
+var surface_plan: StoichonSurfaceField.Plan
+## **Sea level, in field units**: the percentile of the measured distribution the liquid fraction names. The datum
+## the vertices are displaced from — a vertex at this value does not move.
+var surface_sea_level := 0.0
+## The measured quantile table of the field's own distribution — the band edges and the ramp ends come from it.
+var surface_quantiles := PackedFloat32Array()
+## **The vertex footprints the last build produced**, parallel to `patch_arrays`'s vertices: each vertex's facet
+## edge in radians, the band limit its height is evaluated at. Written on the worker beside the arrays.
+var patch_arrays_footprints := PackedFloat32Array()
+## Whether this body's publish is waiting for the shared heights dispatch (one in flight, scene-wide).
+var surface_heights_waiting := false
 ## **The walk in flight, and the numbers it was asked with.** The selection is the expensive half of a frame and it is
 ## pure arithmetic over immutable data, so it runs on a pool thread; these three fields are the whole handshake.
 var patch_walk_task := -1

@@ -817,6 +817,10 @@ static func lines_of(chunks: Array, radius := 1.0, origin := Vector3.ZERO) -> Ar
 ## **Non-indexed on purpose.** Every triangle already carries its own three vertices, so an index array
 ## would be the identity range — and building that for sixty thousand triangles in GDScript is the very
 ## cost chunking exists to remove.
+##
+## The optional entries past the index array are assigned by TYPE: a colour (the debug tint), and the surface's
+## two UVs — `UV` = `(height, facet footprint)`, `UV2` = the surface slope (`body_surface.gdshader`). A deck and
+## the wireframe carry neither and are unaffected.
 static func mesh_from(arrays: Array) -> ArrayMesh:
 	# **An empty selection is "nothing to draw", not an empty surface.** `add_surface_from_arrays` with no
 	# vertices is an error from the rendering server (`array_len == 0`), logged every frame it is asked —
@@ -827,14 +831,81 @@ static func mesh_from(arrays: Array) -> ArrayMesh:
 	surface.resize(Mesh.ARRAY_MAX)
 	surface[Mesh.ARRAY_VERTEX] = arrays[0]
 	# **`[1]` is the index array**, and it is what turns the sharing into fewer uploaded bytes rather than nicer
-	# bookkeeping. A colour, when the tint asked for one, is `[2]`. **No normals**: see `_chunk_arrays_for`.
+	# bookkeeping. **No normals**: the surface normal is the direction (or the slope, for the ground) — see
+	# `_chunk_arrays_for`.
 	if arrays.size() > 1:
 		surface[Mesh.ARRAY_INDEX] = arrays[1]
-	if arrays.size() > 2:
-		surface[Mesh.ARRAY_COLOR] = arrays[2]
+	var next_uv := 0
+	for index in range(2, arrays.size()):
+		var extra: Variant = arrays[index]
+		if extra is PackedColorArray:
+			surface[Mesh.ARRAY_COLOR] = extra
+		elif extra is PackedVector2Array:
+			if next_uv == 0:
+				surface[Mesh.ARRAY_TEX_UV] = extra
+			next_uv += 1
+			if next_uv == 2:
+				surface[Mesh.ARRAY_TEX_UV2] = extra
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, surface)
 	return mesh
+
+
+## **Each vertex's facet footprint**, parallel to `lattice.points`: the smallest angular edge of any triangle the
+## vertex belongs to.
+##
+## This is the band limit the vertex's height is evaluated at (`Surface Plan` B10). A vertex sampled at a finer
+## footprint than its own facets is a random draw that changes whenever the walk rebuilds — the vertices jump
+## around as the camera turns — so the footprint is the facet's edge and nothing else. A point shared by chunks
+## of different depths takes the finest, which is the only choice that is fine enough for both.
+static func footprints_of(chunks: Array, lattice: Lattice) -> PackedFloat32Array:
+	var result := PackedFloat32Array()
+	result.resize(lattice.points.size())
+	result.fill(1.0)
+	for chunk in chunks:
+		var key := "%d/%s" % [int(chunk[0]), String(chunk[1])]
+		var block: PackedInt32Array = lattice.blocks.get(key, PackedInt32Array())
+		if block.is_empty():
+			continue
+		var edge := ROOT_EDGE / float(1 << (int(chunk[2]) + CHUNK_SUBDIVISIONS))
+		for slot in block:
+			if edge < result[slot]:
+				result[slot] = edge
+	return result
+
+
+## The same, for an array that has no lattice slots (a tinted build, which merges by dictionary): every edge of
+## every triangle, in metres on the unit sphere. Slower, and only the debug tint pays it.
+static func footprints_from_geometry(
+	vertices: PackedVector3Array, indices: PackedInt32Array, radius: float, lines := false
+) -> PackedFloat32Array:
+	var result := PackedFloat32Array()
+	result.resize(vertices.size())
+	result.fill(1.0)
+	if radius <= 0.0:
+		return result
+	var inv := 1.0 / radius
+	if lines:
+		# The wireframe's index array is edge pairs rather than triangles.
+		for index in range(0, indices.size() - 1, 2):
+			var a := indices[index]
+			var b := indices[index + 1]
+			var edge := (vertices[a] - vertices[b]).length() * inv
+			if edge < result[a]:
+				result[a] = edge
+			if edge < result[b]:
+				result[b] = edge
+		return result
+	for index in range(0, indices.size() - 2, 3):
+		for corner in 3:
+			var a := indices[index + corner]
+			var b := indices[index + (corner + 1) % 3]
+			var edge := (vertices[a] - vertices[b]).length() * inv
+			if edge < result[a]:
+				result[a] = edge
+			if edge < result[b]:
+				result[b] = edge
+	return result
 
 
 static func lines_mesh_from(arrays: Array) -> ArrayMesh:

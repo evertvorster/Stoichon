@@ -27,8 +27,7 @@ func run(h, root: Node) -> void:
 	var earth := scene.body_by_id("planet:earth")
 	var luna := scene.body_by_id("moon:luna")
 
-	_test_surface_is_derived(h, earth, luna)
-	_test_the_ground_is_the_bare_sphere(h, earth)
+	_test_the_surface_is_the_field(h, earth, luna, scene)
 	_test_a_body_without_a_surface_has_no_field(h, scene)
 	_test_the_frame_holds_every_radiance_it_is_given(h)
 	_test_the_star_is_a_source(h, scene)
@@ -48,16 +47,6 @@ func run(h, root: Node) -> void:
 
 	scene.container.free()
 
-
-## **The ground is the bare sphere with its derived albedo** — the surface implementation was stripped on
-## 2026-12-17 for a rewrite from scratch, so what is pinned here is what is left: no field, no map, no ramp,
-## and the geometric normal from the vertex stage. The vault's `Surface Plan` is the brief for what returns.
-func _test_the_ground_is_the_bare_sphere(h, earth: StoichonSceneBody) -> void:
-	var code := FileAccess.get_file_as_string("res://addons/stoichon/render/body_surface.gdshader")
-	h.check(code.contains("NORMAL = normalize(VERTEX + patch_origin)"),
-		"the normal is the direction from the body's centre, set in the vertex stage")
-	for gone in ["surface_height", "height_map", "surface_detail", "colour_ramp", "relief_exaggeration"]:
-		h.check(not code.contains(gone), "and no %s — the surface shader is stripped" % gone)
 
 ## **The background is the real sky, and it must not become the light.**
 ##
@@ -157,27 +146,107 @@ func _test_the_star_is_a_source(h, scene: StoichonSystemScene) -> void:
 		"with the Sun's colour: warm white (%.3f, %.3f, %.3f)" % [color.r, color.g, color.b])
 
 
-func _test_surface_is_derived(h, earth: StoichonSceneBody, luna: StoichonSceneBody) -> void:
+## **The ground is the field, wired to the derivation** — one GLSL field (`surface_field.gdshaderinc`) that
+## the vertex heights and the fragment shader both compile, and a plan of derived numbers handed to the
+## material. What is pinned here is the wiring and the derivation; that the field itself looks like a planet
+## is the flight's verdict.
+func _test_the_surface_is_the_field(
+	h, earth: StoichonSceneBody, luna: StoichonSceneBody, scene: StoichonSystemScene
+) -> void:
 	var material: ShaderMaterial = earth.mesh.material_override
 	h.check(material != null and material.shader != null, "the surface carries a shader material")
 	if material == null:
 		return
-	# **The bare sphere draws the derived albedo.** `base_color` is the body's own `color_of` derivation; a
-	# constant grey in its place would be the old Lambertian back by the side door.
 	h.check(material.get_shader_parameter("base_color") == earth.color,
-		"the ground's colour is the body's derived albedo, not a constant")
+		"the flat view's colour is the body's derived albedo, not a constant")
 	h.check_near(float(material.get_shader_parameter("land_roughness")), StoichonBodyRenderer.SURFACE_ROUGHNESS,
 		"with the land's own roughness", 1.0e-6)
 	h.check_near(float(material.get_shader_parameter("land_specular")), StoichonBodyRenderer.SURFACE_SPECULAR,
 		"and its specular", 1.0e-6)
-	# **And nothing of the stripped surface**: no map, no ramp, no field plan.
-	for absent in ["height_map", "colour_ramp", "planet_radius", "field_seed", "relief_exaggeration"]:
-		h.check(material.get_shader_parameter(absent) == null,
-			"and no %s — the surface implementation is stripped" % absent)
+	h.check_near(float(material.get_shader_parameter("planet_radius")), earth.radius,
+		"and the body's radius for its own occlusion", 1.0e-6)
+
+	# **The plan** — every number derived, published as the struct the shader reads.
+	var plan := earth.surface_plan
+	h.check(plan != null, "Earth has a surface plan")
+	if plan == null:
+		return
+	h.check(int(material.get_shader_parameter("field_seed")) == plan.seed
+		and plan.seed == StoichonSurfaceField.seed_for("planet:earth"),
+		"the field's seed comes from the body's own id")
+	h.check_near(float(material.get_shader_parameter("field_radius")), earth.radius,
+		"the field's radius is the body's", 1.0e-3)
+	h.check_near(float(material.get_shader_parameter("field_amplitude")),
+		earth.radius * StoichonSurfaceField.RELIEF_FRACTION,
+		"the relief amplitude is the derived fraction of the radius", 1.0)
+	h.check_near(float(material.get_shader_parameter("field_finest")),
+		StoichonSurfaceField.FINEST_METRES / earth.radius,
+		"and the field's floor is the float32 direction's own precision", 1.0e-12)
+	var pressure := earth.content.atmosphere.surface_pressure
+	h.check_near(float(material.get_shader_parameter("field_wear")),
+		StoichonSurfaceModel.weathering(pressure),
+		"the ground's weathering is the air's own law", 1.0e-6)
+	h.check_near(float(material.get_shader_parameter("field_crater_density")),
+		StoichonSurfaceModel.crater_density(scene.content.age),
+		"the crater density is the system's age", 1.0e-6)
+	var wear := float(material.get_shader_parameter("field_wear"))
+	var floor_m := float(material.get_shader_parameter("field_crater_floor"))
+	h.check_near(floor_m, wear * StoichonSurfaceField.CRATER_MAX_RADIUS * earth.radius,
+		"the crater floor is linear in wear — Earth is fully weathered", 1.0)
+	h.check(wear > 0.99 and floor_m > earth.radius * 0.2,
+		"so a fully weathered body keeps no craters at all (floor %.0f km)" % (floor_m / 1000.0))
+	h.check_near(float(material.get_shader_parameter("field_channel")), 1.0,
+		"a liquid surface can hold channels", 1.0e-6)
+
+	# **The datum and the ramp**: sea level is a *value* inside the measured range, and the bands are textures.
+	var low := float(material.get_shader_parameter("ramp_min"))
+	var high := float(material.get_shader_parameter("ramp_max"))
+	var level := float(material.get_shader_parameter("sea_level"))
+	h.check(low < high, "the colour ramp spans a measured range (%.3f .. %.3f)" % [low, high])
+	h.check(level > low and level < high, "and the sea level sits inside it")
+	h.check(material.get_shader_parameter("colour_ramp") is Texture2D, "the colour ramp is a texture")
+	h.check(material.get_shader_parameter("shading_ramp") is Texture2D, "and so is the shading ramp")
+	h.check(earth.surface_quantiles.size() == StoichonQuantiles.QUANTILES,
+		"with a %d-entry quantile table measured off the field" % earth.surface_quantiles.size())
+	var table := StoichonMaterialTable.engine_table()
+	var star := scene.star()
+	var luminosity := StoichonStarModel.luminosity(star.content)
+	var distance := earth.position.distance_to(star.position)
+	h.check_near(level, StoichonQuantiles.value_at(earth.surface_quantiles,
+		StoichonSurfaceModel.sea_level_percentile(earth.content, table, luminosity, distance)),
+		"sea level is the liquid fraction's percentile of that table", 1.0e-6)
+	if DisplayServer.get_name() == "headless":
+		# **No device, no measurement** — the nominal table, pinned so the fallback cannot drift.
+		h.check_near(low, -1.0, "headless the ramp spans the nominal table", 1.0e-9)
+		h.check_near(high, 1.0, "headless the ramp spans the nominal table", 1.0e-9)
+
+	# **An airless body gets its own plan**: no weathering, no wear floor, no channels.
 	var luna_material: ShaderMaterial = luna.mesh.material_override
 	h.check(luna_material != null and luna_material.get_shader_parameter("base_color") == luna.color,
 		"an airless body gets its own derived colour, not Earth's")
+	h.check_near(float(luna_material.get_shader_parameter("field_wear")), 0.0,
+		"an airless body's ground is not weathered", 1.0e-9)
+	h.check_near(float(luna_material.get_shader_parameter("field_crater_floor")), 0.0,
+		"and nothing raises its crater floor", 1.0e-9)
+	h.check_near(float(luna_material.get_shader_parameter("field_channel")), 0.0,
+		"and it has no liquid for channels", 1.0e-9)
 
+	# **A gas giant has no ground**: no plan, no field uniforms.
+	var saturn := scene.body_by_id("planet:saturn")
+	if saturn != null:
+		h.check(saturn.surface_plan == null, "a gas giant has no surface plan")
+		var giant := saturn.mesh.material_override as ShaderMaterial
+		h.check(giant != null and giant.get_shader_parameter("field_seed") == null,
+			"and its material is handed no field")
+
+	# **The shader derives nothing and reads the one field**: the include is there, the height is the vertex's
+	# plus the detail, and no look knob survives.
+	var code := FileAccess.get_file_as_string("res://addons/stoichon/render/body_surface.gdshader")
+	h.check(code.contains("surface_field.gdshaderinc") and code.contains("surface_detail("),
+		"the surface shader includes the one field and evaluates its detail per pixel")
+	h.check(code.contains("UV.x + detail"), "the height is the vertex's plus the detail")
+	h.check(not code.contains("relief_exaggeration"), "and there is no exaggeration knob")
+	h.check(not code.contains("height_map"), "and no height map: the geometry carries the height")
 
 
 ## The sky: that the shader's inputs are the derivation's, and that the derivation agrees with

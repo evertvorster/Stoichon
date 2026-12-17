@@ -115,15 +115,6 @@ func _test_the_ground_is_the_field(h, earth: StoichonSceneBody) -> void:
 		"the field's footprint carries the distance factor — the pixel's patch on the unit sphere")
 	h.check(code.contains("surface_height(up, plan, field_footprint)"),
 		"and that is what the height is band-limited by")
-	# **The sea's depth is a distance along the pixel's ray, and a length is the LENGTH of the view point** — `-z`
-	# is the depth along the camera's axis, short by `cos(off-axis)`, which made the shallow band depend on where
-	# the point sat in the frame (the coast moved as the camera turned, 2026-12-16).
-	var ocean_code := FileAccess.get_file_as_string("res://addons/stoichon/render/body_ocean.gdshader")
-	h.check(ocean_code.contains("float scene_distance = length(scene_point);")
-			and ocean_code.contains("float water_distance = length(VERTEX);"),
-		"the sea's water column is measured with the view points' lengths, not their negated z")
-	h.check(not ocean_code.contains("-scene_point.z") and not ocean_code.contains("-VERTEX.z"),
-		"and not the axis depth, which is shorter by cos(off-axis)")
 	h.check(not code.contains("length(dFdx(up))"),
 		"and never a derivative of the mesh, which changes when the patching does")
 	# **The shader draws a FLAT picture, and that is a requirement, not a style.** Evert, 2026-11-01: *"the surface

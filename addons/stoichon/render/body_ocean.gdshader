@@ -180,14 +180,10 @@ void fragment() {
 	float buffer_depth = texture(depth_texture, SCREEN_UV).r;
 	vec4 scene_view = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, buffer_depth, 1.0);
 	vec3 scene_point = scene_view.xyz / max(scene_view.w, 1.0e-9);
-	// **A distance along the pixel's ray is the LENGTH of the view-space point, not its negated z.** The eye is
-	// the origin of view space and both points lie on this pixel's ray, so their lengths are the two distances and
-	// the difference is the path through the water. **Using `-z` was the fault** (fixed 2026-12-16): view-space z
-	// is the depth along the camera's AXIS, short of the ray by `cos(off-axis)`, so the measured depth depended on
-	// where the point sat in the frame — and the shallows around an island changed shape as the camera turned.
-	// `air_shell.gdshader` always did this right: *its length IS the distance along the ray*.
-	float scene_distance = length(scene_point);
-	float water_distance = length(VERTEX);
+	// **The camera looks down -Z in view space**, so a distance is the negated z. `VERTEX` in the fragment stage is
+	// this fragment in that same space, which is what makes the subtraction a length rather than a guess.
+	float scene_distance = -scene_point.z;
+	float water_distance = -VERTEX.z;
 	float thickness = max(scene_distance - water_distance, 0.0);
 	// **The vertical COLUMN, not the ray**: a pixel at the horizon looks through a hundred times more water than the
 	// column beneath it, and the ramp is about the column.

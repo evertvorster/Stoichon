@@ -98,19 +98,6 @@ uniform float pixel_angle = 0.0012966806;
 // vegetation and ice.
 uniform float land_roughness : hint_range(0.0, 1.0) = 0.9;
 
-// **A very slight grain, only where the eye is close enough to see the surface rather than the field.** Evert,
-// 2026-11-01: *"some very slight noise when I am very near the texture, it looks a bit too clean."*
-//
-// It is a dither and not a detail term: the field's own octaves fade by the ANGULAR footprint, which does not shrink
-// as the camera descends — so up close the ground is as smooth as it is from orbit, and the last thing with any
-// variation in it was deleted with the raster. This puts a fraction of a percent back, keyed on `FRAGCOORD` so it
-// is a per-pixel dither rather than a feature that would crawl, and it fades out with altitude so it can never
-// become texture.
-//
-// **Five times weaker and spread out after the flight of 2026-12-16**: the grain was ±2.5 % of albedo and switched on only
-// between 300 m and 50 m — *"so strong that it obliterates all structure ... both far too strong and localized"*.
-// Now ±0.5 % at the ground (`0.01`) and it comes in gradually from 3 km rather than in one altitude band.
-uniform float ground_grain : hint_range(0.0, 0.2) = 0.01;
 uniform float land_specular : hint_range(0.0, 1.0) = 0.15;
 
 // **The map's own tilt ceiling**, and it is NOT `relief_max_tilt` — see the clamp below. 0.35 is about 19°:
@@ -295,18 +282,11 @@ void fragment() {
 		// **The reflectance, kept**, because `ALBEDO` stops being one: the air's transmittance is multiplied into it further
 		// down (its hue there, its brightness in `AO`). The moon's light below is a radiance and multiplies a *reflectance*.
 		vec3 ground_albedo = ALBEDO;
-
-		// **The grain, faded in by how close the eye is.** The altitude is the camera's, in metres — the fragment's
-		// own direction is a unit vector, so its distance from the eye is the eye's radius less one, times the
-		// planet's. Keyed on `FRAGCOORD` so it is a per-pixel dither rather than a feature that would crawl.
-		// **Over 3 km, not 250 m** (the flight, 2026-12-16): a band that thin switched the grain on like a
-		// curtain, and ±2.5 % at full strength was too strong to read the ground through.
-		float eye_altitude_m = (length(body_eye_local) - 1.0) * planet_radius;
-		float grain_fade = 1.0 - smoothstep(100.0, 3000.0, eye_altitude_m);
-		if (ground_grain > 0.0 && grain_fade > 0.001) {
-			float grain_noise = fract(52.9829189 * fract(0.06711056 * FRAGCOORD.x + 0.00583715 * FRAGCOORD.y));
-			ALBEDO *= 1.0 + ground_grain * grain_fade * (grain_noise - 0.5);
-		}
+		// **No near-field grain** — removed 2026-12-17. It was a screen-space dither added on request in 2026-11-01
+		// ("some very slight noise when I am very near the texture") and it never read as slight: too strong, then
+		// localized, then still a hard edge where it applied and did not. In its place the field's own detail is
+		// what the close eye sees.
+		//
 		// **The light has crossed the air before it got here**, and that is per channel: blue first, then green,
 		// then red — which is what makes a ridge near the terminator orange rather than white.
 		//

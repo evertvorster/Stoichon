@@ -76,7 +76,7 @@ func run(h, root: Node) -> void:
 ## raster is sampled at all.
 func _test_the_ground_is_the_field(h, earth: StoichonSceneBody) -> void:
 	var code := FileAccess.get_file_as_string("res://addons/stoichon/render/body_surface.gdshader")
-	h.check(code.contains("surface_height(up, plan, footprint_angle)"),
+	h.check(code.contains("surface_height(up, plan, field_footprint)"),
 		"the height is the field, evaluated at the resolution the pixel can resolve")
 	# **The plan lives in its OWN include, beside the field** — the ocean evaluates the same field to find the
 	# waterline, so a copy of the parameters in a second shader is the drift this project keeps paying for. One home,
@@ -105,8 +105,18 @@ func _test_the_ground_is_the_field(h, earth: StoichonSceneBody) -> void:
 	# does, so re-selecting the patches moved it at a fixed pixel — and with it the octave count, the height, the
 	# colour ramp's index and the relief normal. That is a texture that moves while the geometry does not, which is
 	# what the ground did when flown towards. It is `pixel_angle / cos tilt` now, from the view alone.
-	h.check(code.contains("pixel_angle / max(dot(up, eye_direction)"),
-		"the footprint is analytic: the pixel's angle over the view cosine")
+	# **The field's own footprint carries the distance from the eye** — the pixel's patch ON THE UNIT SPHERE is
+	# `pixel_angle · length(body_eye_local - up) / cos(tilt)`. Without the distance term the near ground was
+	# band-limited 370-17,000× too coarsely (no close detail — "dissolve into a flat field at the camera") and the
+	# limb pinned at the 0.02 clamp (the flat far ground). `footprint_angle` stays the pixel's angle at the eye.
+	h.check(code.contains("float field_footprint = pixel_angle * length(body_eye_local - up) / max(dot(up, eye_direction), 0.02);"),
+		"the field's footprint is the pixel's patch on the unit sphere — pixel angle times the distance to the eye over the view cosine")
+	h.check(code.contains("surface_height(up, plan, field_footprint)"),
+		"and that is what the height is band-limited by")
+	h.check(code.contains("float footprint_angle = pixel_angle / max(dot(up, eye_direction), 0.02);"),
+		"with the pixel's angle at the eye kept for the star's penumbra")
+	h.check(code.contains("vec3 up = normalize(unit_position);"),
+		"the direction is renormalised in the fragment — the varying is unit only at the vertices")
 	h.check(not code.contains("length(dFdx(up))"),
 		"and never a derivative of the mesh, which changes when the patching does")
 	# **The shader draws a FLAT picture, and that is a requirement, not a style.** Evert, 2026-11-01: *"the surface
@@ -116,20 +126,15 @@ func _test_the_ground_is_the_field(h, earth: StoichonSceneBody) -> void:
 	# normal tilted by the field's gradient (`relief_exaggeration`), which was relief the geometry did not have.
 	h.check(not code.contains("VERTEX +="),
 		"the vertex stage moves no height into the position, because the geometry carries it")
-	# **The tilt is BACK (2026-11-01), deliberately, and bounded.** Evert: *"I liked that shading trick, we can put
-	# some of that back in."* With the shape in the mesh it is an exaggeration of relief that exists rather than a
-	# substitute for relief that does not — so what is pinned is no longer its absence but the two faults the first
-	# version had:
-	h.check(code.contains("uniform float relief_exaggeration"),
-		"the normal may lean by a look number, as an exaggeration of the geometry's own relief")
-	# **ONE sampling of the field.** The first version took its gradient from a second evaluation at an octave count
-	# that stepped with the pixel footprint, and the shading jumped in rings. The height computed for the colour is
-	# the only one the tilt may differentiate.
+	# **The relief tilt is GONE — removed for good 2026-12-17.** It was re-enabled in 2026-11-01 as
+	# `relief_exaggeration`, and with the craters in the field the gradient is dominated by sub-pixel crater walls:
+	# the lean clamp saturates and the normal ends up tilted 19° in a noise direction. The relief is the geometry's.
+	for gone in [
+		"relief_exaggeration", "MAP_MAX_TILT", "dFdx(height)", "dFdy(height)", "vec3 n = up;",
+	]:
+		h.check(not code.contains(gone), "the normal is the geometric one — no %s" % gone)
 	h.check(code.count("surface_height(") == 1,
-		"and it differentiates the height already computed, not a second evaluation that steps in rings (%d call)"
-			% code.count("surface_height("))
-	h.check(code.contains("MAP_MAX_TILT / lean"),
-		"with the lean clamped, so a slope steeper than the map's ceiling cannot tip the normal")
+		"one sampling of the field per pixel (%d call)" % code.count("surface_height("))
 	# **AND THE BAND-LIMITED SUM'S DIVISOR CARRIES THE FADE.** `surface_ridged3_banded` is *normalised*, so a weight
 	# that ignored the fade made the normalised height a discontinuous function of the pixel's footprint: while an
 	# octave tapered out its contribution shrank but its weight did not, so the height sagged, and when the fade
@@ -147,18 +152,8 @@ func _test_the_ground_is_the_field(h, earth: StoichonSceneBody) -> void:
 		"and not the bare amplitude, which renormalised every octave that was fading out")
 	h.check(code.contains("NORMAL = unit_position"),
 		"which is set in `vertex()` from the direction, because the mesh carries no normal array")
-	# **AND THE RELIEF SOLVE STAYS IN ONE FRAME.** `NORMAL` in `fragment()` is VIEW space while `dFdx(up)` and
-	# `dFdx(height)` are BODY space, so a tangent basis built from `NORMAL` made every dot product in the 2x2 solve a
-	# mix of two frames — a meaningless scalar, whose signed determinant crosses zero on a curve of the screen as the
-	# camera TURNS, flipping the reconstructed gradient and inverting the shading on one side of it. Evert, 2026-11-03:
-	# *"the texture is the same, the rendered shadow seems to invert direction after the effect"*, with the angle
-	# alone changed. The basis is `up`, and the leaned normal is rotated into view space once, at the end.
-	h.check(code.contains("vec3 n = up;"),
-		"the relief basis is the body-space direction, not the view-space `NORMAL`")
 	h.check(not code.contains("vec3 n = NORMAL;"),
-		"and never `NORMAL`, which would mix the two frames in every term of the solve")
-	h.check(code.contains("mat3(VIEW_MATRIX * MODEL_MATRIX) * normalize(n - relief_exaggeration * gradient)"),
-		"with the leaned normal rotated into view space once, where the light loop reads it")
+		"and no tangent basis at all, so the view-space `NORMAL` is never mixed with body-space derivatives")
 	# **Absences, each one a mechanism that existed only to work around a raster.**
 	for gone in [
 		"height_map", "tile_map", "tile_count", "height_smooth(", "banded_detail(",

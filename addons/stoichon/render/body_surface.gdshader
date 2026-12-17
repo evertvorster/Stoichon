@@ -52,11 +52,12 @@ render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 // did not exist yet, and both are now the mesh's business: a vertex's height is translated into its POSITION on the
 // CPU, so the silhouette is the terrain's and the light falls on the real slope.
 //
-// The one thing that made this look like a ball with hills on it was `relief_exaggeration`, which tilted the normal by
-// the field's own gradient. Evert, 2026-11-01: *"the surface shader here is still trying to do that fake height thing.
+// The one thing that made this look like a ball with hills on it was a normal tilted by the field's own gradient
+// (a normal tilted by the height's gradient). Evert, 2026-11-01: *"the surface shader here is still trying to do that fake height thing.
 // ... A few commits it was just producing a flat texture, with some colors applied to it. That flat texture is what we
-// are after."* With real geometry a tilted normal counts the mountain twice, and without it the picture is honest
-// about what is drawn.
+// are after."* With real geometry a tilted normal counts the mountain twice. The tilt was put back once as an
+// exaggeration and removed for good on 2026-12-17 — the normal is the geometric one, and nothing here differentiates
+// the height.
 //
 // The colour ramp: **1-D, indexed by field value over [-1, 1]**, built from the derived bands and the
 // measured quantiles. Clamped, because a value past either end is a coast or a peak and not a wrap.
@@ -100,28 +101,6 @@ uniform float land_roughness : hint_range(0.0, 1.0) = 0.9;
 
 uniform float land_specular : hint_range(0.0, 1.0) = 0.15;
 
-// **The map's own tilt ceiling**, and it is NOT `relief_max_tilt` — see the clamp below. 0.35 is about 19°:
-// steeper than real terrain at a 19 km sampling scale. **It bounds the lean; it never was the guard against
-// the dark side** — the star's own occlusion is (`star_transmission.gdshaderinc`), because only light that
-// reaches a point can be invented by its normal.
-const float MAP_MAX_TILT = 0.35;
-
-// **How hard the light is told about hills the geometry does not carry.** Evert, 2026-11-01: *"I liked that shading
-// trick, we can put some of that back in."* With a displaced mesh the shape is real, so this is no longer standing in
-// for absent geometry — it is an *exaggeration* of the shape that is there, and it has to stay small enough that the
-// mountain is not counted twice. **1.0 since 2026-11-01**: at 2.0 Evert flew it and asked for *"about half"* — it
-// leans the normal by at most `atan(MAP_MAX_TILT)` ~ 19 degrees.
-//
-// **Two things the first version did that this one must not**, both recorded where it was deleted:
-//
-// 1. it took the gradient from a SECOND evaluation of the height at an octave count that stepped with the pixel
-//    footprint, so the shading jumped in rings around the sub-camera point — *"little black triangles in rings"*.
-//    Here the gradient is of the height already computed for the colour: one sampling, one octave set, nothing to
-//    step.
-// 2. it tilted by `max(height - sea_level, 0)`, which is C0 but not C1 — the slope at a coastline is enormous, the
-//    normal tips past vertical, and the shore drew as a black ring. The field itself is smooth, so the tilt uses the
-//    field and the coastline has no kink to fall into.
-uniform float relief_exaggeration : hint_range(0.0, 6.0) = 1.0;
 
 // Model space, and **on this lattice it is METRES, not a unit sphere**: a vertex is measured from an origin near the
 // eye, so a point's direction from the body's centre is `VERTEX + patch_origin` — which is why the normal is derived
@@ -196,23 +175,22 @@ void fragment() {
 		ROUGHNESS = land_roughness;
 		SPECULAR = land_specular;
 	} else {
-		vec3 up = unit_position;
-		// **The angle one pixel spans on THIS surface, and it is the ONE currency resolution is measured in here**: the
-		// field's own octaves are faded by it, and the star's transmission is filtered by it.
-		//
-		//     footprint = pixel_angle / cos(tilt),   tilt from the surface point to the EYE
-		//
-		// **Not taken from `dFdx(up)`**, which measures the same quantity but only as faithfully as the mesh does: a
-		// derivative of an interpolated varying depends on the TRIANGULATION, so re-selecting the patches changes it
-		// at a fixed pixel — and with it the octave count, the height, the colour ramp's index and the relief normal.
-		// That is a texture that moves while the geometry does not, which is what the ground was doing when flown
-		// towards. `body_eye_local` is the eye in the body's own frame, so this is one normalize and one dot, and it
-		// is the same foreshortening the patch walk's apparent-size limit now holds constant.
-		//
-		// **The floor is the silhouette's**: at the limb a pixel covers thousands of times the surface it does under
-		// the eye, and the honest answer there is a coarse footprint — but not an unbounded one.
+		// **Renormalised here, not only at the vertex**: `unit_position` is an interpolated varying and is unit
+		// only where it was set. The field is a function of a unit DIRECTION, so a vector a shade short in the
+		// middle of a triangle rescales every noise coordinate there.
+		vec3 up = normalize(unit_position);
 		vec3 eye_direction = normalize(body_eye_local - up);
+		// **The angle one pixel spans ON THE UNIT SPHERE** — the field's own currency, since the field is a
+		// function of direction. A pixel of `pixel_angle` at the eye covers, at a point `d` body radii away
+		// (`length(body_eye_local - up)`), a patch of the sphere `pixel_angle · d / cos(tilt)` radians across.
+		//
+		// **`footprint_angle` is the pixel's angle AT THE EYE** — what the star's penumbra is filtered by, and the
+		// sea's waves measure their metres from. It is not a direction-space quantity and the field must not be
+		// band-limited by it: without the distance factor the near ground was band-limited at 1.3e-3 rad (the
+		// crater detail gone — the "flat field at the camera") and the limb at the 0.02 clamp, 50x that, cut the
+		// far ground to nothing.
 		float footprint_angle = pixel_angle / max(dot(up, eye_direction), 0.02);
+		float field_footprint = pixel_angle * length(body_eye_local - up) / max(dot(up, eye_direction), 0.02);
 
 		// ===== THE GROUND, AS ITS OWN FUNCTION ====================================================
 		//
@@ -231,50 +209,14 @@ void fragment() {
 		// aliases. That is also what makes this affordable: the work follows what is *resolvable*, and a distant
 		// body has almost no pixels to spend it on.
 		SurfacePlan plan = surface_plan();
-		float height = surface_height(up, plan, footprint_angle);
+		float height = surface_height(up, plan, field_footprint);
 
-		// ===== THE RELIEF, LEANING THE LIGHT =====================================================
-		//
-		// **The gradient of the height already in hand**, projected onto the tangent plane and taken off the normal.
-		// `dFdx(up)` and `dFdy(up)` are the screen-space steps across the sphere, so a 2x2 solve turns the height's
-		// screen derivatives into a gradient *on the surface* — no tangent attribute, and no second sampling of the
-		// field. Length-clamped, because a slope steeper than `MAP_MAX_TILT` is one the geometry is already showing.
-		if (relief_exaggeration > 0.0) {
-			// **The tangent basis is `up`, the BODY-space direction, and it was `NORMAL` until 2026-11-03.**
-			// `NORMAL` inside `fragment()` is in VIEW space — this file says so two hundred lines up — while
-			// `dFdx(up)` and `dFdx(height)` are body space. So every dot product below was between two vectors
-			// in DIFFERENT FRAMES: a meaningless scalar that moves only when the camera's orientation does.
-			// `det` is a signed quantity built from those scalars, so it crosses zero on a curve of the screen
-			// as the camera turns, and the reconstructed gradient blows up and FLIPS across it.
-			//
-			// Evert, 2026-11-03, and it is a perfect description of that: *"Keeping stationary, and just
-			// adjusting the camera angle, there is a line that sweeps through the images that seems to invert
-			// the shadow direction… The texture is the same, the rendered shadow seems to invert direction
-			// after the effect."* The texture is the same because `ALBEDO` never sees this; the shading inverts
-			// because `NORMAL` does. Seen on Luna, where grey ground leaves shading as the only signal.
-			vec3 n = up;
-			vec3 t1 = normalize(cross(n, abs(n.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
-			vec3 t2 = cross(n, t1);
-			vec3 dux = dFdx(up);
-			vec3 duy = dFdy(up);
-			float a = dot(dux, t1);
-			float b = dot(dux, t2);
-			float c = dot(duy, t1);
-			float d = dot(duy, t2);
-			float det = a * d - b * c;
-			if (abs(det) > 1.0e-12) {
-				float dhx = dFdx(height);
-				float dhy = dFdy(height);
-				vec3 gradient = ((d * dhx - b * dhy) / det) * t1 + ((a * dhy - c * dhx) / det) * t2;
-				float lean = length(gradient);
-				if (lean > MAP_MAX_TILT) {
-					gradient *= MAP_MAX_TILT / lean;
-				}
-				// **Body space -> view space, once, at the end** — the same transform the sea does for its wave
-				// normal, and the only reason the solve above can stay in one frame throughout.
-				NORMAL = normalize(mat3(VIEW_MATRIX * MODEL_MATRIX) * normalize(n - relief_exaggeration * gradient));
-			}
-		}
+		// **No normal tilt.** The relief is the geometry's — the vertex positions — and this shader draws a flat
+		// picture coloured by the field. A tilt from the height's screen derivative was tried, re-enabled as an exaggeration,
+		// and removed for good 2026-12-17: with the craters in the field the gradient is dominated by sub-pixel
+		// walls, the lean clamp saturates, and the normal ends up tilted ~19° in a noise direction — and it was
+		// a second mechanism for a relief that the mesh already carries. The whole 2x2 solve and its four screen
+		// derivatives are gone with it.
 
 		// The colour, from the ramp the derivation built, indexed by the field's own value.
 		float ramp_position = clamp(height * 0.5 + 0.5, 0.0, 1.0);
@@ -346,25 +288,21 @@ void fragment() {
 		// used to fake by leaning the normal at the field's own gradient is now in the vertex POSITIONS, translated on
 		// the CPU, so the light here falls on the slope that was actually drawn.
 		//
-		// **THE FIELD'S SLOPE AS A NORMAL WAS TRIED, FLOWN AND REVERTED** (2026-11-01, `fab2dbd` -> `15df4d8`). It is
-		// the obvious idea — the analytic normal of the surface the mesh samples, continuous where the mesh is not — and
-		// it failed for two reasons that are both IN THE FIELD, not in the solve, so a better solve will not rescue it:
+		// **THE FIELD'S SLOPE AS A NORMAL WAS TRIED TWICE AND REMOVED TWICE** (2026-11-01, and again 2026-12-17). It
+		// is the obvious idea — the analytic normal of the surface the mesh samples, continuous where the mesh is
+		// not — and it failed for reasons that are IN THE FIELD, not in the solve, so a better solve will not rescue
+		// it:
 		//
-		// 1. **The octave count steps with the pixel footprint**, so the height's derivative jumps in *rings* around the
-		//    sub-camera point and the shading steps with it. Flown as "little black triangles in rings".
-		// 2. **`max(height - sea_level, 0)` is C0 but not C1** — a liquid is a LEVEL, so the field has a kink at exactly
-		//    the coastline, the sharpest thing on the whole surface. The slope there is enormous, the normal tips past
-		//    vertical, and the coast draws as a black ring.
+		// 1. **The octave count steps with the pixel footprint**, so the height's derivative jumps in *rings* around
+		//    the sub-camera point and the shading steps with it. Flown as "little black triangles in rings".
+		// 2. **`max(height - sea_level, 0)` is C0 but not C1** — a liquid is a LEVEL, so the field has a kink at
+		//    exactly the coastline, the sharpest thing on the whole surface.
+		// 3. With the craters in the field, the gradient is dominated by sub-pixel crater walls: the lean clamp
+		//    saturates and the normal is tilted a full 19° in a noise direction.
 		//
-		// **And it did not make the ground look smoother at any altitude**, which is the finding that matters more: the
-		// harshness was never the shading. A facet's edge is visible because of its SILHOUETTE and its neighbours, and no
-		// normal can hide that. If the ground needs to look smoother it needs smaller facets — `lod.error_budget` — not a
-		// cleverer normal.
-		//
-		// Deleted with it (2026-11-01): the 2x2 tangent-basis solve on `dFdx`/`dFdy` of the height, the
-		// `field_amplitude / planet_radius` slope conversion, `relief_exaggeration` and its `relief_max_tilt` clamp.
-		// All four existed only to make a smooth sphere read as three-dimensional, and a mountain counted twice is a
-		// crumpled paper mountain.
+		// **And it did not make the ground look smoother at any altitude**, which is the finding that matters more:
+		// the harshness was never the shading. A facet's edge is visible because of its SILHOUETTE and its
+		// neighbours, and no normal can hide that.
 
 		// **The debug tint**, the one place it can change the picture.
 		ALBEDO *= mix(vec3(1.0), patch_tint, tint_amount);

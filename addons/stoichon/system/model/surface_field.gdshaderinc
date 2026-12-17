@@ -92,22 +92,11 @@ const int SURFACE_PLATES = 14;
 const float SURFACE_GOLDEN_ANGLE = 2.3999632297286535;
 
 
-// **A plate's centre: a Fibonacci lattice, turned by the body's own phase.**
+// **The plates are a Fibonacci lattice on the sphere, turned by the body's own phase** — `surface_plates`
+// below walks it with an incremental golden-angle rotation. A lattice rather than a hash, deliberately: it is
+// exactly the same arithmetic everywhere and needs no buffer to carry it. What it gives up in irregularity the
+// domain warp restores (the distance test is made from the warped direction).
 //
-// A lattice rather than a hash, deliberately: it is *exactly* the same arithmetic in GDScript and in GLSL
-// (no integer mixing to agree on, which is where a cross-language invariant usually breaks), and it needs
-// no buffer to carry it — which matters because the fragment shader will want this field too, and a
-// fragment shader cannot read the compute kernel's `shared` memory. What the lattice gives up in
-// irregularity, the domain warp below restores: the distance test is made from the **warped** direction, so
-// the cells come out irregular while the centres stay put.
-vec3 surface_plate_centre(int index, float phase) {
-	float z = 1.0 - (2.0 * float(index) + 1.0) / float(SURFACE_PLATES);
-	float ring = sqrt(max(1.0 - z * z, 0.0));
-	float angle = float(index) * SURFACE_GOLDEN_ANGLE + phase;
-	return vec3(ring * cos(angle), z, ring * sin(angle));
-}
-
-
 // **Whether a plate stands or sags**, on -1..1 — the bimodality itself.
 //
 // **Two populations, and the asymmetry is what keeps them from being a coin.** A field with as many plates standing
@@ -147,9 +136,17 @@ void surface_plates(vec3 q, float phase, float belt_width, out float level, out 
 	float nearest = 2.0;
 	float second = 2.0;
 	int nearest_index = 0;
+	// **The golden-angle turn is a rotation, so cos/sin advance by it instead of being evaluated 14 times** —
+	// two trig calls at the start and fourteen multiplies after, the same lattice to within a rounding.
+	float c = cos(phase);
+	float s = sin(phase);
+	float cg = cos(SURFACE_GOLDEN_ANGLE);
+	float sg = sin(SURFACE_GOLDEN_ANGLE);
 	for (int index = 0; index < SURFACE_PLATES; index++) {
+		float z = 1.0 - (2.0 * float(index) + 1.0) / float(SURFACE_PLATES);
+		float ring = sqrt(max(1.0 - z * z, 0.0));
 		// `1 - dot` is a monotone stand-in for the angle: 0 at the centre, 2 at the antipode.
-		float distance = 1.0 - dot(q, surface_plate_centre(index, phase));
+		float distance = 1.0 - dot(q, vec3(ring * c, z, ring * s));
 		if (distance < nearest) {
 			second = nearest;
 			nearest = distance;
@@ -157,6 +154,9 @@ void surface_plates(vec3 q, float phase, float belt_width, out float level, out 
 		} else if (distance < second) {
 			second = distance;
 		}
+		float next_c = c * cg - s * sg;
+		s = s * cg + c * sg;
+		c = next_c;
 	}
 	level = surface_plate_level(nearest_index, phase);
 	// The gap between the nearest two centres is zero *on* the boundary and grows inward, so it is the
@@ -291,6 +291,10 @@ int surface_crater_hash(int seed, ivec3 cell) {
 // the largest floor there while `wear` is 18 %). A crater whose radius is below a pixel is dropped, and one
 // near it fades in smoothly, so nothing pops while the eye closes.
 float surface_craters(vec3 unit, int seed, float wear, float cover, float floor_radius, float footprint) {
+	// A body with no crater record — an unknown age, or a plan with the density at zero — pays nothing.
+	if (cover <= 0.0) {
+		return 0.0;
+	}
 	float depth_scale = 1.0 - 0.75 * wear;
 	float rim_width = CRATER_RIM_WIDTH * (1.0 + 3.0 * wear);
 	float rim_scale = CRATER_RIM_HEIGHT * (1.0 - 0.8 * wear);

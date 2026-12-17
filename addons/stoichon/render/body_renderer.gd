@@ -48,10 +48,6 @@ const SURFACE_SPECULAR := 0.15
 ## simply lit by what is above it.
 const DECK_SHADOW_FLOOR := 0.45
 
-## Texels in the colour ramp. **256 along the height axis** is finer than any band edge needs (a band edge
-## interpolates the measured quantiles, so it is not quantised by this), and it is one row: the ramp is a
-## lookup table, not a texture.
-const RAMP_WIDTH := 256
 ## lux/sr into the engine's units, which is what turns a radiance into something a shader can be handed.
 ##
 ## **It is the same number as `sky_stars.gdshader`'s `UNIT_LUX_PER_SR`** — 100000 / pi — and that is not
@@ -200,10 +196,10 @@ static func add_point(parent: Node3D, body_name: String) -> MeshInstance3D:
 ##
 ## **A star is a source and everything else is a reflector**, so the choice is by kind rather than by
 ## anything a shader could work out for itself.
-static func material_for(body: StoichonSceneBody, ramp: ImageTexture) -> Material:
+static func material_for(body: StoichonSceneBody) -> Material:
 	if body.content != null and body.content.kind == StoichonSystemBody.Kind.STAR:
 		return star_material(body)
-	return surface_material(body, ramp)
+	return surface_material(body)
 
 
 ## The colour a **point of light** is drawn with: the body's own radiance, tinted by the body's own
@@ -303,52 +299,6 @@ static func star_material(body: StoichonSceneBody) -> ShaderMaterial:
 	return material
 
 
-## **The colour ramp: the derived bands, indexed by field value.**
-##
-## The bands are authored as *area fractions* and the shader needs a *colour for a height*, so the bridge is
-## the baked field's own distribution: each band edge's percentile is turned into a field value through the
-## measured quantiles, and the ramp is filled between them. **This is the derivation-to-picture link**, and it
-## is one place: the bands' colours are already normalised to their own albedos, so nothing here decides a
-## colour, only where it starts.
-##
-## `fallback` is what a body with **no bands at all** is filled with — a gas giant, whose visible surface is its
-## deck, keeps the derived colour it was already drawn in rather than going grey.
-static func surface_ramp(
-	bands: Array, quantiles: PackedFloat32Array, fallback: Color
-) -> ImageTexture:
-	return ImageTexture.create_from_image(ramp_image(bands, quantiles, fallback))
-
-
-## The ramp as an **`Image`** — the part worth testing, since a texture needs a renderer and the arithmetic
-## does not.
-static func ramp_image(
-	bands: Array, quantiles: PackedFloat32Array, fallback: Color
-) -> Image:
-	var image := Image.create_empty(RAMP_WIDTH, 1, false, Image.FORMAT_RGBA8)
-	var edges: Array = []
-	for band in bands:
-		edges.append([
-			StoichonSurfaceDistribution.value_at(quantiles, float(band["from"])),
-			StoichonSurfaceDistribution.value_at(quantiles, float(band["to"])),
-			band["color"],
-		])
-	for index in RAMP_WIDTH:
-		var value := lerpf(-1.0, 1.0, float(index) / float(RAMP_WIDTH - 1))
-		image.set_pixel(index, 0, _band_colour(edges, value, fallback))
-	return image
-
-
-## The band a field value falls in, or the nearest one past either end — a sea below the lowest band and a
-## peak above the highest are still the sea and that peak.
-static func _band_colour(edges: Array, value: float, fallback: Color) -> Color:
-	if edges.is_empty():
-		return fallback
-	for edge in edges:
-		if value <= float(edge[1]):
-			return edge[2]
-	return edges[edges.size() - 1][2]
-
-
 ## **Does this body draw a reference sphere?** — the predicate [[Stoichon/Levels of Detail|Levels of Detail]] §4
 ## states as a table, and the question is about *drawing a sphere*, not about having "ground": a gas giant has no
 ## surface register because its datum is a reference **pressure**, and a star's photosphere is drawn by its own
@@ -361,78 +311,16 @@ static func draws_reference_sphere(content: StoichonSystemBody) -> bool:
 	return content != null and content.surface != null
 
 
-## The surface material: **a height field, a colour ramp and a sea.**
+## The surface material: **the body's derived albedo on the bare sphere.**
 ##
-## Everything it is given is derived: the ramp from `StoichonSurfaceModel.bands()` and the *measured* quantiles, and
-## the field's own plan — the shader evaluates `surface_height` itself, so there is no map to publish, no ladder to
-## keep in step and no sea level to hand over with the heights it belongs to.
-static func surface_material(
-	body: StoichonSceneBody, ramp: ImageTexture
-) -> ShaderMaterial:
+## The height field, the colour ramp, the air and the relief were stripped on 2026-12-17 (the vault's
+## `Surface Plan` is the brief for the rewrite); what is left is what `flat` mode always drew.
+static func surface_material(body: StoichonSceneBody) -> ShaderMaterial:
 	var material := ShaderMaterial.new()
 	material.shader = SURFACE_SHADER
-	material.set_shader_parameter("colour_ramp", ramp)
-	material.set_shader_parameter("planet_radius", body.radius)
-	# **The plan the scene built**, not a second one: it carries the body's own air numbers, and the
-	# measurement that made the ramp was taken from this same object (`StoichonSurfaceDistribution.prepare`).
-	# A caller with no plan falls back to the body-only plan — the airless, un-aged body with no craters.
-	var plan: StoichonSurfaceField.Plan = body.surface_plan
-	if plan == null:
-		plan = StoichonSurfaceField.plan(body.id, body.radius)
-	# **The field's own numbers, and now the WHOLE plan** — the shader evaluates the field itself, so every number the
-	# bake compiles has to reach it or the two are different fields. Only the fields `surface_height` reads are here;
-	# a number in the struct that nothing reads would be a number nothing draws.
-	material.set_shader_parameter("field_seed", plan.seed)
-	material.set_shader_parameter("field_amplitude", plan.amplitude)
-	material.set_shader_parameter("field_continent_frequency", plan.continent_frequency)
-	material.set_shader_parameter("field_continent_octaves", plan.continent_octaves)
-	material.set_shader_parameter("field_continent_share", plan.continent_share)
-	material.set_shader_parameter("field_continent_bounding", plan.continent_bounding)
-	material.set_shader_parameter("field_ridge_frequency", plan.ridge_frequency)
-	material.set_shader_parameter("field_ridge_octaves", plan.ridge_octaves)
-	material.set_shader_parameter("field_ridge_strength", plan.ridge_strength)
-	material.set_shader_parameter("field_warp_frequency", plan.warp_frequency)
-	material.set_shader_parameter("field_warp_octaves", plan.warp_octaves)
-	material.set_shader_parameter("field_warp_strength", plan.warp_strength)
-	material.set_shader_parameter("field_warp_bounding", plan.warp_bounding)
-	material.set_shader_parameter("field_region_frequency", plan.region_frequency)
-	material.set_shader_parameter("field_region_octaves", plan.region_octaves)
-	material.set_shader_parameter("field_region_share", plan.region_share)
-	material.set_shader_parameter("field_region_bounding", plan.region_bounding)
-	material.set_shader_parameter("field_plate_bias_share", plan.plate_bias_share)
-	material.set_shader_parameter("field_belt_width", plan.belt_width)
-	material.set_shader_parameter("field_plate_phase", plan.plate_phase)
-	material.set_shader_parameter("field_mottle_plain_gain", plan.mottle_plain_gain)
-	material.set_shader_parameter("field_wear", plan.wear)
-	material.set_shader_parameter("field_crater_density", plan.crater_density)
-	material.set_shader_parameter("field_crater_floor", plan.crater_floor)
-	material.set_shader_parameter("field_channel", plan.channel)
-	material.set_shader_parameter("field_gain", plan.gain)
-	material.set_shader_parameter("field_lacunarity", plan.lacunarity)
+	material.set_shader_parameter("base_color", body.color)
 	material.set_shader_parameter("land_roughness", SURFACE_ROUGHNESS)
 	material.set_shader_parameter("land_specular", SURFACE_SPECULAR)
-	material.set_shader_parameter("base_color", body.color)
-	# **The debug tint starts off, published rather than left to the shader's default**: `get_shader_parameter` returns
-	# null for a parameter nobody wrote, so a material that missed its publish would report "no tint" as missing and read
-	# as an unset knob. `StoichonScenePatches.publish_surface_flags` writes it when the setting moves.
-	material.set_shader_parameter("tint_amount", 0.0)
-	# **No deck above to begin with**: `deck_tau = 0` makes the shadow path a uniform branch, which is the
-	# honest state of every body without a cloud layer. `apply_deck_shadow()` is the one writer.
-	material.set_shader_parameter("deck_tau", 0.0)
-	material.set_shader_parameter("deck_height", 0.0)
-	material.set_shader_parameter("deck_threshold", 1.0)
-	# **Floor 1.0 means no shadow**, which is what a material with no deck above it should say — the gate is
-	# `deck_tau > 0`, and this makes the arithmetic agree with it rather than relying on the gate alone.
-	material.set_shader_parameter("deck_shadow_floor", 1.0)
-	# **`flat` is the platform's own mode and not a second material**: the fragment short-circuits to the derived albedo
-	# before it reads a texture, so `flat` costs no map and no ladder. Published beside the tint for the same reason.
-	# **A body with no surface content gets the interior sphere and nothing else.** The mesh still exists — the
-	# decks are drawn on copies of it — so this is not about geometry: it is the field, which a gas giant has no use
-	# for and which had been painting terrain (and, since the vertex translation, *displacing* it) on a ball that
-	# is really the top of an atmosphere.
-	var has_surface := body.content != null and body.content.surface != null
-	material.set_shader_parameter("has_surface", 1.0 if has_surface else 0.0)
-	material.set_shader_parameter("flat_mode", 0.0)
 	return material
 
 

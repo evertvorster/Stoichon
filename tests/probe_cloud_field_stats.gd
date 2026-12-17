@@ -73,14 +73,14 @@ func _report(name: String, morphology: StoichonCloudModel.Morphology) -> void:
 	for value in values:
 		if value >= threshold:
 			covered += 1
-	var quantiles := StoichonSurfaceDistribution.quantiles_of(image)
+	var quantiles := StoichonQuantiles.quantiles_of(image)
 	print("%-11s %6.3f  %.3f  %.3f  %.3f  %.3f  %8.5f %7.3f  %7.3f" % [
 		name,
 		float(covered) / float(values.size()),
-		StoichonSurfaceDistribution.value_at(quantiles, 0.1),
-		StoichonSurfaceDistribution.value_at(quantiles, 0.5),
-		StoichonSurfaceDistribution.value_at(quantiles, 0.9),
-		StoichonSurfaceDistribution.value_at(quantiles, 1.0),
+		StoichonQuantiles.value_at(quantiles, 0.1),
+		StoichonQuantiles.value_at(quantiles, 0.5),
+		StoichonQuantiles.value_at(quantiles, 0.9),
+		StoichonQuantiles.value_at(quantiles, 1.0),
 		_variogram(values, 16),
 		_variogram_slope(values),
 		_anisotropy(values),

@@ -285,8 +285,7 @@ func _test_the_planetshine(h, sol: StoichonSolarSystem, root: Node) -> void:
 	var lens := FileAccess.get_file_as_string("res://addons/stoichon/render/star_transmission.gdshaderinc")
 	h.check(lens.contains("vec3 planetshine_radiance(") and lens.contains("star_transmission(up, planetshine_direction"),
 		"the moon's light has one home, with the moon's own horizon and its own air in it")
-	for path in ["res://addons/stoichon/atmosphere/body_deck.gdshader",
-			"res://addons/stoichon/render/body_surface.gdshader"]:
+	for path in ["res://addons/stoichon/atmosphere/body_deck.gdshader"]:
 		h.check(FileAccess.get_file_as_string(path).contains("planetshine_radiance("),
 			"%s spends it, from that one place" % String(path).get_file())
 

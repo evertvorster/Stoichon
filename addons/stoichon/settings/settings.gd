@@ -167,22 +167,12 @@ const REGISTRY := {
 	# `render.cloud_decks`, which already owns them in every mode.
 	"render.wireframe_sphere": {"default": true, "scope": Scope.PLAYER, "tab": "troubleshooting"},
 	"render.wireframe_surface": {"default": true, "scope": Scope.PLAYER, "tab": "troubleshooting"},
-	# **The vertices carry the terrain.** On, the surface's points move radially by their own height either side of the
-	# datum — normalised about it and scaled separately up (`amplitude`) and down (`depth_amplitude`), so land rises through
-	# the decks and basins fall to an ocean floor — the field asked at each point's own direction on the device
-	# (`StoichonSurfaceGpu.heights`), so there is no raster and no second implementation of the field. **Off by default
-	# while it is proven**: it is one switch so both pictures can be flown in one session. Evert, 2026-11-01, on where
-	# the heights come from: *"Lets try 1."* — the dispatch, not a texture.
-	#
-	# **It creates no vertices and refines nothing**, and the walk's answer does not depend on it.
-	"render.surface_translation": {"default": false, "scope": Scope.PLAYER, "tab": "troubleshooting"},
 	# --- **the testing platform's three modes**, and each answers a different question. `flat` is the workhorse: the
-	# silhouette and the topology with nothing over them — the body's derived albedo and not one texture read, which is
-	# what the ground drew before it had a surface stack. `wireframe` shows the subdivision itself. **`rendered` is the
-	# real surface**: the land is the FIELD ITSELF, evaluated per pixel at the resolution the pixel can resolve and
-	# coloured from the derived ramp — there is no map, no tile and no ladder, because the raster was deleted on
-	# 2026-10-28 and the field is what replaced it. All three are the same mesh and the same material; the mode is a
-	# uniform, plus a line material for the wireframe, never a second geometry.
+	# silhouette and the topology with nothing over them — the body's derived albedo and not one texture read.
+	# `wireframe` shows the subdivision itself. **`rendered` is the real surface** — and since the surface
+	# implementation was stripped on 2026-12-17 it draws the same bare sphere as `flat` until the rewrite lands
+	# (the vault's `Surface Plan` is the brief). All three are the same mesh and the same material; the mode is a
+	# line material for the wireframe, never a second geometry.
 	"render.mode": {"default": "flat", "scope": Scope.PLAYER, "choices": ["wireframe", "flat", "rendered"],
 		"tab": "troubleshooting"},
 	# **Tint each patch by its chunk's depth**, so the tree is legible at a glance: where it refines, where it stops, and

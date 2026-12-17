@@ -38,12 +38,6 @@ var mesh_material: Material
 var sphere: MeshInstance3D
 ## The lines the worker built for it: empty until a build lands, and cleared when they are published.
 var sphere_arrays: Array = []
-## **The body's surface field plan, derived once**, and the datum a translated vertex measures from.
-##
-## Both exist because the geometry needs what the shader already had: `plan.amplitude` is how many metres a field unit
-## is, and `sea_level` is the level the land stands from. Keeping them on the body rather than re-deriving them at the
-## translation means the shader and the mesh cannot be given two different datums.
-var surface_plan: StoichonSurfaceField.Plan
 ## **A body drawn by [StoichonIrregularBody] instead of by the planet path**, because its own gravity never rounded
 ## it. Set once, at build, and never cleared: it is what keeps `update_lod` from asking for a patch walk for a body
 ## whose mesh is generated and final. There is no second place that has to ask the question.
@@ -79,14 +73,6 @@ var irregular_arrays: Array = []
 ## Nothing writes it yet — mining is not built — but the generator takes it now, because a signature that grows a
 ## parameter later is a rewrite of every caller on the day the feature lands.
 var removals: Array = []
-var sea_level := 0.0
-## **The field's measured extremes for this body** — `quantiles[0]` and `quantiles[last]`, which are NOT ±1: the
-## shares are summed and the warp pushes past the normaliser, so Earth measures **-1.139 to +1.516**. The translation
-## normalises about the datum by these spans, so they are what makes "the highest ground stands `amplitude` metres up"
-## true; dividing by the nominal ±1 put the peaks at 35 km on Earth (2026-11-02). The field's own floor for bodies with
-## no measurement, which is the barren case where nothing below the datum exists anyway.
-var field_min := -1.0
-var field_max := 1.0
 ## **The sea**, when the body has a liquid on it: a node wearing the GROUND's own mesh at ratio 1.0, because the sea's
 ## surface IS the sphere the ground is displaced from. Empty arrays mean the walk has not published yet.
 var ocean: MeshInstance3D
@@ -214,22 +200,10 @@ var patch_arrays_origin := Vector3.ZERO
 ## re-requested until the next walk fired.
 var patch_arrays_chunks: Array = []
 var patch_arrays_wireframe := false
-## **The heights kernel's input, prepared on the worker that built the arrays.** A direction per vertex
-## (`(vertex + patch_arrays_origin).normalized()`) and those directions packed as the kernel's float32
-## `vec4` triples — 5 ms of the main thread's frame at 52 000 vertices, and a pure function of data the
-## build task already has. Empty when the body has no surface plan. See `StoichonScenePatches._prepare_heights`.
-var patch_directions := PackedVector3Array()
-var patch_input := PackedByteArray()
-## **A publish waiting on the device, then on its vertices being moved.** Three stages, one per field:
-## the heights request id, the arrays waiting for it, and the pool task that offsets them. A publish is a
-## frame or two behind the build by design — the mesh it replaces is still drawn meanwhile.
-var patch_height_request := -1
-var patch_height_frame := 0
 ## **One publish, captured**: `{arrays, lines, chunks, origin, ocean, ocean_origin, interior,
 ## interior_origin, sphere, decks}`. Taken when the build lands, because a build that follows writes every
 ## field this publish would otherwise read — and a publish now spans two frames.
 var patch_publish_record: Dictionary = {}
-var patch_offset_task := -1
 ## Triangles the mesh currently on the node holds. **Zero until the first build lands**, which is why a
 ## body draws nothing for its first frame or two rather than stalling the frame that asked for it.
 var patch_triangles := 0
@@ -273,11 +247,6 @@ var sky_top: float = 0.0
 ## every frame.
 var air := {}
 
-## **The fraction of this body's surface that is under water**, from
-## `StoichonSurfaceModel.sea_level_percentile()` — derived once at build, because it is asked for every frame
-## and it walks the greenhouse to get there. The surface shader's `sea_level` is this percentile *resolved
-## through the map's measured quantiles*, which is the map cache's business.
-var surface_ocean_fraction: float = 0.0
 
 
 

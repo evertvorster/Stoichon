@@ -3,8 +3,8 @@ extends RefCounted
 ## **The patch pipeline: the walk, the rebuild, and the publish.** One machine, one file — which triangles a
 ## body wears, how they become arrays, and how those arrays land on its mesh.
 ##
-## **What it owns:** the selection handshake, the pool tasks that select and merge, the heights device and the
-## offset that reads it, and the tree's own counts (`triangles`, `chunks`, `deepest`). **What it does not own:**
+## **What it owns:** the selection handshake, the pool tasks that select and merge, and the tree's own counts
+## (`triangles`, `chunks`, `deepest`). **What it does not own:**
 ## the bodies, their nodes, or when any of this runs — `StoichonSystemScene.update_lod` decides that once a frame
 ## and hands the body list in. The bodies are passed rather than stored, so there is no reference back into the
 ## scene and no `RefCounted` cycle to leak.
@@ -17,16 +17,6 @@ extends RefCounted
 ## rebuild and a publish are three halves of one handshake per body, and what survives a frame is with the thing
 ## it describes.
 
-## **The scene's own device for the field's heights**, opened on the first rebuild that needs it and closed by
-## [method close]. Separate from the surface bake's device because their lifetimes differ: a bake happens once per
-## body at build and that device is closed straight after, where a translation happens on every walk for the whole
-## session. One device must not be freed while the other still wants it.
-var _heights_gpu: StoichonSurfaceGpu
-## **Whether the heights have ever come back empty, so the reason is said once.** A translation that cannot get heights
-## draws the whole ground on the datum, which is a perfectly plausible picture of a body with no terrain — so the one
-## thing that made the 2026-11-01 kernel failure expensive was that it looked like a design choice. The failure is
-## silent in the draw path and loud only in the reason `StoichonSurfaceGpu.error()` already carries.
-var _translation_failed_reported := false
 ## Triangles in the geometry the last publish left in place — the instrument the plan's first trap names: if this
 ## does not move when a body's screen size does, the policy is not being consulted.
 var triangles := 0
@@ -36,53 +26,22 @@ var deepest := 0
 ## The tint in force, so the shader parameter is written when the setting moves and not every frame. Read by the
 ## walk gate in `StoichonSystemScene.update_lod`, which is why it is not private.
 var depth_tint := false
-## The `flat` mode in force, for the same reason as the tint: a uniform write per body per frame is pointless work.
-var _flat_shaded := true
 
 
-## **Whether this pipeline has let go of its device**, after which it must do nothing at all.
-##
-## **A drain can still run after `close()`, and that is not hypothetical**: `main.gd` closes the scene on the way
-## out, and the container's `tree_exiting` then drains the pool — so a body holding a height request reaches
-## `_heights_gpu.collect_heights()` on a device that is gone. That was `Invalid call. Nonexistent function
-## 'collect_heights' in base 'Nil'` on 2026-12-02, three thousand frames into a flight, followed by the exit
-## segfault the whole `close()` dance exists to prevent: the request never completed, so the publish never
-## finished, so a pool task and a mesh outlived the engine.
+## **Whether the scene has closed**, after which the polls must do nothing at all: `main.gd` closes the scene on
+## the way out, and the container's `tree_exiting` then drains the pool.
 var _closed := false
 
 
-## **Let go of the heights device.** A local `RenderingDevice` left alive for the process to destroy at teardown
-## segfaults on exit (exit 139), and this one lives the whole session — so it is the one most likely to be left
-## behind. Its own device, its own lifetime, which is why it is closed here and by nothing else.
 func close() -> void:
 	_closed = true
-	if _heights_gpu != null:
-		_heights_gpu.close()
-		_heights_gpu = null
 
 
-## **The debug tint and the `flat` mode, published only when one of them changes.** A uniform write per body per frame
-## would be affordable and pointless; a value cached at startup would stop the setting being hot, which is the project's
-## trap.
-func publish_surface_flags(bodies: Array[StoichonSceneBody], flat: bool) -> void:
-	var wanted := bool(StoichonSettings.get_value("render.depth_tint"))
-	if wanted == depth_tint and flat == _flat_shaded:
-		return
-	# **The tint's colour lives in the arrays**, so a change has to rebuild them — through the walk gate above, which
-	# compares `depth_tint`; `flat` is a uniform and only ever changes a branch in the fragment.
-	depth_tint = wanted
-	_flat_shaded = flat
-	for body in bodies:
-		var material := body.mesh_material as ShaderMaterial
-		if material == null:
-			continue
-		material.set_shader_parameter("tint_amount", 1.0 if wanted else 0.0)
-		material.set_shader_parameter("flat_mode", 1.0 if flat else 0.0)
-	# **The colour lives in the arrays now, so a tint change has to rebuild them — but through the walk gate, not from
-	# here.** Requesting a build in this function left a pool task holding the scene after teardown, which segfaults at
-	# exit (measured: 997 checks passed, then exit 139); the gate is drained by `await_patch_builds` on `tree_exiting`,
-	# so that is where a rebuild belongs — the gate below sees `depth_tint` differ from what the last walk recorded and
-	# opens by itself.
+## **Whether the debug tint is on**, which the walk gate compares: a change of the setting rebuilds the arrays so
+## the vertex colours carry it. The ground shader took no tint uniform after 2026-12-17's strip; the decks and the
+## wireframe still read the vertex colours.
+func publish_surface_flags(bodies: Array[StoichonSceneBody], _flat: bool) -> void:
+	depth_tint = bool(StoichonSettings.get_value("render.depth_tint"))
 
 
 ## **Ask for a walk, and let the pool do it.** The inputs are captured into the task's arguments rather than read off
@@ -129,16 +88,6 @@ func request_walk(
 ## shading quantity that the geometry does not wear.
 func cover_angle(body: StoichonSceneBody, distance: float) -> float:
 	var cover := StoichonPatches.cover_angle(distance, body.radius, body.radius)
-	# **And the BASINS**, which is the other half of why a selection can end in mid-air: a surface below the datum has a
-	# *wider* visible cap than the sphere it is drawn on, so the walk that stops at the datum's horizon leaves the edge
-	# of the ocean floor falling off into black. That is exactly what the 2026-11-01 flight saw at 142 m in wireframe,
-	# and the clamp that hid it has gone (2026-11-02) — this is the fix that lets the basins exist.
-	if body.surface_plan != null:
-		var deepest := (body.sea_level - body.field_min) * body.surface_plan.amplitude
-		if deepest > 1.0:
-			cover = maxf(cover, StoichonPatches.cover_angle(
-				distance, body.radius, body.radius - deepest
-			))
 	for deck in body.decks:
 		if deck.node == null or not deck.node.visible:
 			continue
@@ -258,7 +207,7 @@ func _build_patch_arrays(
 		else StoichonPatches.arrays_of(chunks, radius, origin, tinted, lattice)
 	)
 	if lines:
-		# **The datum lattice, untouched** — and the surface's copy of it, which `_apply_offsets` moves. **Deep**,
+		# **The datum lattice, untouched** — and the surface's copy of it. **Deep**,
 		# so the translation cannot write through: a `PackedVector3Array` is copy-on-write and would have survived
 		# anyway, but "it happens to be safe" is not the guarantee being offered.
 		body.sphere_arrays = base
@@ -295,40 +244,12 @@ func _build_patch_arrays(
 	# whole-mesh jump, seen in flight as a regular shudder at low altitude. Evert, 2026-10-30: *"there is a regular
 	# jump for the surface, which I am assuming is the publishing of the updated vertexes after a walk."* Exactly that.
 	body.patch_arrays_origin = origin
-	# **The heights kernel's input, prepared HERE** — 52 000 vertices measured 5 ms of the main thread's frame
-	# when the publish did it, and both inputs (the vertices and the origin) are already in this task's hands.
-	# A pure function of data, no node and no device, so it is legal on a worker.
-	_prepare_heights(body, base[0], origin)
 	# **The rest of what the publish must know about THESE arrays**, for the same reason as the origin above: the
 	# request members are overwritten by the next request even when it is deferred, so a build landing after one was
 	# drawn as a LINES mesh from solid arrays, given the wrong material, its triangle count divided by six instead of
 	# three, and judged against a selection it was never built for.
 	body.patch_arrays_chunks = chunks
 	body.patch_arrays_wireframe = lines
-
-
-## **A direction per vertex, and those directions packed for the heights kernel** — on the worker, because it is a
-## per-vertex loop over the same tens of thousands of points the mesh has.
-##
-## The direction is recovered from the vertex exactly as `_apply_offsets` and the draw shader do: a vertex is
-## metres from the lattice's own origin, so adding the origin back gives the offset from the body's centre, and a
-## double-precision normalise of a 6,371 km vector is exact enough for a direction.
-func _prepare_heights(body: StoichonSceneBody, vertices: PackedVector3Array, origin: Vector3) -> void:
-	if body.surface_plan == null or vertices.is_empty():
-		body.patch_directions = PackedVector3Array()
-		body.patch_input = PackedByteArray()
-		return
-	var directions := PackedVector3Array()
-	directions.resize(vertices.size())
-	for index in vertices.size():
-		directions[index] = (vertices[index] + origin).normalized()
-	# **The map's texel, as the footprint every vertex is band-limited by** — `surface_kernel` bakes the map at
-	# the same footprint, so the geometry carries the field the map holds and the two cannot disagree.
-	var footprints := PackedFloat32Array()
-	footprints.resize(vertices.size())
-	footprints.fill(StoichonSurfaceDistribution.map_footprint())
-	body.patch_directions = directions
-	body.patch_input = StoichonSurfaceGpu.pack_directions(directions, footprints)
 
 
 ## **Put a published mesh where its vertices were measured from — and tell the interpolator, or it glides.**
@@ -379,12 +300,10 @@ func poll_patch_builds(bodies: Array[StoichonSceneBody]) -> void:
 	for body in bodies:
 		if body.patch_task == -1:
 			continue
-		# **ONE publish in flight per body.** A publish spans frames, and everything it will draw is captured
-		# when its build lands — so a second build taken while one is in flight would overwrite that capture,
-		# and the first publish would either draw the newer arrays or lose the only copy of the sea's. The
-		# landed build simply waits in `patch_task`; it is already complete, and this poll revisits it.
-		if body.patch_publish_record.size() > 0 or body.patch_height_request != -1 \
-				or body.patch_offset_task != -1:
+		# **ONE publish in flight per body.** Everything a publish draws is captured when its build lands, so a
+		# second build taken while one is in flight would overwrite that capture. The landed build simply waits
+		# in `patch_task`; it is already complete, and this poll revisits it.
+		if body.patch_publish_record.size() > 0:
 			continue
 		if not WorkerThreadPool.is_task_completed(body.patch_task):
 			continue
@@ -405,10 +324,6 @@ func poll_patch_builds(bodies: Array[StoichonSceneBody]) -> void:
 			continue
 		if arrays.is_empty() or (arrays[0] as PackedVector3Array).is_empty():
 			continue
-		# **The publish is now three stages**, because the middle one waits on the GPU: the heights are
-		# dispatched here, collected a frame later, and the vertices are offset on the pool. See
-		# `_begin_publish` and `_poll_publishes` — the inline version cost 11-13 ms of the frame it landed on,
-		# of which `sync()` was 4-5 and the offset another 5-7.
 		_begin_publish(body, arrays, lines, published)
 
 
@@ -427,20 +342,6 @@ func poll_patch_builds(bodies: Array[StoichonSceneBody]) -> void:
 ## - **a barren body**: the liquid fraction is 0, so the datum is the field's own floor and every vertex is at or above
 ##   it — there is no basin branch to take, and nothing is flattened.
 ##
-## **A basin is only drawable because the walk's cap reaches it** — a surface BELOW the datum has a *wider* visible cap
-## than the sphere, which is what the 2026-11-01 flight found as a black band and what `_cover_angle` answers.
-##
-## **Pure, and it writes in place.** The offset is RADIAL, so a shared point cannot be moved two ways by two triangles —
-## there is one point and one direction.
-static func offset_vertices(
-	vertices: PackedVector3Array, directions: PackedVector3Array, heights: PackedFloat32Array,
-	sea_level: float, amplitude: float
-) -> void:
-	for index in vertices.size():
-		var metres := (heights[index] - sea_level) * amplitude
-		vertices[index] += directions[index] * metres
-
-
 func _publish_patch(body: StoichonSceneBody, record: Dictionary) -> void:
 	# **Everything this draws comes out of `record`, never off the body.** A publish now spans two frames, so a
 	# build can land in the middle of one — and every array here (`ocean_arrays`, `interior_arrays`,
@@ -546,18 +447,10 @@ func _publish_patch(body: StoichonSceneBody, record: Dictionary) -> void:
 		request_patch_build(body, lines)
 
 
-## **Stage one of a publish**: ask the device for this mesh's heights and remember what is waiting.
-##
-## The heights answer "how tall is the ground in each of these directions", so they are the mesh's last input
-## and they need the GPU. Waiting for them here is what made a publish cost 11-13 ms of the frame it landed
-## on, so the dispatch happens now and the data is collected a frame later (`_poll_publishes`) — the mesh being
-## replaced is still drawn meanwhile, which is the same trade the walk and the build already make.
-##
-## **With nothing to translate the publish is immediate**: a body with no surface plan, or the setting off.
+## **Stage one of a publish**: capture everything this publish will draw, now, and take it off the body.
+## Whatever follows — a build landing, another publish — writes these fields. One publish in flight per body is
+## enforced by `poll_patch_builds`, so this record is the only copy that matters.
 func _begin_publish(body: StoichonSceneBody, arrays: Array, lines: bool, published: Array) -> void:
-	# **Capture everything this publish will draw, now, and take it off the body.** Whatever follows — a build
-	# landing, another publish — writes these fields, and a publish now spans frames. One publish in flight per
-	# body is enforced by `_poll_patch_builds`, so this record is the only copy that matters.
 	var record := {
 		"arrays": arrays,
 		"lines": lines,
@@ -569,61 +462,13 @@ func _begin_publish(body: StoichonSceneBody, arrays: Array, lines: bool, publish
 		"interior_origin": body.interior_arrays_origin,
 		"sphere": body.sphere_arrays,
 		"decks": _capture_decks(body),
-		# **The heights input travels with the publish too**, because a build landing mid-publish would
-		# otherwise have it describing a different vertex set — or a different length, which is worse.
-		"directions": body.patch_directions,
-		"input": body.patch_input,
 	}
 	body.ocean_arrays = []
 	body.interior_arrays = []
 	body.sphere_arrays = []
-	body.patch_directions = PackedVector3Array()
-	body.patch_input = PackedByteArray()
 	body.patch_publish_record = record
+	_finish_publish(body)
 
-	if body.surface_plan == null or not bool(StoichonSettings.get_value("render.surface_translation")):
-		_finish_publish(body)
-		return
-	var vertices: PackedVector3Array = arrays[0]
-	if (record["directions"] as PackedVector3Array).size() != vertices.size():
-		# **The worker did not prepare these** — a plan that arrived after its arrays, or arrays that were
-		# replaced. Computing them here is the fallback, and it is allowed to be slow; they go into the
-		# record, because the body's fields have just been emptied and a newer build may fill them.
-		#
-		# **`record["origin"]`, not `body.patch_arrays_origin`** — a build that landed while this publish spans
-		# frames has already overwritten the body's copy, and these directions would then be prepared for a
-		# different vertex set than the one being published.
-		_prepare_heights(body, vertices, record["origin"] as Vector3)
-		record["directions"] = body.patch_directions
-		record["input"] = body.patch_input
-		body.patch_directions = PackedVector3Array()
-		body.patch_input = PackedByteArray()
-	if _heights_gpu == null:
-		_heights_gpu = StoichonSurfaceGpu.new()
-	if _heights_gpu.busy():
-		# **The device takes one dispatch at a time** (`submit` then `sync`, no overlap), so a publish waits its
-		# turn with the record captured. -2 is that state; `_poll_publishes` asks again every frame.
-		body.patch_height_request = -2
-		return
-	body.patch_height_request = _heights_gpu.dispatch_heights(
-		body.surface_plan,
-		record["input"] as PackedByteArray,
-		(record["directions"] as PackedVector3Array).size()
-	)
-	body.patch_height_frame = Engine.get_process_frames()
-	# **Behind `--debug`**: what this publish took hold of, so a flight can say which stage went wrong
-	# rather than which picture is missing. A publish is four stages now and they fail differently.
-	StoichonDebug.say("PUBLISH %s: %d verts, sea=%d, interior=%d, decks=%d, heights request=%d" % [
-		body.name, vertices.size(), (record["ocean"] as Array).size(),
-		(record["interior"] as Array).size(), (record["decks"] as Array).size(),
-		body.patch_height_request,
-	])
-	if body.patch_height_request < 0:
-		# No device: publish the datum, which is what the body drew before its relief existed.
-		_finish_publish(body)
-
-
-## Each deck's arrays and the origin they go with, taken out of the body so a later build cannot overwrite them.
 func _capture_decks(body: StoichonSceneBody) -> Array:
 	var list: Array = []
 	for deck in body.decks:
@@ -632,87 +477,6 @@ func _capture_decks(body: StoichonSceneBody) -> Array:
 		})
 		deck.arrays = []
 	return list
-
-
-## **Stages two and three**: collect a dispatch that has had a frame, hand the vertices to the pool to be moved,
-## and publish when that lands.
-##
-## `force` collects immediately instead of waiting a frame — for [method await_patch_builds], which a headless
-## test uses and which has no frames to give.
-func poll_publishes(bodies: Array[StoichonSceneBody], force := false) -> void:
-	if _closed:
-		return
-	for body in bodies:
-		if body.patch_offset_task != -1:
-			if not WorkerThreadPool.is_task_completed(body.patch_offset_task):
-				continue
-			WorkerThreadPool.wait_for_task_completion(body.patch_offset_task)
-			body.patch_offset_task = -1
-			_finish_publish(body)
-			continue
-		if body.patch_height_request == -2:
-			# Waiting for the device. Ask again; when it is free this becomes a real request this frame.
-			if _heights_gpu == null or _heights_gpu.busy():
-				continue
-			var waiting: Dictionary = body.patch_publish_record
-			body.patch_height_request = _heights_gpu.dispatch_heights(
-				body.surface_plan,
-				waiting["input"] as PackedByteArray,
-				(waiting["directions"] as PackedVector3Array).size()
-			)
-			body.patch_height_frame = Engine.get_process_frames()
-			if body.patch_height_request < 0:
-				_finish_publish(body)
-			continue
-		if body.patch_height_request < 0:
-			continue
-		if not force and Engine.get_process_frames() <= body.patch_height_frame:
-			continue
-		var heights := _heights_gpu.collect_heights(body.patch_height_request)
-		StoichonDebug.say("COLLECT %s: %d heights for %d directions" % [
-			body.name, heights.size(),
-			(body.patch_publish_record["directions"] as PackedVector3Array).size(),
-		])
-		body.patch_height_request = -1
-		if heights.size() != (body.patch_publish_record["directions"] as PackedVector3Array).size():
-			# **Say it, once.** No heights leaves the vertices on the datum and the ground draws as a smooth
-			# sphere — a picture that is not obviously wrong, which is why this went unnoticed for a day while
-			# the heights kernel did not compile. The reason is the device's own, and this is the only place it
-			# is said.
-			if not _translation_failed_reported:
-				_translation_failed_reported = true
-				print("TRANSLATE: %s has no heights, so its ground is drawn on the datum — %s" % [
-					body.name, _heights_gpu.error() if _heights_gpu != null else "no device"
-				])
-			_finish_publish(body)
-			continue
-		# **The two numbers the offsets need are read HERE, on the main thread.** `_apply_offsets` runs on a
-		# worker, and everything it is given must be a value: reading `body.sea_level` or the plan's `amplitude`
-		# there is a property read on an `Object` from another thread, which is the rule this file states for its
-		# two other workers and which this one broke.
-		var publish: Dictionary = body.patch_publish_record
-		body.patch_offset_task = WorkerThreadPool.add_task(
-			Callable(self, "_apply_offsets").bind(
-				publish["arrays"], publish["directions"] as PackedVector3Array, heights,
-				body.sea_level, body.surface_plan.amplitude
-			)
-		)
-
-
-## **Runs on a worker thread**: the ground's vertices, moved radially to their real heights. The arrays belong
-## to this publish alone (the build made them), so nothing else reads them while this runs.
-##
-## **Not one `Object` reaches this function.** Everything arrives as a value the caller read on the main thread:
-## `sea_level` and the plan's `amplitude` used to be read off `body` in here, and so did the publish record — both
-## are property reads on an `Object` from a worker thread, which is the rule this file states for its two other
-## workers. The arrays are this publish's own, made by the build and read by nobody else.
-func _apply_offsets(
-	arrays: Array, directions: PackedVector3Array, heights: PackedFloat32Array,
-	sea_level: float, amplitude: float
-) -> void:
-	var vertices: PackedVector3Array = arrays[0]
-	offset_vertices(vertices, directions, heights, sea_level, amplitude)
-	arrays[0] = vertices
 
 
 ## **The publish when the vertices are final**: the mesh, the transform, the decks, the sea and the wireframe.
@@ -754,16 +518,6 @@ func await_builds(bodies: Array[StoichonSceneBody], rounds: int = 8) -> void:
 			while body.patch_task != -1 and not WorkerThreadPool.is_task_completed(body.patch_task):
 				OS.delay_usec(100)
 			if body.patch_task != -1:
-				waiting = true
-			# **And a publish mid-flight**: a heights dispatch, and the pool task that offsets the vertices.
-			# `force` collects without waiting for a frame, because a headless test gives it none.
-			# **Bounded**, because a device that never frees — another body's dispatch, say — would otherwise
-			# spin here forever, and this runs at `tree_exiting`.
-			for _spin in 64:
-				if body.patch_height_request == -1 and body.patch_offset_task == -1:
-					break
-				poll_publishes(bodies, true)
-				OS.delay_usec(100)
 				waiting = true
 			# **And an irregular body's extraction**, for the same reason a walk is drained here: a pool task still
 			# running after teardown holds the object it writes into, and this project has already paid for that

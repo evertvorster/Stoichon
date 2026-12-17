@@ -52,8 +52,6 @@ var environment: Environment
 var star_sky: StoichonStarSky
 var celestial: StoichonCelestialDome
 var _framing: StoichonFraming
-## The baked surface maps, one cache for the whole system.
-var _distributions := StoichonSurfaceDistribution.new()
 ## **The patch pipeline** — the walk, the rebuild and the publish, and the numbers the tree's counts come from.
 ## One call in per frame and one report out; the bodies are handed to it rather than reached for. See
 ## `StoichonScenePatches` for why it is a file of its own.
@@ -203,10 +201,6 @@ func build(parent: Node) -> StoichonSystemScene:
 	_place_bodies()
 	for body in bodies:
 		_build_body(body)
-	# **Every map is baked, so let go of the device.** Nothing bakes during flight by design, and a local
-	# `RenderingDevice` alive for the length of a session is both the teardown segfault and the risk
-	# `StoichonSurfaceDistribution.prepare()` exists to remove.
-	_distributions.close()
 	# **The rings and the belts, and then their shadows** — after the lighting, because a shadow is cast by the
 	# star. One call in: the content, the bodies, the primary and the scene whose body lifecycle a ring rock joins.
 	rings.build(content, bodies, star(), self)
@@ -897,94 +891,11 @@ func _build_body(body: StoichonSceneBody) -> void:
 		StoichonIrregularBody.build(body.node, body, _materials())
 		return
 
-	# **The map is baked here, and here only** — `build()` runs inside `_ready`, so this is before the first frame
-	# and outside the frame loop. `StoichonSurfaceDistribution.prepare()` records what happens when it is moved into
-	# `_process`: the engine's RID pools are exhausted in a few minutes of flight, because a local
-	# `RenderingDevice`'s calls are render-thread-only and the device shares the driver with the frame's own.
-	#
-	# The ramp is then built from the *measured* quantiles, so the picture's band edges are the ones the map
-	# actually has. A body with no bands at all — a gas giant, whose visible surface is its deck — keeps its
-	# derived colour flat, which is what it was drawn in before.
+	# **The ground draws its derived albedo on the bare sphere.** The surface implementation — the field, the
+	# bake, the map, the ramp and the vertex translation — was stripped on 2026-12-17 for a rewrite from scratch;
+	# the vault's `Surface Plan` is the brief. What a body needs to exist here is its colour and its mesh.
 	var light := _light_at(body)
-	var materials := _materials()
-	var bands: Array = []
-	var entry: StoichonSurfaceDistribution.Entry = null
-	# **The field's plan, built once and before anything reads it.** The air's numbers come from the body's own
-	# derived state (`Surface — atmosphere effects` in the vault): wear from the surface pressure, the crater
-	# density from the system's age, and the smallest crater the air lets through from `p/g`. **The measurement
-	# below and the material both take this one object** — a second `plan()` call would be a second chance for
-	# the bake and the draw to be told different numbers.
-	var wear := 0.0
-	var crater_density := 0.0
-	var crater_floor := 0.0
-	var channel := 0.0
-	if body.content != null and body.content.surface != null:
-		var pressure := 0.0
-		if body.content.atmosphere != null:
-			pressure = body.content.atmosphere.surface_pressure
-		wear = StoichonSurfaceModel.weathering(pressure)
-		crater_density = StoichonSurfaceModel.crater_density(content.age)
-		crater_floor = StoichonSurfaceModel.impact_floor(
-			pressure, StoichonAtmosphereModel.surface_gravity(body.content)
-		)
-		# **The liquid verdict, and the canyon gate** — the body's own phase test, not a flag in content.
-		channel = StoichonSurfaceModel.channel_strength(body.content, materials, light.x, light.y)
-	body.surface_plan = StoichonSurfaceField.plan(
-		body.id, body.radius, wear, crater_density, crater_floor, channel
-	)
-	# **A body with no surface content has no field to displace.** The vertex sphere is still built, because the
-	# cloud decks are drawn on copies of it — but nothing moves it, and `amplitude` is the one scale both the
-	# translation and `StoichonScenePatches.cover_angle`'s basin term read. Without this a gas giant got Earth's relief law on a ball
-	# that is really the top of its atmosphere. Evert, 2026-11-02: *"we don't need to draw the displacement map on
-	# to it when the planet has no surface."*
-	if body.content == null or body.content.surface == null:
-		body.surface_plan.amplitude = 0.0
-	# **A star has no field**, so it gets no measurement: `material_for` picks the material by kind, and a star's is
-	# `body_star.gdshader`, which reads no `field_*` uniform at all — so a bake would measure a planet's field for a
-	# body that draws its own photosphere.
-	# The test is on the kind because the kind is what chooses the material (`a star emits, everything else
-	# reflects`, the distinction that has been needed twice here), and naming the question is what stopped the
-	# last version of this bug (`d57eb39`).
-	if body.content != null and body.content.kind != StoichonSystemBody.Kind.STAR:
-		body.surface_ocean_fraction = StoichonSurfaceModel.sea_level_percentile(
-			body.content, materials, light.x, light.y
-		)
-		bands = StoichonSurfaceModel.bands(body.content, materials, light.x, light.y)
-		entry = _distributions.prepare(body.id, body.surface_plan)
-	var quantiles := StoichonSurfaceDistribution.linear_quantiles()
-	if entry != null and not entry.quantiles.is_empty():
-		quantiles = entry.quantiles
-	# **One material per body, and it draws the whole sphere.** There is no sea layer: a liquid is a level, and the
-	# layer that drew it assumed the ground's node was a unit sphere, which this lattice's metres-from-an-origin mesh
-	# is not. The sea comes back as its own mechanism (a volume, or a level lifted from the sphere) — see the branch's
-	# note in `Roadmap`.
-	body.mesh_material = StoichonBodyRenderer.material_for(
-		body, StoichonBodyRenderer.surface_ramp(bands, quantiles, body.color)
-	)
-	# **The sea level is `sea_level`: the datum, not a threshold** — the field value the liquid band's own area share
-	# implies, measured off this body's own distribution. Nothing culls on it; a translated vertex measures
-	# `height - sea_level` from it, and a body's altitude, the framings' bands and a deck's condensation level all
-	# measure from the same sphere.
-	#
-	# **Kept on the body as well as on the material**, because two consumers need the same number now: the shader colours
-	# the coast from it and the translation stands the land up from it. A second reading would be a second chance for
-	# them to disagree, and the fault when they do is a coastline that fights itself.
-	if entry != null and not entry.quantiles.is_empty():
-		body.sea_level = entry.value_at(body.surface_ocean_fraction)
-		# **The field's real extremes, not the ±1 it is nominally bounded by.** Measured on Earth: **-1.139 to +1.516**,
-		# because the shares are summed and the warp pushes past the normaliser — so a translation that divided by the
-		# nominal span put the highest ground at 35 km instead of 8.9. Any range that has to be normalised has to be
-		# the MEASURED one; `tests/probe_surface_distribution.gd` prints the table.
-		body.field_min = entry.quantiles[0]
-		body.field_max = entry.quantiles[entry.quantiles.size() - 1]
-		# **The baked map and its width** — the ground samples it for the coarse height, one fetch per pixel.
-		(body.mesh_material as ShaderMaterial).set_shader_parameter("height_map", entry.map_texture)
-		(body.mesh_material as ShaderMaterial).set_shader_parameter(
-			"map_width", float(StoichonSurfaceDistribution.MAP_WIDTH)
-		)
-	(body.mesh_material as ShaderMaterial).set_shader_parameter("sea_level", body.sea_level)
-	# The mesh itself is built by the first `update_lod`, from the patch tree — there is no whole-sphere
-	# level to start from any more.
+	body.mesh_material = StoichonBodyRenderer.material_for(body)
 	body.mesh = _add_body_mesh(body.node, body.mesh_material, "%sSurface" % body.name)
 	# **The sea, when this body has a liquid on it.** Evert, 2026-11-01: *"lets do the ocean. We can use the sphere
 	# that we subdivide so we know we are lined up on the triangle faces."* Its node wears the GROUND's array at ratio
@@ -1334,7 +1245,6 @@ func update_lod(camera: Camera3D, eye: Variant = null) -> void:
 	deck_stack.poll()
 	# **And the walks next**, so a selection that lands this frame asks its rebuild in this frame rather than the next.
 	patches.poll_walks(bodies)
-	patches.poll_publishes(bodies)
 	patches.poll_patch_builds(bodies)
 	for body in bodies:
 		if not is_instance_valid(body.node):
@@ -1449,15 +1359,6 @@ func update_lod(camera: Camera3D, eye: Variant = null) -> void:
 
 
 
-## The surface map cache, for the probes that drive it and for anything that wants to ask what was measured.
-## Read-only in practice: the cache owns its entries.
-func surface_distribution() -> StoichonSurfaceDistribution:
-	return _distributions
-
-
-## **Let go of the GPU bake's device.** A local `RenderingDevice` left alive to be destroyed at process
-## teardown segfaults the process on exit, and the cache owns the only one the scene has. `main.gd` calls this
-## on the way out.
 ## **Drain the pool's patch work**, and kept on the scene because it is the scene being torn down: `build` connects
 ## it to `tree_exiting`, and a test with no frames calls it to settle. The loop itself is the pipeline's.
 func await_patch_builds(rounds: int = 8) -> void:
@@ -1465,7 +1366,6 @@ func await_patch_builds(rounds: int = 8) -> void:
 
 
 func close() -> void:
-	_distributions.close()
 	# **The heights device goes with the pipeline.** A local `RenderingDevice` left alive for the process to destroy
 	# at teardown segfaults on exit (exit 139), and this one lives the whole session — so it is the one most likely to
 	# be left behind.

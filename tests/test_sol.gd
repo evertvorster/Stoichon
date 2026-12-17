@@ -534,7 +534,6 @@ func _test_the_rocks(h, scene: StoichonSystemScene, root: Node) -> void:
 
 	# **And none of the planet machinery was built beside it.** A flag that says "skip the walk" is what the last
 	# attempt had, and it meant five other switches; here there is simply nothing to skip.
-	h.check(phobos.surface_plan == null, "with no field plan, because it has no field")
 	h.check(phobos.decks.is_empty() and phobos.air.is_empty(), "and no decks and no air")
 	h.check(phobos.sphere == null and phobos.ocean == null and phobos.interior == null,
 		"and no datum lattice, sea or interior")

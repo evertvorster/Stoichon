@@ -171,10 +171,10 @@ static func measure(
 	var total_texels := width * height
 	if total_texels <= 0:
 		return result
-	# The stride that brings the sample under the budget — the same one `StoichonSurfaceDistribution.quantiles_of`
+	# The stride that brings the sample under the budget — the same one `StoichonQuantiles.quantiles_of`
 	# takes, and for the same reason: `get_pixel()` is a GDScript call, so the cost must not follow the map's size.
 	var step := 1
-	while (width / step) * (height / step) > StoichonSurfaceDistribution.QUANTILE_BUDGET:
+	while (width / step) * (height / step) > StoichonQuantiles.QUANTILE_BUDGET:
 		step *= 2
 	var bins := PackedInt32Array()
 	bins.resize(256)

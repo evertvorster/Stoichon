@@ -413,7 +413,9 @@ func conditions_at(position: Vector3) -> Dictionary:
 	if is_instance_valid(body.node):
 		centre = body.node.global_position
 	var from_centre := maxf(centre.distance_to(position), 1.0)
-	var altitude := maxf(from_centre - body.radius, 0.0)
+	# **Signed**, so a gas giant's descent reads below its 1-bar datum — the altitude its floor sits at is
+	# negative (the deepest cloud deck), and the pressure and temperature have to follow it down.
+	var altitude := from_centre - body.radius
 	var gravity := StoichonAtmosphereModel.GRAVITATION * body.content.mass / (from_centre * from_centre)
 	var light := _light_at(body)
 	var materials := _materials()
@@ -928,6 +930,16 @@ func _build_body(body: StoichonSceneBody) -> void:
 	body.scale_body = ScaleBody.new(body.node, body.radius)
 	air.derive(body, _materials(), _framing.atmosphere_altitude, _light_at(body))
 	deck_stack.build(body, _materials(), _light_at(body))
+	# **A body with no ground stops at its deepest modelled cloud deck** — not at the 1-bar datum, which is a
+	# reporting convention and not a floor. Derived from the stack the model itself placed (`Regime.LEVEL`):
+	# Jupiter's water deck sits 43 km below its datum and Saturn's 138, so that is how far you can descend.
+	# The datum if no deck is below it — the floor never rises above the 1-bar level — and the air band's own
+	# inner edge (`StoichonAir.band_inner`) is the same altitude, so the air covers the whole descent.
+	if body.content != null and body.content.surface == null and not body.decks.is_empty():
+		var deepest := body.radius
+		for deck in body.decks:
+			deepest = minf(deepest, body.radius + deck.height)
+		body.scale_body.floor_radius = deepest
 	_build_interior(body)
 	air.publish(body)
 	air.build(body)

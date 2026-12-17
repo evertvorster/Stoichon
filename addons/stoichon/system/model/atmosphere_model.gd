@@ -840,10 +840,13 @@ static func conditions_at(
 	var air_height := scale_height(atmosphere, materials, surface, gravity)
 	if air_height <= 0.0:
 		return {"pressure": 0.0, "temperature": surface, "scale_height": 0.0}
-	var above := maxf(height, 0.0)
+	# **No clamp at the datum, the same rule as `temperature_at`**: a gas giant has no surface and the 1-bar
+	# level is a reporting convention, so a descent below it — to the deepest cloud deck — has to read its own
+	# pressure and temperature rather than the datum's. `pressure_at` and `temperature_at` both continue below
+	# zero height by their own laws.
 	return {
-		"pressure": pressure_at(above, atmosphere.surface_pressure, air_height),
-		"temperature": temperature_at(above, surface, lapse, tropopause_temperature(equilibrium)),
+		"pressure": pressure_at(height, atmosphere.surface_pressure, air_height),
+		"temperature": temperature_at(height, surface, lapse, tropopause_temperature(equilibrium)),
 		"scale_height": air_height,
 	}
 

@@ -8,6 +8,9 @@ extends RefCounted
 ## it by e by construction.
 
 
+const PlayerShip := preload("res://game/player_ship.gd")
+
+
 func run(h, root: Node) -> void:
 	print("  conditions at the observer")
 	var sol: StoichonSolarSystem = h.sol()
@@ -135,7 +138,57 @@ func _test_the_scene(h, root: Node) -> void:
 		air["gravity"] < 9.0 and air["gravity"] > 6.0,
 		"and gravity has fallen from its surface value (%.2f m/s²)" % air["gravity"]
 	)
+	_test_the_giant_floor(h, scene)
 	scene.container.free()
+
+
+## **A body with no ground stops at its deepest modelled cloud deck** — the 1-bar datum is a reporting level,
+## not a floor. Jupiter's water deck sits below its datum, so the ship descends to that deck's base, the
+## altitude reads negative there, and the sensors report the deck's own pressure instead of the datum's.
+func _test_the_giant_floor(h, scene: StoichonSystemScene) -> void:
+	var jupiter := scene.body_by_id("planet:jupiter")
+	h.check(jupiter != null and jupiter.scale_body != null and not jupiter.decks.is_empty(),
+		"Jupiter is a giant with decks")
+	if jupiter == null or jupiter.scale_body == null or jupiter.decks.is_empty():
+		return
+	var deepest: StoichonSceneBody.Deck = jupiter.decks[0]
+	for deck in jupiter.decks:
+		if deck.height < deepest.height:
+			deepest = deck
+	h.check_near(jupiter.scale_body.floor_radius, jupiter.radius + deepest.height,
+		"its floor is the base of its deepest modelled deck (%.1f km below the datum)"
+			% ((jupiter.scale_body.floor_radius - jupiter.radius) / 1000.0), 1.0)
+	h.check(jupiter.scale_body.floor_radius < jupiter.radius,
+		"which is below the 1-bar datum, not at it")
+	var earth := scene.body_by_id("planet:earth")
+	if earth != null and earth.scale_body != null:
+		h.check_near(earth.scale_body.floor_radius, earth.radius,
+			"a body with a ground keeps its surface as the floor", 1.0e-6)
+
+	# **Fly the ship down onto it.** Near a giant the local travel unit is the system band's floor, so a few
+	# hundred steps cover the last few kilometres.
+	var ship := PlayerShip.create()
+	PlayerShip.place(scene, ship)
+	ship.global_position = jupiter.node.global_position + Vector3(
+		jupiter.scale_body.floor_radius + 5000.0, 0.0, 0.0
+	)
+	var steps := 0
+	while steps < 600 and not ship.landed:
+		ship.step(1.0 / 60.0, {"throttle": 1.0, "aim": jupiter.node.global_position})
+		scene.frame_tree.evaluate()
+		steps += 1
+	h.check(ship.landed, "the ship descends to the floor and is stopped there (%d steps)" % steps)
+	h.check_near(ship.global_position.distance_to(jupiter.node.global_position),
+		jupiter.scale_body.floor_radius,
+		"at the floor radius (%.1f km below the datum)"
+			% ((jupiter.scale_body.floor_radius - jupiter.radius) / 1000.0), 1.0)
+	h.check(ship.on_cloud_floor(), "and the HUD calls it the cloud floor, not a surface")
+	h.check(ship.altitude() < 0.0,
+		"the altitude reads below the datum (%.1f km)" % (ship.altitude() / 1000.0))
+	var air := scene.conditions_at(ship.global_position)
+	h.check_near(float(air["pressure"]), deepest.level.pressure,
+		"the sensors show the deepest deck's own pressure (%.2f bar)"
+			% (deepest.level.pressure / 1.0e5), 0.02 * deepest.level.pressure)
 
 
 ## The Sun's luminosity and Earth's distance — the two numbers `equilibrium_temperature` is the function

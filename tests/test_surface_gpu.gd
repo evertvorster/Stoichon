@@ -98,6 +98,22 @@ func run(h, root: Node) -> void:
 			"and the craters change the ground (%d of %d texels, largest %.3f)"
 				% [changed, WIDTH * HEIGHT, largest])
 
+	# **The channels are a mechanism too**: the same Earth baked with the liquid verdict and without it.
+	var dry := StoichonSurfaceField.plan("planet:earth", 6.371e6)
+	var wet := StoichonSurfaceField.plan("planet:earth", 6.371e6, 0.0, 0.0, 0.0, 1.0)
+	var dry_image := gpu.bake(dry, WIDTH, HEIGHT)
+	var wet_image := gpu.bake(wet, WIDTH, HEIGHT)
+	h.check(dry_image != null and wet_image != null, "the same Earth bakes dry and wet")
+	if dry_image != null and wet_image != null:
+		var carved := 0
+		for y in HEIGHT:
+			for x in WIDTH:
+				if absf(wet_image.get_pixel(x, y).r - dry_image.get_pixel(x, y).r) > 0.005:
+					carved += 1
+		h.check(carved > 0 and carved < WIDTH * HEIGHT,
+			"and the liquid verdict carves part of the upland (%d of %d texels changed)"
+				% [carved, WIDTH * HEIGHT])
+
 	h.check(gpu.live_rids() == 2,
 		"a bake gives back everything it created — only the shader and pipeline remain (%d live)"
 			% gpu.live_rids())

@@ -42,6 +42,8 @@ uniform float field_lacunarity = 2.0;
 uniform float field_wear = 0.0;
 uniform float field_crater_density = 0.0;
 uniform float field_crater_floor = 0.0;
+// The liquid verdict: 1 where a liquid volatile rests on the surface, 0 where none is — the canyon gate.
+uniform float field_channel = 0.0;
 
 SurfacePlan surface_plan() {
 	SurfacePlan plan;
@@ -70,5 +72,6 @@ SurfacePlan surface_plan() {
 	plan.wear = field_wear;
 	plan.crater_density = field_crater_density;
 	plan.crater_floor = field_crater_floor;
+	plan.channel = field_channel;
 	return plan;
 }

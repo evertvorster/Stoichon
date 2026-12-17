@@ -80,19 +80,22 @@ func _test_plan(h) -> void:
 		"a body with no air given to the plan carries no wear, no craters and no floor")
 	# **The driver is in metres and the plan in radians of arc** — half a crater's diameter over the body's
 	# radius, so the shader can compare it with a crater's own angular radius.
-	var earth_air := StoichonSurfaceField.plan("planet:earth", 6.371e6, 1.0, 0.632, 77.0)
+	var earth_air := StoichonSurfaceField.plan("planet:earth", 6.371e6, 1.0, 0.632, 77.0, 1.0)
 	h.check_near(earth_air.wear, 1.0, "the plan carries the wear it is given", 0.0)
 	h.check_near(earth_air.crater_density, 0.632, "and the crater density", 0.0)
 	h.check_near(earth_air.crater_floor, 0.5 * 77.0 / 6.371e6,
 		"and the smallest crater as an angle (77 m of diameter on Earth = %s rad of radius)"
 			% str(earth_air.crater_floor), 1.0e-12)
-	# **The block is handed to the driver whole**, and it is 124 of the 128 bytes Vulkan guarantees.
+	h.check_near(earth_air.channel, 1.0, "and the liquid verdict, which gates the channels", 0.0)
+	h.check(airless.channel == 0.0, "with no liquid, no channel")
+	# **The block is handed to the driver whole**, and it is 128 bytes — the most Vulkan guarantees, and full.
 	var packed := StoichonSurfaceField.push_constants(earth_air, 0, 0)
 	h.check(packed.size() == StoichonSurfaceField.PUSH_CONSTANT_BYTES,
 		"the push-constant block is %d bytes, written at exactly its own size" % packed.size())
-	h.check(StoichonSurfaceField.PUSH_CONSTANT_BYTES == 124,
-		"which is 124 — the plan plus three, with one float still free for the channels")
+	h.check(StoichonSurfaceField.PUSH_CONSTANT_BYTES == 128,
+		"which is 128 — the plan plus four, exactly the Vulkan floor, with nothing left")
 	h.check_near(packed.decode_float(112), 1.0, "with the wear at the block's first free offset", 0.0)
+	h.check_near(packed.decode_float(124), 1.0, "and the channel gate at the last four bytes", 0.0)
 
 	# ===== THE TWO KERNELS ARE ONE FIELD ======================================================
 	#
@@ -151,9 +154,24 @@ func _test_plan(h) -> void:
 		"a crater fades by the field's own octave law — gone at footprint = its own radius")
 	h.check(field_source.contains("if (CRATER_RADIUS_MAX / cells < max(floor_radius_eff, footprint)) {"),
 		"and the level break cuts at the footprint, not at twice it, so it cuts nothing still drawn")
+
+	# ===== CHANNELS ===========================================================================
+	#
+	# **A canyon network gated on the liquid verdict**: the zero contour of a slow noise, carved into the upland,
+	# band-limited by its own width. No liquid, no channel — the plan's gate comes from the body's own phase test.
+	h.check(field_source.contains("- surface_channels(q, plan.seed, plan.channel, footprint, geology)"),
+		"the channels are subtracted from the field, gated on the liquid verdict")
+	h.check(field_source.contains("float band = 1.0 - smoothstep(0.0, width, abs(n));"),
+		"the network is the zero contour of a noise — a maze of canyons, not a drainage tree")
+	h.check(field_source.contains("float upland = smoothstep(0.0, 0.4, relief);"),
+		"carved only where the ground stands (the geology so far), not in the ocean basins")
+	h.check(field_source.contains("float pixel_noise = footprint * CHANNEL_FREQUENCY * CHANNEL_GRADIENT;"),
+		"and band-limited by its own width against the pixel")
+	h.check(field_source.contains("if (strength <= 0.0) {"),
+		"with an early out on an airless, liquid-free body")
 	# **No field the struct carries is left unset in either assembly**: a missing assignment is a field that
 	# silently reads a zero in one of the two paths.
-	for field_name in ["wear", "crater_density", "crater_floor"]:
+	for field_name in ["wear", "crater_density", "crater_floor", "channel"]:
 		h.check(
 			bake_source.contains("plan.%s = params.%s;" % [field_name, field_name])
 				and FileAccess.get_file_as_string(StoichonSurfaceField.PARAMS_PATH).contains(

@@ -78,6 +78,8 @@ struct SurfacePlan {
 	float wear;
 	float crater_density;
 	float crater_floor;
+	// The liquid verdict: 1 where a liquid volatile rests on the surface (Earth, Titan), 0 where none is.
+	float channel;
 };
 
 // **How many plates.** Fourteen, which is Earth's count of major plates, and it is a *shape* number rather
@@ -346,6 +348,43 @@ float surface_craters(vec3 unit, int seed, float wear, float cover, float floor_
 }
 
 
+// ===== CHANNELS =====================================================================================
+//
+// **Canyons where a liquid has room to run** — and only there: `plan.channel` is the liquid verdict (Earth's
+// water, Titan's methane), so Luna, Mars and Venus carry none. The network is the zero contour of a slow noise
+// (`abs(n)` small), a maze of valleys rather than a drainage tree: a pointwise function of direction cannot
+// trace a catchment.
+//
+// **Meandered by the field's own warp** — `q` is the direction the plates see. **Carved only into the uplands**
+// (`relief` is the geology so far: 0 in an ocean basin), **and band-limited by its own width**, so a canyon
+// narrower than a pixel fades out instead of shimmering.
+const float CHANNEL_FREQUENCY = 20.0;   // the network's cells across the sphere
+const int CHANNEL_OCTAVES = 2;
+const float CHANNEL_BOUNDING = 0.6667;  // 1/(1 + 0.5), the two-octave fbm's normaliser
+const float CHANNEL_WIDTH = 0.12;       // in noise units from the zero contour — the canyon's half-width
+const float CHANNEL_GRADIENT = 1.5;     // the noise's own slope scale, for the band limit — A GUESS
+const float CHANNEL_DEPTH = 0.10;       // field units at full strength — ~640 m on Earth
+
+
+// **How much height the canyons take at this point**, to be SUBTRACTED from the field.
+float surface_channels(vec3 q, int seed, float strength, float footprint, float relief) {
+	if (strength <= 0.0) {
+		return 0.0;
+	}
+	float n = fnl_fbm3_banded(
+		q, seed + 1471, CHANNEL_FREQUENCY, CHANNEL_OCTAVES, 0.5, 2.0, CHANNEL_BOUNDING, footprint, 0.0
+	);
+	float width = CHANNEL_WIDTH * (0.6 + 0.8 * smoothstep(0.0, 0.5, relief));
+	float band = 1.0 - smoothstep(0.0, width, abs(n));
+	// **Band-limited by its own width**: one pixel changes the noise by `footprint · F · gradient`, so once
+	// that reaches the canyon's half-width the carve is below the pixel and fades out.
+	float pixel_noise = footprint * CHANNEL_FREQUENCY * CHANNEL_GRADIENT;
+	float fade = 1.0 - smoothstep(width * 0.5, width, max(pixel_noise, 1.0e-9));
+	float upland = smoothstep(0.0, 0.4, relief);
+	return strength * CHANNEL_DEPTH * upland * fade * band;
+}
+
+
 // **The field.** `unit` must be a unit vector; the return is the field's own value, about ±1.
 //
 // **`footprint` is the angle one pixel spans, and it is what lets this be the ground's ONLY height source**: every
@@ -427,8 +466,12 @@ float surface_height(vec3 unit, SurfacePlan plan, float footprint) {
 	// **The ridges are not scaled by `mottle`**: they are already gated to plate boundaries by `crest`, and a
 	// belt that vanished over a low plate would leave a plain with no edge, which is the one place a plain
 	// should have relief.
-	return plan.plate_bias_share * standing
+	float geology = plan.plate_bias_share * standing
 		+ plan.continent_share * mottle * variation
-		+ plan.ridge_strength * mountains * crest
+		+ plan.ridge_strength * mountains * crest;
+	// **Canyons carve the upland** — the footprint and the geology so far are what the channel mechanism reads.
+	// The craters come last, as before: an impact after the river cuts it.
+	return geology
+		- surface_channels(q, plan.seed, plan.channel, footprint, geology)
 		+ surface_craters(unit, plan.seed, plan.wear, plan.crater_density, plan.crater_floor, footprint);
 }

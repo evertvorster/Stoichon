@@ -163,6 +163,8 @@ class Plan:
 	var wear := 0.0
 	var crater_density := 0.0
 	var crater_floor := 0.0
+	## The liquid verdict — 1 where a liquid volatile rests on the surface, 0 where none is: the canyon gate.
+	var channel := 0.0
 	## The field's own value times this is metres. Zero for a body with no radius to speak of.
 	var amplitude := 0.0
 
@@ -205,7 +207,7 @@ static func _assemble(kernel_path: String) -> String:
 ##
 ## **Every number comes off the plan**, including the FBM normalisers — a constant typed into the GLSL would be
 ## a second copy of a number the plan already knows, and it would drift. The block is `ivec2`, two `vec2`,
-## then twenty-five 4-byte fields: **124 bytes, and it must be supplied at exactly that size** — the driver
+## then twenty-six 4-byte fields: **128 bytes, and it must be supplied at exactly that size** — the driver
 ## rejects both more and less (*"requires (76) bytes of push constant data, supplied: (80)"*), unlike a uniform
 ## block where padding is the caller's to choose.
 static func push_constants(
@@ -247,6 +249,7 @@ static func push_constants(
 	bytes.encode_float(112, plan_data.wear)
 	bytes.encode_float(116, plan_data.crater_density)
 	bytes.encode_float(120, plan_data.crater_floor)
+	bytes.encode_float(124, plan_data.channel)
 	return bytes
 
 
@@ -258,8 +261,9 @@ const PARAMS_PATH := "res://addons/stoichon/system/model/surface_params.gdshader
 const KERNEL_PATH := "res://addons/stoichon/system/model/surface_kernel.gdshaderinc"
 ## **The heights kernel**: directions in, heights out. The geometry's source, and the reason no raster exists.
 const HEIGHTS_KERNEL_PATH := "res://addons/stoichon/system/model/surface_heights_kernel.gdshaderinc"
-## 124: `ivec2`, two `vec2`, then twenty-five 4-byte fields. Exact, not padded — see [method push_constants].
-const PUSH_CONSTANT_BYTES := 124
+## 128: `ivec2`, two `vec2`, then twenty-six 4-byte fields — the most Vulkan guarantees. Exact, not padded —
+## see [method push_constants].
+const PUSH_CONSTANT_BYTES := 128
 
 
 ## A body's address, as the seed its surface grows from.
@@ -273,7 +277,7 @@ static func seed_for(body_id: String) -> int:
 ## body to read leaves them zero: an airless, un-aged body with no craters.
 static func plan(
 	body_id: String, radius: float,
-	wear := 0.0, crater_density := 0.0, crater_floor_metres := 0.0
+	wear := 0.0, crater_density := 0.0, crater_floor_metres := 0.0, channel := 0.0
 ) -> Plan:
 	var result := Plan.new()
 	result.seed = seed_for(body_id)
@@ -293,6 +297,7 @@ static func plan(
 	# **The driver is a diameter in metres, the field works in radians of arc**: half the crater's diameter over
 	# the body's radius. The shader compares a crater's own radius against this, in the same unit.
 	result.crater_floor = 0.5 * crater_floor_metres / maxf(radius, 1.0)
+	result.channel = channel
 	return result
 
 

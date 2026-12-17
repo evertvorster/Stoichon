@@ -406,6 +406,7 @@ static func surface_material(
 	material.set_shader_parameter("field_wear", plan.wear)
 	material.set_shader_parameter("field_crater_density", plan.crater_density)
 	material.set_shader_parameter("field_crater_floor", plan.crater_floor)
+	material.set_shader_parameter("field_channel", plan.channel)
 	material.set_shader_parameter("field_gain", plan.gain)
 	material.set_shader_parameter("field_lacunarity", plan.lacunarity)
 	material.set_shader_parameter("land_roughness", SURFACE_ROUGHNESS)

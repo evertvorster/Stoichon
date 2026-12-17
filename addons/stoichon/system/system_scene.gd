@@ -917,6 +917,7 @@ func _build_body(body: StoichonSceneBody) -> void:
 	var wear := 0.0
 	var crater_density := 0.0
 	var crater_floor := 0.0
+	var channel := 0.0
 	if body.content != null and body.content.surface != null:
 		var pressure := 0.0
 		if body.content.atmosphere != null:
@@ -926,8 +927,10 @@ func _build_body(body: StoichonSceneBody) -> void:
 		crater_floor = StoichonSurfaceModel.impact_floor(
 			pressure, StoichonAtmosphereModel.surface_gravity(body.content)
 		)
+		# **The liquid verdict, and the canyon gate** — the body's own phase test, not a flag in content.
+		channel = StoichonSurfaceModel.channel_strength(body.content, materials, light.x, light.y)
 	body.surface_plan = StoichonSurfaceField.plan(
-		body.id, body.radius, wear, crater_density, crater_floor
+		body.id, body.radius, wear, crater_density, crater_floor, channel
 	)
 	# **A body with no surface content has no field to displace.** The vertex sphere is still built, because the
 	# cloud decks are drawn on copies of it — but nothing moves it, and `amplitude` is the one scale both the

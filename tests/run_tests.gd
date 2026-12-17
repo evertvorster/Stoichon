@@ -33,8 +33,8 @@ var suite_paths: Array = [
 	"res://tests/test_population.gd",
 	"res://tests/test_rings.gd",
 	"res://tests/test_surface.gd",
-	"res://tests/test_surface_field.gd",
-	"res://tests/test_surface_distribution.gd",
+	"res://tests/test_surface_atmosphere.gd",
+	"res://tests/test_quantiles.gd",
 	"res://tests/test_render.gd",
 	"res://tests/test_lighting.gd",
 	"res://tests/test_travel_scale.gd",
@@ -62,8 +62,8 @@ var suite_paths: Array = [
 	"res://tests/test_cloud_band.gd",
 	"res://tests/test_cloud_field.gd",
 	"res://tests/test_cloud_maps.gd",
-	"res://tests/test_surface_gpu.gd",
 	"res://tests/test_cloud_gpu.gd",
+	"res://tests/test_surface_gpu.gd",
 ]
 
 

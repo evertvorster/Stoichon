@@ -150,31 +150,29 @@ func run(h, root: Node) -> void:
 	h.check(not division.visible, "and it is not drawn outside a wireframe")
 
 	# --- `rendered` is the real surface, on the same mesh and the same material ------------------
+	# **It draws the bare sphere since the surface strip of 2026-12-17** — the vault's `Surface Plan` is the
+	# brief for what returns. What is pinned here is that the mode keeps the same mesh and material: a test
+	# platform where a mode swapped the geometry would make every other check read a different body.
 	StoichonSettings.set_value(MODE_KEY, "rendered")
 	scene.wireframe = false
 	scene.flat_shaded = false
 	scene.update_lod(camera)
 	scene.await_patch_builds()
-	h.check(earth.mesh.visible, "rendered draws the ground, because the ground now has a map to draw")
+	h.check(earth.mesh.visible, "rendered draws the ground")
 	h.check(earth.mesh.material_override == earth.mesh_material,
-		"as the same material flat uses — the mode is a uniform, not a second shader")
-	h.check_near(
-		float((earth.mesh_material as ShaderMaterial).get_shader_parameter("flat_mode")), 0.0,
-		"with `flat` off, so the fragment reads the map rather than the albedo", 1.0e-6)
+		"as the same material flat uses — the mode adds no second shader")
 
-	# --- the tint is published only when the setting moves --------------------------------------
+	# --- the tint belongs to the vertex colours the arrays carry --------------------------------
 	StoichonSettings.set_value(MODE_KEY, "flat")
 	scene.flat_shaded = true
 	StoichonSettings.set_value(TINT_KEY, false)
 	scene.update_lod(camera)
 	scene.await_patch_builds()
-	var material := earth.mesh_material as ShaderMaterial
-	h.check_near(float(material.get_shader_parameter("tint_amount")), 0.0,
-		"with the tint off, the multiplier is zero and the picture is the surface's own", 1.0e-6)
+	h.check(not scene.patches.depth_tint, "with the tint off, the walk's gate sees no tint")
 	StoichonSettings.set_value(TINT_KEY, true)
 	scene.update_lod(camera)
-	h.check_near(float(material.get_shader_parameter("tint_amount")), 1.0,
-		"and with it on, the vertex colours carry the tree", 1.0e-6)
+	scene.await_patch_builds()
+	h.check(scene.patches.depth_tint, "and with it on, the vertex colours carry the tree")
 
 	# Leave the settings as they were found: this suite now owns its file (`tests/run.sh` sets a scratch
 	# `XDG_CONFIG_HOME`), but a rig run outside it must not inherit a debug mode.

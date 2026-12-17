@@ -179,7 +179,7 @@ float cloud_eddy_at(vec3 unit, float feature, CloudNoise noise, float footprint)
 		unit.x / CLOUD_EDDY_STRETCH, unit.y, unit.z / CLOUD_EDDY_STRETCH));
 	return (fnl_fbm3_banded(
 		stretched / feature, noise.seed, noise.frequency, noise.octaves,
-		noise.gain, noise.lacunarity, noise.bounding, footprint
+		noise.gain, noise.lacunarity, noise.bounding, footprint, 0.0, 0.0
 	) + 1.0) * 0.5;
 }
 

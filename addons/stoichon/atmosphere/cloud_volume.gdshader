@@ -291,7 +291,7 @@ void fragment() {
 			// and the horizontal edge where `covered` is halfway up its ramp, get all of it.
 			float solid = volume_covered(field, threshold, softness) * profile;
 			float detail = clamp((fnl_fbm3_banded(
-				p, detail_seed, 1.0 / max(detail_scale, 1.0), 3, 0.5, 2.0, DETAIL_BOUND, pixel_metres
+				p, detail_seed, 1.0 / max(detail_scale, 1.0), 3, 0.5, 2.0, DETAIL_BOUND, pixel_metres, 0.0, 0.0
 			) + 1.0) * 0.5, 0.0, 1.0);
 			// **Subtractive, never additive.** A symmetric erode `(detail - 0.5)` lifts a sub-threshold field over the
 			// threshold as readily as it hollows one below it — so clear air grew wisps of cloud that the weather map

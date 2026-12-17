@@ -642,15 +642,6 @@ func _test_the_deck_casts_a_shadow(h, scene: StoichonSystemScene) -> void:
 	# matters is therefore that they read the *same map*, which is asserted above; a seed comparison would be
 	# comparing two uniforms that no longer exist.
 
-	# **A body with no deck keeps its shadow switched off**, which is the shader's `deck_shadow_present()` gate
-	# and the reason the path costs nothing on the bodies without air.
-	var luna := scene.body_by_id("moon:luna")
-	if luna != null and luna.mesh_material != null:
-		h.check_near(float((luna.mesh_material as ShaderMaterial).get_shader_parameter("deck_tau")), 0.0,
-			"while an airless body has no shadow at all", 1.0e-9)
-		h.check_near(float((luna.mesh_material as ShaderMaterial).get_shader_parameter("deck_shadow_floor")),
-			1.0, "and a floor of 1.0, which is no shadow by arithmetic as well as by gate", 1.0e-9)
-
 
 func _test_the_map_carries_a_pyramid(h) -> void:
 	var image := Image.create(64, 32, false, Image.FORMAT_R8)

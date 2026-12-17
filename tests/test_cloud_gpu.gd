@@ -85,8 +85,9 @@ func _test_a_failed_compile_leaves_nothing(h) -> void:
 	if not compute.open():
 		h.check(false, "a device opens for the failed-compile test (%s)" % compute.error())
 		return
-	h.check(compute.compile(StoichonSurfaceField.source(), "a good kernel").is_valid(),
-		"a real kernel compiles")
+	h.check(compute.compile(
+		"#version 450\nlayout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;\nvoid main() {}\n",
+		"a good kernel").is_valid(), "a real kernel compiles")
 	h.check(compute.live_rids() == 2,
 		"and its shader and its pipeline are both counted (%d live)" % compute.live_rids())
 	var broken := compute.compile("#version 450\nthis is not GLSL\n", "a broken kernel")

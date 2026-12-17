@@ -1,351 +1,313 @@
 class_name StoichonSurfaceGpu
 extends RefCounted
-## **The surface height field, baked on the GPU** — one `R16F` map per body, from the plan
-## [method StoichonSurfaceField.plan] derives.
+## **The surface field on the GPU** — the two dispatches a surface needs and nothing more.
 ##
-## ## The shape is `StoichonCloudGpu`'s, and the arrangement is not
+## 1. **The measurement bake** — the field sampled over the whole sphere into a float buffer, so the host can
+##    measure its distribution: the sea level is a percentile of it (`sea_level_percentile`), the band edges are
+##    percentiles of it, and the colour ramp spans its measured extremes. A formula cannot tell you its own
+##    70.8th percentile, so a sample of it is taken once per body. Small (`MEASURE_WIDTH` wide) — a distribution
+##    converges on a small sample, and the sample is *aliased* on purpose: each value is a draw from the field's
+##    full distribution, which is exactly what a percentile of the ground is.
+## 2. **The vertex heights** — the same field at each vertex's own facet footprint: the radial translation the
+##    geometry carries, and the surface slope at the vertex (two tangent components) for the shading normal.
+##    The heights go back to the host, which moves the vertices and writes the attributes; the field itself
+##    never leaves the shader.
 ##
-## The cloud bake has a CPU twin that stays, because it is also the only route a headless run has. **This
-## one does not**: the GLSL in `surface_field.gdshaderinc` is the single implementation, and the CPU
-## transcription beside it exists only to design the shader against and is retired with it (Evert,
-## 2026-10-19). So there is no fallback here and no second code path — a run without a rendering device has
-## no surface maps, which the suite knows.
+## **The same include in both** (`surface_field.gdshaderinc`), concatenated with `noise.gdshaderinc` because a
+## source string gets no preprocessor — so the bake, the geometry and the fragment shader are one field.
 ##
-## ## Why the format is `R16F` and not `R8`
-##
-## The height is **differentiated** to make normals, and 256 levels over a ±10 km range terraces every gentle
-## slope into visible steps. **And it is one 16-bit channel, not two packed into an `RGBA8`** — filtering and
-## mipping a value split across two channels is invalid: mip 1 and beyond average the halves separately and
-## produce nonsense. `R16F` is what the hardware filters and mips correctly.
-##
-## ## The device is `StoichonComputeDevice`'s
-##
-## The lifetime, the RID count, the compile and the submit/sync/read-back belong to one class, shared with
-## `StoichonCloudGpu` — see `StoichonComputeDevice` for why a *local* device rather than the frame's (whose RID
-## allocator is not thread safe), and for the thread rule: **a local device belongs to the thread that created
-## it**, and this one is created where the bake runs, on the main thread. What is left here is this bake: its
-## two kernels, the direction lattice, and the one-frame queue the scene spends instead of `sync()`ing
-## mid-frame.
+## **A local `RenderingDevice`, owned by [StoichonComputeDevice]** — created where the work runs (the main
+## thread), freed at `close()`, and absent under `--headless`, where every caller falls back to "no measurement
+## and no displacement" rather than to a second implementation.
 
-## **The source is assembled by the field**, not here: `StoichonSurfaceField.source()` is `#version`, the
-## noise, the field and the kernel, so this bake and the render-thread one compile the same program.
-
-## The device, its RID count and the kernels' lifetime — one class, shared with `StoichonCloudGpu`. A
-## preload as well as a `class_name`, because the global class cache needs an `--import` after a new
-## declaration and the suite does not run one.
 const Compute := preload("res://addons/stoichon/system/model/compute_device.gd")
+const NOISE_PATH := "res://addons/stoichon/system/model/noise.gdshaderinc"
+const FIELD_PATH := "res://addons/stoichon/system/model/surface_field.gdshaderinc"
 
-## **Why a dispatch was refused, told apart.** One negative number for "the device is already working on the
-## last one" and "the device or its kernel is broken" left two callers reading the same `-1` and acting
-## differently: the scene treats it as "ask next frame", a bake treats it as a failure. [method error] is
-## empty for `BUSY`, because nothing went wrong.
-const BUSY := -1
-const FAILED := -2
+## The width of the measurement bake. 128 x 64 is 8 192 texels: ~126 per quantile of the 65-entry table. The
+## histogram that reads it back runs in GDScript, once per body at scene build, so the sample is kept small —
+## a percentile of a distribution is not a resolution question, and a bigger map only costs load time.
+const MEASURE_WIDTH := 128
 
+## Vertices per workgroup in the heights dispatch.
+const HEIGHTS_GROUP := 64
+
+const MEASURE_KERNEL := """
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) writeonly buffer Out { float values[]; } out_values;
+
+layout(push_constant, std430) uniform Params {
+	int width;
+	int height;
+	int seed;
+	float radius;
+	float amplitude;
+	float wear;
+	float crater_density;
+	float crater_floor;
+	float channel;
+	float finest;
+	float bounding;
+} params;
+
+const float TAU = 6.283185307179586;
+const float PI = 3.141592653589793;
+
+void main() {
+	ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+	if (pos.x >= params.width || pos.y >= params.height) {
+		return;
+	}
+	// Pixel centres, exactly as the cloud bake maps a row and column to a direction.
+	float u = (float(pos.x) + 0.5) / float(params.width);
+	float v = (float(pos.y) + 0.5) / float(params.height);
+	float latitude = PI * 0.5 - v * PI;
+	float longitude = (u - 0.5) * TAU;
+	float cos_latitude = cos(latitude);
+	vec3 direction = vec3(
+		cos_latitude * cos(longitude), sin(latitude), cos_latitude * sin(longitude));
+	SurfaceField field;
+	field.seed = params.seed;
+	field.radius = params.radius;
+	field.amplitude = params.amplitude;
+	field.wear = params.wear;
+	field.crater_density = params.crater_density;
+	field.crater_floor = params.crater_floor;
+	field.channel = params.channel;
+	field.finest = params.finest;
+	field.bounding = params.bounding;
+	// **Footprint zero**: the full field, every octave and every crater level. The distribution the sea level
+	// and the bands are measured from is the ground's own, not a band-limited version of it.
+	out_values.values[pos.y * params.width + pos.x] = surface_height(direction, 0.0, field);
+}
+"""
+
+const HEIGHTS_KERNEL := """
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+// `x, y, z` is the unit direction; `w` is the footprint the vertex is band-limited at — its facet's own edge.
+layout(std430, set = 0, binding = 0) readonly buffer Dirs { vec4 directions[]; } dirs;
+// `x` the field value, `y` and `z` the surface slope in the tangent frame of `surface_frame`, `w` unused.
+layout(std430, set = 0, binding = 1) writeonly buffer Out { vec4 heights[]; } out_heights;
+
+layout(push_constant, std430) uniform Params {
+	int count;
+	int seed;
+	float radius;
+	float amplitude;
+	float wear;
+	float crater_density;
+	float crater_floor;
+	float channel;
+	float finest;
+	float bounding;
+} params;
+
+void main() {
+	int index = int(gl_GlobalInvocationID.x);
+	if (index >= params.count) {
+		return;
+	}
+	vec4 entry = dirs.directions[index];
+	vec3 p = normalize(entry.xyz);
+	float footprint = max(entry.w, 1.0e-9);
+	SurfaceField field;
+	field.seed = params.seed;
+	field.radius = params.radius;
+	field.amplitude = params.amplitude;
+	field.wear = params.wear;
+	field.crater_density = params.crater_density;
+	field.crater_floor = params.crater_floor;
+	field.channel = params.channel;
+	field.finest = params.finest;
+	field.bounding = params.bounding;
+	float h = surface_height(p, footprint, field);
+	// **The slope of the same band-limited field**, by a forward difference at the footprint itself — the
+	// smallest scale the vertex is allowed to know about — and scaled to the surface's own slope,
+	// `amplitude / radius` per unit of `dh/dtheta`. Two extra evaluations per vertex, on a dispatch that runs
+	// once per rebuild.
+	vec3 t1;
+	vec3 t2;
+	surface_frame(p, t1, t2);
+	// **The difference step is never below 1e-6 rad** (6 m on Earth): a unit direction in float32 has ~6e-8 rad
+	// resolution, so a step at the finest facets would be 4 ULPs and the gradient would be quantisation noise.
+	float delta = max(footprint, 1.0e-6);
+	float h1 = surface_height(normalize(p + t1 * delta), footprint, field);
+	float h2 = surface_height(normalize(p + t2 * delta), footprint, field);
+	float scale = params.amplitude / max(params.radius, 1.0) / delta;
+	out_heights.heights[index] = vec4(h, (h1 - h) * scale, (h2 - h) * scale, 0.0);
+}
+"""
 
 var _compute := Compute.new("StoichonSurfaceGpu")
-## Dispatches waiting to be collected: request id -> its RIDs and sizes. **A request in here holds three
-## live RIDs**, so it must be collected (or the device closed) before teardown.
-var _pending: Dictionary = {}
-var _next_request := 0
-## The bake's pipeline, and the heights pipeline below it — separate because a compute source is one program,
-## and this one reads a buffer rather than an image. Both live until [method close].
-var _bake_pipeline: RID
+var _measure_pipeline: RID
 var _heights_pipeline: RID
-## Where the last bake's time went, in microseconds: `create`, `dispatch`, `readback`. Split before anything
-## is optimised — the cloud port's read-back was 10% of its bake and looked like the problem.
-var last_microseconds: Dictionary = {}
 
 
-## Compile the bake's kernel and keep the device. Safe to call repeatedly; a failure is remembered, so a
-## scene with no GPU does not retry the compile every frame.
-##
-## **A successful open clears the error**, so a stale message cannot outlive the fault it described.
+## Compile both kernels and keep the device. Safe to call repeatedly; a failure is remembered.
 func open() -> bool:
 	if not _compute.open():
 		return false
-	if not _bake_pipeline.is_valid():
-		_bake_pipeline = _compute.compile(_source(), "the compute shader")
-	if _bake_pipeline.is_valid():
-		_compute.set_error("")
-	return _bake_pipeline.is_valid()
+	if not _measure_pipeline.is_valid():
+		_measure_pipeline = _compute.compile(_source(MEASURE_KERNEL), "the surface measurement shader")
+	if not _measure_pipeline.is_valid():
+		return false
+	if not _heights_pipeline.is_valid():
+		_heights_pipeline = _compute.compile(_source(HEIGHTS_KERNEL), "the surface heights shader")
+	return _heights_pipeline.is_valid()
 
 
-## Release the device and everything on it.
-##
-## **A dispatch never collected is a SUBMITTED frame** — one `submit()` with no `sync()` after it. Freeing its
-## RIDs, and then `free()`ing the device, with that frame still in flight is a segfault at the moment the
-## process goes away, and it is the same class this project has already paid for twice. Sync first: one submit,
-## one sync, which is exactly what a local device allows.
 func close() -> void:
-	if not _pending.is_empty():
-		_compute.wait()
-	# And now the RIDs are safe to give back. The "zero live" check at teardown is what would notice a leak.
-	for request in _pending:
-		var entry: Dictionary = _pending[request]
-		_compute.release(entry["set"])
-		_compute.release(entry["in"])
-		_compute.release(entry["out"])
-	_pending.clear()
 	_compute.close()
-	# **The handles go with the device**, so a later `open()` compiles rather than dispatching a pipeline from
-	# a device that has been freed.
-	_bake_pipeline = RID()
+	_measure_pipeline = RID()
 	_heights_pipeline = RID()
 
 
-## Why [method open] did not work, or an empty string.
+func live_rids() -> int:
+	return _compute.live_rids()
+
+
 func error() -> String:
 	return _compute.error()
 
 
-## **The field's height at each of a list of DIRECTIONS**, on the device that already bakes it.
-##
-## **This is what a vertex is translated by, and it is why there is no raster.** A map answers "the height near
-## (u, v)" on a lattice a mesh has no use for: at 1 km altitude a facet is ~35 m across, so a global map fine enough
-## to carry the mesh is 10^12 texels. The lattice already holds the directions it needs, so they are asked exactly —
-## `surface_height` from the same GLSL the draw shader and the bake run, at `footprint = 0`, which `surface_height`
-## reads as *no limit*: a point's height is a pure function of its direction and never changes when the LOD does.
-##
-## **The calls are render-thread-only** — a local `RenderingDevice` from a `WorkerThreadPool` task does nothing and
-## reports an error per call — so this is called from the main thread, between a build landing and its publish.
-##
-## Returns an empty array when there is no device (headless) or the kernel would not compile; [method error] then says
-## why. The value is the FIELD's, in field units about ±1, not metres and not sea-levelled — the caller scales it.
-##
-## **This packs the directions first, and that packing is a per-vertex GDScript loop** — 3.3 ms of a
-## measured 3.7 at 52 000 directions, against 0.43 ms of actual device work. The scene does not call
-## this: it packs on the worker that built the mesh and calls [method heights_packed].
-func heights(plan_data: StoichonSurfaceField.Plan, directions: PackedVector3Array) -> PackedFloat32Array:
-	return heights_packed(plan_data, pack_directions(directions), directions.size())
-
-
-## **The float32 bytes the kernel reads, padded to the workgroup size.**
-##
-## A `vec4` per direction: std430 gives a `vec3` a 16-byte stride anyway, and saying it explicitly keeps
-## the buffer the shape the kernel declares. **The padding is part of the contract** — the last workgroup
-## has threads with nothing to say, and their input has to be readable.
-##
-## **This cannot be a `PackedVector3Array.to_byte_array()`.** That array is 24 bytes per element in this
-## build (`real_t` is double) and the kernel reads 32-bit floats, so the downcast is a loop someone has to
-## pay for; `StoichonScenePatches._prepare_heights` pays it on a worker.
-static func pack_directions(directions: PackedVector3Array) -> PackedByteArray:
-	if directions.is_empty():
-		return PackedByteArray()
-	var count := directions.size()
-	var padded := ceili(count / 64.0) * 64
-	var input := PackedFloat32Array()
-	input.resize(padded * 4)
-	for index in count:
-		var unit := directions[index]
-		input[index * 4] = unit.x
-		input[index * 4 + 1] = unit.y
-		input[index * 4 + 2] = unit.z
-	return input.to_byte_array()
-
-
-## **The heights for input already packed by [method pack_directions]** — no per-vertex loop here at all.
-##
-## Dispatch and collect in one call, which is what a test and the headless fallback want. The scene
-## does **not** use this: it dispatches one frame and collects the next, because `sync()` waits for the
-## GPU and waiting in the middle of a frame measured 4-5 ms of every publish. See [method dispatch_heights].
-func heights_packed(
-	plan_data: StoichonSurfaceField.Plan, input_bytes: PackedByteArray, count: int
-) -> PackedFloat32Array:
-	var request := dispatch_heights(plan_data, input_bytes, count)
-	if request < 0:
-		return PackedFloat32Array()
-	return collect_heights(request)
-
-
-## **Dispatch the heights and return a request id** — no `sync()`, no readback. The work is queued on the
-## device and [method collect_heights] picks it up, which a caller that is a frame behind anyway can do on
-## its next tick for free.
-##
-## **`BUSY` or `FAILED`, never one number for both.** `BUSY` means there is nothing to dispatch — no
-## directions, or a device already working on the previous one — and the caller asks again next frame.
-## `FAILED` means the device or its kernel could not be used, and [method error] says why.
-func dispatch_heights(
-	plan_data: StoichonSurfaceField.Plan, input_bytes: PackedByteArray, count: int
-) -> int:
-	if count <= 0 or input_bytes.is_empty():
-		return BUSY
-	if not _open_heights():
-		return FAILED
-	# **One at a time**: see [method busy]. A second dispatch here would be a `submit()` the device refuses.
-	if busy():
-		return BUSY
-	# **Padded to the workgroup**, so the kernel needs no bound and no number in the plan's block. The tail is
-	# discarded on read-back.
-	var padded := ceili(count / 64.0) * 64
-
-	var marker := Time.get_ticks_usec()
-	var in_buffer := _compute.storage_buffer(input_bytes)
-	var out_buffer := _compute.storage_buffer(PackedByteArray(), padded * 4)
-	if not in_buffer.is_valid() or not out_buffer.is_valid():
-		_compute.release(in_buffer)
-		_compute.release(out_buffer)
-		return FAILED
-	last_microseconds["create"] = Time.get_ticks_usec() - marker
-
-	var sets := []
-	for binding in 2:
-		var uniform := RDUniform.new()
-		uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
-		uniform.binding = binding
-		uniform.add_id(in_buffer if binding == 0 else out_buffer)
-		sets.append(uniform)
-	var uniform_set := _compute.uniform_set(sets, _heights_pipeline)
-	if not uniform_set.is_valid():
-		_compute.release(in_buffer)
-		_compute.release(out_buffer)
-		return FAILED
-
-	# **The plan's block, at the size it declares** — 112 bytes, and the driver rejects anything else. `size` and the
-	# two `vec2`s are the bake's; a heights dispatch passes zeros and never reads them.
-	var params := StoichonSurfaceField.push_constants(plan_data, 0, 0)
-	marker = Time.get_ticks_usec()
-	_compute.dispatch(_heights_pipeline, uniform_set, params, padded / 64, 1, 1)
-	last_microseconds["dispatch"] = Time.get_ticks_usec() - marker
-
-	_next_request += 1
-	_pending[_next_request] = {
-		"in": in_buffer, "out": out_buffer, "set": uniform_set,
-		"padded": padded, "count": count,
-	}
-	return _next_request
-
-
-## How many dispatches are waiting to be collected — for the tests, and for the scene's join.
-func pending_requests() -> int:
-	return _pending.size()
-
-
-## **A local `RenderingDevice` is a ONE-FRAME device: one `submit()`, one `sync()`, no overlap.** Calling
-## `submit()` twice without a `sync()` in between logs *"device already submitted, call sync to wait until
-## done"* and the second dispatch never happens; a `sync()` with nothing submitted logs its own error. So a
-## caller must not have two dispatches in flight, and this is how it asks.
-func busy() -> bool:
-	return not _pending.is_empty()
-
-
-## **Wait for the device and read a dispatch back.** This is where the CPU-GPU sync happens, so a caller
-## gives it a frame to have finished: after a frame of drawing, the `sync()` usually returns at once.
-func collect_heights(request: int) -> PackedFloat32Array:
-	var pending: Variant = _pending.get(request)
-	if pending == null:
-		return PackedFloat32Array()
-	_pending.erase(request)
-	var entry: Dictionary = pending
-	var padded: int = entry["padded"]
-	var count: int = entry["count"]
-	var out_buffer: RID = entry["out"]
-
-	var marker := Time.get_ticks_usec()
-	_compute.wait()
-	var data := _compute.read_buffer(out_buffer)
-	last_microseconds["readback"] = Time.get_ticks_usec() - marker
-
-	_compute.release(entry["set"])
-	_compute.release(entry["in"])
-	_compute.release(entry["out"])
-
-	if data.size() != padded * 4:
-		_compute.set_error("read back %d bytes for %d heights" % [data.size(), padded])
-		return PackedFloat32Array()
-	var heights := data.to_float32_array()
-	heights.resize(count)
-	return heights
-
-
-## **A body's whole-surface height map, from the GPU**: `FORMAT_RH`, equirectangular, north at the top row,
-## values about ±1 (the field's own, **not** metres and **not** sea-levelled — sea level is a percentile of
-## the distribution, measured from this).
-##
-## Returns `null` with [method error] set when there is no device to run on.
-func bake(
-	plan_data: StoichonSurfaceField.Plan, width: int, height: int,
-	uv_origin: Vector2 = Vector2.ZERO, uv_size: Vector2 = Vector2.ONE
-) -> Image:
-	if not open():
-		return null
-	# **A bake is one submit too**, so it takes its turn rather than asking the device for a second one: with a
-	# dispatch in flight the driver refuses the submit and the bake reads back whatever the previous frame left.
-	if busy():
-		_compute.set_error("a heights dispatch is still in flight; a local device runs one submit at a time")
-		return null
-	var w := maxi(width, 1)
-	var h := maxi(height, 1)
-
-	var format := RDTextureFormat.new()
-	format.format = RenderingDevice.DATA_FORMAT_R16_SFLOAT
-	format.width = w
-	format.height = h
-	format.depth = 1
-	format.array_layers = 1
-	format.mipmaps = 1
-	format.texture_type = RenderingDevice.TEXTURE_TYPE_2D
-	format.usage_bits = (
-		RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
-		| RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
+func _source(kernel: String) -> String:
+	return (
+		"#version 450\n"
+		+ FileAccess.get_file_as_string(NOISE_PATH)
+		+ FileAccess.get_file_as_string(FIELD_PATH)
+		+ kernel
 	)
-	var marker := Time.get_ticks_usec()
-	var texture := _compute.texture(format)
-	last_microseconds["create"] = Time.get_ticks_usec() - marker
-	if not texture.is_valid():
-		return null
 
-	var image_uniform := RDUniform.new()
-	image_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	image_uniform.binding = 0
-	image_uniform.add_id(texture)
-	var uniform_set := _compute.uniform_set([image_uniform], _bake_pipeline)
+
+## **The field over the whole sphere, as a flat float array** — `width` wide, half as tall, row-major from the
+## north pole down. Null when there is no device (headless) or the dispatch failed.
+func measure(plan: StoichonSurfaceField.Plan, width: int = MEASURE_WIDTH) -> PackedFloat32Array:
+	if plan == null or not open():
+		return PackedFloat32Array()
+	var w := maxi(width, 8)
+	var h := maxi(w / 2, 4)
+	var count := w * h
+	var buffer := _compute.storage_buffer(PackedByteArray(), count * 4)
+	if not buffer.is_valid():
+		return PackedFloat32Array()
+	var out_uniform := RDUniform.new()
+	out_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
+	out_uniform.binding = 0
+	out_uniform.add_id(buffer)
+	var uniform_set := _compute.uniform_set([out_uniform], _measure_pipeline)
 	if not uniform_set.is_valid():
-		_compute.release(texture)
-		return null
-
-	var params := StoichonSurfaceField.push_constants(plan_data, w, h, uv_origin, uv_size)
-	marker = Time.get_ticks_usec()
-	_compute.dispatch(_bake_pipeline, uniform_set, params, ceili(w / 8.0), ceili(h / 8.0), 1)
+		_compute.release(buffer)
+		return PackedFloat32Array()
+	var params := PackedByteArray()
+	params.resize(44)
+	params.encode_s32(0, w)
+	params.encode_s32(4, h)
+	_encode_plan(params, 8, plan)
+	_compute.dispatch(_measure_pipeline, uniform_set, params, ceili(w / 8.0), ceili(h / 8.0), 1)
 	_compute.wait()
-	last_microseconds["dispatch"] = Time.get_ticks_usec() - marker
-	marker = Time.get_ticks_usec()
-	var data := _compute.read_texture(texture)
-	last_microseconds["readback"] = Time.get_ticks_usec() - marker
-
+	var bytes := _compute.read_buffer(buffer)
 	_compute.release(uniform_set)
-	_compute.release(texture)
-
-	if data.size() != w * h * 2:
-		_compute.set_error("read back %d bytes for a %dx%d half-float map" % [data.size(), w, h])
-		return null
-	var image := Image.create_from_data(w, h, false, Image.FORMAT_RH, data)
-	image.set_meta("stoichon_bake", "gpu")
-	return image
+	_compute.release(buffer)
+	if bytes.size() != count * 4:
+		_compute.set_error("the measurement read back %d bytes for %d values" % [bytes.size(), count])
+		return PackedFloat32Array()
+	return bytes.to_float32_array()
 
 
-## The noise, then the field, then the kernel, under one `#version` — assembled by
-## `StoichonSurfaceField.source()`, because a source string gets no preprocessor help. This is the one
-## call, not a copy of the assembly.
-func _source() -> String:
-	return StoichonSurfaceField.source()
+## **A selection's directions and footprints, as the heights kernel's input buffer** — `(x, y, z, footprint)`
+## per vertex. Static and pure, so the caller can run it on its own thread: packing a whole selection is
+## per-vertex arithmetic that does not belong on a frame.
+static func pack_heights(
+	directions: PackedVector3Array, footprints: PackedFloat32Array
+) -> PackedByteArray:
+	var bytes := PackedByteArray()
+	var count := mini(directions.size(), footprints.size())
+	bytes.resize(count * 16)
+	for index in count:
+		var d := directions[index]
+		var at := index * 16
+		bytes.encode_float(at, d.x)
+		bytes.encode_float(at + 4, d.y)
+		bytes.encode_float(at + 8, d.z)
+		bytes.encode_float(at + 12, footprints[index])
+	return bytes
 
 
-## **The heights kernel's own shader and pipeline**, compiled on first use from the same assembler with the other
-## kernel — and kept for the session, because a geometry rebuild asks for heights on every walk.
+## **The vertex heights and slopes** for one selection, in two halves: [method heights_begin] dispatches, and
+## [method heights_collect] waits and reads back on a later frame.
 ##
-## **Its own `RenderingDevice` is NOT created**: this reuses the one [method open] made, so a scene holds one device
-## and one teardown, which is the shape the RID counter and `close()` already assume.
-func _open_heights() -> bool:
-	if _heights_pipeline.is_valid():
-		return true
+## **Two halves because a `sync()` in the middle of a frame is a stall the record already paid for** — measured
+## at 4-5 ms per publish. A local device runs one submit at a time, so the caller holds one handle in flight
+## and dispatches the next after collecting the previous.
+##
+## `packed` is [method pack_heights]' output — a `vec4` a vertex, `(direction, footprint)` — built by the caller
+## on its own thread because packing a whole selection is per-vertex work that does not belong on a frame.
+## The result is a `PackedFloat32Array` of four floats per vertex — `(height, slope_t1, slope_t2, 0)` — where
+## the slope is in the tangent frame of `surface_frame`.
+func heights_begin(plan: StoichonSurfaceField.Plan, packed: PackedByteArray, count: int) -> Dictionary:
+	if plan == null or count <= 0 or packed.size() != count * 16:
+		return {}
 	if not open():
-		return false
-	_heights_pipeline = _compute.compile(StoichonSurfaceField.source_for_heights(), "the heights kernel")
-	return _heights_pipeline.is_valid()
+		return {}
+	var input := packed
+	var in_buffer := _compute.storage_buffer(input)
+	if not in_buffer.is_valid():
+		return {}
+	var out_buffer := _compute.storage_buffer(PackedByteArray(), count * 16)
+	if not out_buffer.is_valid():
+		_compute.release(in_buffer)
+		return {}
+	var in_uniform := RDUniform.new()
+	in_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
+	in_uniform.binding = 0
+	in_uniform.add_id(in_buffer)
+	var out_uniform := RDUniform.new()
+	out_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
+	out_uniform.binding = 1
+	out_uniform.add_id(out_buffer)
+	var uniform_set := _compute.uniform_set([in_uniform, out_uniform], _heights_pipeline)
+	if not uniform_set.is_valid():
+		_compute.release(out_buffer)
+		_compute.release(in_buffer)
+		return {}
+	var params := PackedByteArray()
+	params.resize(40)
+	params.encode_s32(0, count)
+	_encode_plan(params, 4, plan)
+	_compute.dispatch(
+		_heights_pipeline, uniform_set, params, ceili(float(count) / float(HEIGHTS_GROUP)), 1, 1
+	)
+	return {"set": uniform_set, "in": in_buffer, "out": out_buffer, "count": count}
 
 
-## How many RIDs the device holds right now. **Zero between bakes**, and the GPU suite asserts it: an
-## instrument is only worth having if something fails when it moves.
-func live_rids() -> int:
-	return _compute.live_rids()
+## Wait for [method heights_begin] and give back every RID it took. Empty when the read-back was short.
+func heights_collect(handle: Dictionary) -> PackedFloat32Array:
+	if handle.is_empty():
+		return PackedFloat32Array()
+	_compute.wait()
+	var bytes := _compute.read_buffer(handle["out"])
+	_compute.release(handle["set"])
+	_compute.release(handle["out"])
+	_compute.release(handle["in"])
+	var count := int(handle["count"])
+	if bytes.size() != count * 16:
+		_compute.set_error("the heights read back %d bytes for %d vertices" % [bytes.size(), count])
+		return PackedFloat32Array()
+	return bytes.to_float32_array()
+
+
+## The plan struct into a push block at `offset`: `seed`, `radius`, `amplitude`, `wear`, `crater_density`,
+## `crater_floor`, `channel`, `finest`, `bounding` — the same nine fields the GLSL's `SurfaceField` carries, in
+## its order.
+func _encode_plan(bytes: PackedByteArray, offset: int, plan: StoichonSurfaceField.Plan) -> void:
+	bytes.encode_s32(offset, plan.seed)
+	bytes.encode_float(offset + 4, plan.radius)
+	bytes.encode_float(offset + 8, plan.amplitude)
+	bytes.encode_float(offset + 12, plan.wear)
+	bytes.encode_float(offset + 16, plan.crater_density)
+	bytes.encode_float(offset + 20, plan.crater_floor)
+	bytes.encode_float(offset + 24, plan.channel)
+	bytes.encode_float(offset + 28, plan.finest)
+	bytes.encode_float(offset + 32, plan.bounding)

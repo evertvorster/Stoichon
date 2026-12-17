@@ -27,8 +27,8 @@ func run(h, root: Node) -> void:
 	var earth := scene.body_by_id("planet:earth")
 	var luna := scene.body_by_id("moon:luna")
 
-	_test_surface_is_derived(h, earth, luna)
-	_test_the_ground_is_the_field(h, earth)
+	_test_the_surface_is_the_field(h, earth, luna, scene)
+	_test_the_ramp_places_bands_by_value(h)
 	_test_a_body_without_a_surface_has_no_field(h, scene)
 	_test_the_frame_holds_every_radiance_it_is_given(h)
 	_test_the_star_is_a_source(h, scene)
@@ -47,141 +47,6 @@ func run(h, root: Node) -> void:
 	_test_hiding_a_body_hides_everything_it_draws(h, scene)
 
 	scene.container.free()
-
-
-## **F6: the detail ladder exists only where there is a sphere to put it on.**
-##
-## The predicate is [[Stoichon/Levels of Detail|Levels of Detail]] §4's table — *does this body draw a reference
-## sphere?* — and the content already encodes it: a gas giant's datum is a reference **pressure**, so it carries no
-## `surface` register, and a star's photosphere is its disc, drawn by the star's own shader. Both used to be handed
-## the full eight-rung ladder, which meant noise evaluated on every pixel of a body whose visible face is a deck.
-##
-## **The depth is the other half.** It is a ceiling now, not a count: the shader derives the rungs from the pixel
-## (`ceil(log2(feature/footprint))`, clamped), so this number decides how deep the ladder *can* go, and a ground
-## filling the frame is the only thing that reaches it. Eighteen rungs reach ~2 m on the 720p default's 512-wide
-## map, where a 1 km descent asks for 17; the constant it replaced, eight rungs, stopped at 271 m whatever the
-## altitude.
-## **The ground's height is the field itself — there is no raster anywhere in it.**
-##
-## The history this pins down, because every step of it was a workaround that is now gone: the height came from a baked
-## map with a ladder of refinements and a quadtree of tiles over the cap the eye could see. A coastline is a *level set*
-## of the height, so it was exactly as smooth as the raster, and a raster gave a staircase one texel wide with corners
-## at every texel boundary. Four separate mechanisms grew to hide that — a Catmull-Rom reconstruction for the corners, a
-## sub-texel grain for the quantisation, a banded ladder for the detail below the map, and the field's own crests
-## continued below it. **Evaluating the field at the pixel makes all four unnecessary**, which is why this test is
-## mostly about absence: what is checked is that nothing of the old path remains to be consulted.
-##
-## What must hold: the shader calls `surface_height` with a footprint (so the octave count is the pixel's), every
-## `field_*` uniform it declares is published (`null` from an unpublished name throws once per body), and no height
-## raster is sampled at all.
-func _test_the_ground_is_the_field(h, earth: StoichonSceneBody) -> void:
-	var code := FileAccess.get_file_as_string("res://addons/stoichon/render/body_surface.gdshader")
-	h.check(code.contains("surface_height(up, plan, footprint_angle)"),
-		"the height is the field, evaluated at the resolution the pixel can resolve")
-	# **The plan lives in its OWN include, beside the field** — the ocean evaluates the same field to find the
-	# waterline, so a copy of the parameters in a second shader is the drift this project keeps paying for. One home,
-	# included by both. It is a separate file for a reason that cost a day: `surface_field.gdshaderinc` is
-	# CONCATENATED into a Vulkan compute source for the bake and the heights kernel, and glslang refuses a
-	# non-opaque uniform outside a block there. With the uniforms inside it, both kernels stopped compiling and the
-	# heights came back empty — so the surface published untranslated and said nothing, from 2026-11-01 to 2026-11-02.
-	var plan_file := FileAccess.get_file_as_string(
-		"res://addons/stoichon/system/model/surface_plan.gdshaderinc"
-	)
-	h.check(plan_file.contains("SurfacePlan surface_plan()"),
-		"from the plan the host publishes, one place — `surface_plan.gdshaderinc`")
-	h.check(code.contains("surface_plan.gdshaderinc"),
-		"which the land includes rather than restating")
-	# **The field's include carries a struct and a function and no uniforms**, which is what keeps it legal in a
-	# compute assembly. A check rather than a note, because the failure was invisible in the draw path.
-	var declares_uniform := false
-	for line in FileAccess.get_file_as_string(
-		"res://addons/stoichon/system/model/surface_field.gdshaderinc"
-	).split("\n"):
-		if line.strip_edges().begins_with("uniform "):
-			declares_uniform = true
-	h.check(not declares_uniform,
-		"and the field include declares no uniform, so the bake and the heights kernel still compile")
-	# **The footprint must not come from the mesh.** `dFdx(up)` measures it only as faithfully as the triangulation
-	# does, so re-selecting the patches moved it at a fixed pixel — and with it the octave count, the height, the
-	# colour ramp's index and the relief normal. That is a texture that moves while the geometry does not, which is
-	# what the ground did when flown towards. It is `pixel_angle / cos tilt` now, from the view alone.
-	h.check(code.contains("pixel_angle / max(dot(up, eye_direction)"),
-		"the footprint is analytic: the pixel's angle over the view cosine")
-	h.check(not code.contains("length(dFdx(up))"),
-		"and never a derivative of the mesh, which changes when the patching does")
-	# **The shader draws a FLAT picture, and that is a requirement, not a style.** Evert, 2026-11-01: *"the surface
-	# shader here is still trying to do that fake height thing ... That flat texture is what we are after, as that is
-	# what we want to be sampling to copy and move the vertexes for the surface mesh."* So both stand-ins are pinned
-	# as ABSENT — the vertex displacement (`8817f82`, superseded: the translation is the mesh's, on the CPU) and the
-	# normal tilted by the field's gradient (`relief_exaggeration`), which was relief the geometry did not have.
-	h.check(not code.contains("VERTEX +="),
-		"the vertex stage moves no height into the position, because the geometry carries it")
-	# **The tilt is BACK (2026-11-01), deliberately, and bounded.** Evert: *"I liked that shading trick, we can put
-	# some of that back in."* With the shape in the mesh it is an exaggeration of relief that exists rather than a
-	# substitute for relief that does not — so what is pinned is no longer its absence but the two faults the first
-	# version had:
-	h.check(code.contains("uniform float relief_exaggeration"),
-		"the normal may lean by a look number, as an exaggeration of the geometry's own relief")
-	# **ONE sampling of the field.** The first version took its gradient from a second evaluation at an octave count
-	# that stepped with the pixel footprint, and the shading jumped in rings. The height computed for the colour is
-	# the only one the tilt may differentiate.
-	h.check(code.count("surface_height(") == 1,
-		"and it differentiates the height already computed, not a second evaluation that steps in rings (%d call)"
-			% code.count("surface_height("))
-	h.check(code.contains("MAP_MAX_TILT / lean"),
-		"with the lean clamped, so a slope steeper than the map's ceiling cannot tip the normal")
-	# **AND THE BAND-LIMITED SUM'S DIVISOR CARRIES THE FADE.** `surface_ridged3_banded` is *normalised*, so a weight
-	# that ignored the fade made the normalised height a discontinuous function of the pixel's footprint: while an
-	# octave tapered out its contribution shrank but its weight did not, so the height sagged, and when the fade
-	# reached zero the loop broke and the weight lost that octave in one step. The footprint is the only
-	# camera-DIRECTION quantity in this shader, so rotating on the spot stepped the octave count across the frame —
-	# and the height feeds `dFdx(height)`, which is the gradient the normal leans by. Evert, 2026-11-03: *"Keeping
-	# stationary, and just adjusting the camera angle, there is a line that sweeps through the images that seems to
-	# invert the shadow direction"* — seen on Luna, where the ground is grey and the shading is all there is.
-	var field_source := FileAccess.get_file_as_string(
-		"res://addons/stoichon/system/model/surface_field.gdshaderinc"
-	)
-	h.check(field_source.contains("weight += amplitude * fade"),
-		"the band-limited sum's divisor tapers with each octave's fade, so the height cannot step")
-	h.check(not field_source.contains("weight += amplitude;"),
-		"and not the bare amplitude, which renormalised every octave that was fading out")
-	h.check(code.contains("NORMAL = unit_position"),
-		"which is set in `vertex()` from the direction, because the mesh carries no normal array")
-	# **AND THE RELIEF SOLVE STAYS IN ONE FRAME.** `NORMAL` in `fragment()` is VIEW space while `dFdx(up)` and
-	# `dFdx(height)` are BODY space, so a tangent basis built from `NORMAL` made every dot product in the 2x2 solve a
-	# mix of two frames — a meaningless scalar, whose signed determinant crosses zero on a curve of the screen as the
-	# camera TURNS, flipping the reconstructed gradient and inverting the shading on one side of it. Evert, 2026-11-03:
-	# *"the texture is the same, the rendered shadow seems to invert direction after the effect"*, with the angle
-	# alone changed. The basis is `up`, and the leaned normal is rotated into view space once, at the end.
-	h.check(code.contains("vec3 n = up;"),
-		"the relief basis is the body-space direction, not the view-space `NORMAL`")
-	h.check(not code.contains("vec3 n = NORMAL;"),
-		"and never `NORMAL`, which would mix the two frames in every term of the solve")
-	h.check(code.contains("mat3(VIEW_MATRIX * MODEL_MATRIX) * normalize(n - relief_exaggeration * gradient)"),
-		"with the leaned normal rotated into view space once, where the light loop reads it")
-	# **Absences, each one a mechanism that existed only to work around a raster.**
-	for gone in [
-		"height_map", "tile_map", "tile_count", "height_smooth(", "banded_detail(",
-		"surface_relief(", "surface_detail(", "map_width", "detail_variation",
-	]:
-		h.check(not code.contains(gone), "and no %s" % gone)
-	var material := earth.mesh_material as ShaderMaterial
-	h.check(material != null, "Earth has a surface material to read")
-	if material == null:
-		return
-	var pattern := RegEx.new()
-	pattern.compile("uniform\\s+(?:float|int)\\s+(field_\\w+)")
-	var found := pattern.search_all(code)
-	var missing: Array[String] = []
-	for match in found:
-		var name := match.get_string(1)
-		if material.get_shader_parameter(name) == null:
-			missing.append(name)
-	h.check(missing.is_empty(),
-		"every field_* uniform the shader reads is published (%d of %d)" % [
-			found.size() - missing.size(), found.size()
-		] + ("" if missing.is_empty() else " — missing: " + ", ".join(missing)))
-
 
 
 ## **The background is the real sky, and it must not become the light.**
@@ -282,75 +147,148 @@ func _test_the_star_is_a_source(h, scene: StoichonSystemScene) -> void:
 		"with the Sun's colour: warm white (%.3f, %.3f, %.3f)" % [color.r, color.g, color.b])
 
 
-func _test_surface_is_derived(h, earth: StoichonSceneBody, luna: StoichonSceneBody) -> void:
+## **The ground is the field, wired to the derivation** — one GLSL field (`surface_field.gdshaderinc`) that
+## the vertex heights and the fragment shader both compile, and a plan of derived numbers handed to the
+## material. What is pinned here is the wiring and the derivation; that the field itself looks like a planet
+## is the flight's verdict.
+func _test_the_surface_is_the_field(
+	h, earth: StoichonSceneBody, luna: StoichonSceneBody, scene: StoichonSystemScene
+) -> void:
 	var material: ShaderMaterial = earth.mesh.material_override
 	h.check(material != null and material.shader != null, "the surface carries a shader material")
 	if material == null:
 		return
-
-	# **A height field and a colour ramp**, and every number off the derivation. **One material serves both the
-	# `flat` and the `rendered` mode**, so `base_color` is not gone — it is the flat mode's knob, and the shader
-	# short-circuits every texture read to it. So the check is that the knob holds the *derived* albedo: a flat
-	# mode that fell back to a constant grey would be the old Lambertian back by the side door.
 	h.check(material.get_shader_parameter("base_color") == earth.color,
-		"the flat mode's colour is the body's derived albedo, not a constant")
-	h.check(material.get_shader_parameter("planet_radius") == earth.radius,
-		"the shader is told the body's radius, which is what turns the field's gradient into a slope")
-	var plan := StoichonSurfaceField.plan(earth.content.id, earth.radius)
-	h.check(not is_nan(plan.amplitude) and plan.amplitude > 0.0,
-		"and the plan still derives the relief amplitude (%.0f m), which is what the geometry will translate by"
-			% plan.amplitude)
-	# **No map at all, in either direction.** The shader's only sampler is the colour ramp, and the field is
-	# evaluated per pixel — so a `height_map` or a `coarse_map` would be a raster coming back in by the side door.
-	h.check(material.get_shader_parameter("height_map") == null,
-		"with no height map, because the shader evaluates the field itself")
-	h.check(material.get_shader_parameter("coarse_map") == null,
-		"and no second, fixed-resolution map for the colour to fall back to")
+		"the flat view's colour is the body's derived albedo, not a constant")
+	h.check_near(float(material.get_shader_parameter("land_roughness")), StoichonBodyRenderer.SURFACE_ROUGHNESS,
+		"with the land's own roughness", 1.0e-6)
+	h.check_near(float(material.get_shader_parameter("land_specular")), StoichonBodyRenderer.SURFACE_SPECULAR,
+		"and its specular", 1.0e-6)
+	h.check_near(float(material.get_shader_parameter("planet_radius")), earth.radius,
+		"and the body's radius for its own occlusion", 1.0e-6)
 
-	# **The ramp is the derivation's picture**: solids only, sand at the bottom and vegetation at the top.
-	# **Its bottom is NOT water any more** (2026-11-01): the liquid band was removed from `bands()`, because a blue
-	# ocean painted on the land shader has no level, no depth and nothing transparent — Evert: *"chop out the blue
-	# fake ocean. I'm happy with just sand."* The ocean gets its own layer.
-	var ramp: ImageTexture = material.get_shader_parameter("colour_ramp")
-	h.check(ramp != null, "and a colour ramp built from the derived bands")
-	if ramp != null:
-		var image := ramp.get_image()
-		var floor_colour := image.get_pixel(0, 0)
-		var land := image.get_pixel(image.get_width() - 1, 0)
-		h.check(floor_colour.r >= floor_colour.b,
-			"whose bottom is the sea FLOOR, drawn in sand rather than water (%.3f red, %.3f blue)"
-				% [floor_colour.r, floor_colour.b])
-		h.check(land.g > land.b, "and whose top is vegetation: green above blue (%.3f, %.3f)" % [land.g, land.b])
-		# **The luminance is the material's albedo**, which is the correction the bands carry — the authored
-		# palette is 2.3-3.4x brighter than the reflectance it claims.
-		h.check(floor_colour.get_luminance() < 0.35,
-			"at the solids' own darker reflectance (%.3f)" % floor_colour.get_luminance())
+	# **The plan** — every number derived, published as the struct the shader reads.
+	var plan := earth.surface_plan
+	h.check(plan != null, "Earth has a surface plan")
+	if plan == null:
+		return
+	h.check(int(material.get_shader_parameter("field_seed")) == plan.seed
+		and plan.seed == StoichonSurfaceField.seed_for("planet:earth"),
+		"the field's seed comes from the body's own id")
+	h.check_near(float(material.get_shader_parameter("field_radius")), earth.radius,
+		"the field's radius is the body's", 1.0e-3)
+	h.check_near(float(material.get_shader_parameter("field_amplitude")),
+		earth.radius * StoichonSurfaceField.RELIEF_FRACTION,
+		"the relief amplitude is the derived fraction of the radius", 1.0)
+	var finest := float(material.get_shader_parameter("field_finest"))
+	h.check_near(finest, StoichonSurfaceField.FINEST_METRES / earth.radius,
+		"and the field's floor is the float32 direction's own precision", 1.0e-12)
+	var octaves := log(1.0 / maxf(finest, 1.0e-9)) / log(2.0)
+	var bounding := (1.0 - StoichonSurfaceField.SPECTRUM_GAIN) \
+		/ maxf(1.0 - pow(StoichonSurfaceField.SPECTRUM_GAIN, maxf(octaves, 1.0)), 1.0e-6)
+	h.check_near(float(material.get_shader_parameter("field_bounding")), bounding,
+		"and the fBm normaliser is handed over, not recomputed on every evaluation", 1.0e-6)
+	var pressure := earth.content.atmosphere.surface_pressure
+	h.check_near(float(material.get_shader_parameter("field_wear")),
+		StoichonSurfaceModel.weathering(pressure),
+		"the ground's weathering is the air's own law", 1.0e-6)
+	h.check_near(float(material.get_shader_parameter("field_crater_density")),
+		StoichonSurfaceModel.crater_density(scene.content.age),
+		"the crater density is the system's age", 1.0e-6)
+	var wear := float(material.get_shader_parameter("field_wear"))
+	var floor_m := float(material.get_shader_parameter("field_crater_floor"))
+	h.check_near(floor_m, wear * StoichonSurfaceField.CRATER_MAX_RADIUS * earth.radius,
+		"the crater floor is linear in wear — Earth is fully weathered", 1.0)
+	h.check(wear > 0.99 and floor_m > earth.radius * 0.2,
+		"so a fully weathered body keeps no craters at all (floor %.0f km)" % (floor_m / 1000.0))
+	h.check_near(float(material.get_shader_parameter("field_channel")), 1.0,
+		"a liquid surface can hold channels", 1.0e-6)
 
-	# **There is ONE surface layer, and it draws the whole sphere.** The sea's layer is gone (2026-10-28): a liquid is
-	# a level, and the layer that drew it was a second material over the same triangles, which the plateau could afford
-	# only because both were unit spheres. So the cull that made the two halves complementary has to be gone with it —
-	# left in, Earth's 71 % of water would be a hole showing the far side, and nothing headless would report it.
-	# **Checked against the source**, because a `discard` is a shader fact no material can show.
-	var surface_source := FileAccess.get_file_as_string(
-		"res://addons/stoichon/render/body_surface.gdshader"
-	)
-	h.check(not surface_source.contains("discard"),
-		"with no sea layer, the ground is drawn everywhere — there is no cull left in it")
-	h.check(not surface_source.contains("has_ocean"),
-		"and no switch that could turn the cull back on")
+	# **The datum and the ramp**: sea level is a *value* inside the measured range, and the bands are textures.
+	var low := float(material.get_shader_parameter("ramp_min"))
+	var high := float(material.get_shader_parameter("ramp_max"))
+	var level := float(material.get_shader_parameter("sea_level"))
+	h.check(low < high, "the colour ramp spans a measured range (%.3f .. %.3f)" % [low, high])
+	h.check(level > low and level < high, "and the sea level sits inside it")
+	h.check(material.get_shader_parameter("colour_ramp") is Texture2D, "the colour ramp is a texture")
+	h.check(material.get_shader_parameter("shading_ramp") is Texture2D, "and so is the shading ramp")
+	h.check(earth.surface_quantiles.size() == StoichonQuantiles.QUANTILES,
+		"with a %d-entry quantile table measured off the field" % earth.surface_quantiles.size())
+	var table := StoichonMaterialTable.engine_table()
+	var star := scene.star()
+	var luminosity := StoichonStarModel.luminosity(star.content)
+	var distance := earth.position.distance_to(star.position)
+	h.check_near(level, StoichonQuantiles.value_at(earth.surface_quantiles,
+		StoichonSurfaceModel.sea_level_percentile(earth.content, table, luminosity, distance)),
+		"sea level is the liquid fraction's percentile of that table", 1.0e-6)
+	if DisplayServer.get_name() == "headless":
+		# **No device, no measurement** — the nominal table, pinned so the fallback cannot drift.
+		h.check_near(low, -1.0, "headless the ramp spans the nominal table", 1.0e-9)
+		h.check_near(high, 1.0, "headless the ramp spans the nominal table", 1.0e-9)
 
-	# **An airless body gets its own ramp rather than a shared one** — one band, one colour, end to end.
+	# **An airless body gets its own plan**: no weathering, no wear floor, no channels.
 	var luna_material: ShaderMaterial = luna.mesh.material_override
-	var luna_ramp: ImageTexture = luna_material.get_shader_parameter("colour_ramp")
-	h.check(luna_ramp != null and luna_ramp != ramp, "an airless body has a ramp of its own")
-	if luna_ramp != null:
-		var image := luna_ramp.get_image()
-		var first := image.get_pixel(0, 0)
-		var last := image.get_pixel(image.get_width() - 1, 0)
-		h.check(first.is_equal_approx(last),
-			"and being one material, it is one colour from the bottom to the top")
-	# **And there is no per-body sweep of the cull, because there is no cull**: an airless body's lowest ground is
-	# drawn like its highest, by the same line that draws Earth's sea bed.
+	h.check(luna_material != null and luna_material.get_shader_parameter("base_color") == luna.color,
+		"an airless body gets its own derived colour, not Earth's")
+	h.check_near(float(luna_material.get_shader_parameter("field_wear")), 0.0,
+		"an airless body's ground is not weathered", 1.0e-9)
+	h.check_near(float(luna_material.get_shader_parameter("field_crater_floor")), 0.0,
+		"and nothing raises its crater floor", 1.0e-9)
+	h.check_near(float(luna_material.get_shader_parameter("field_channel")), 0.0,
+		"and it has no liquid for channels", 1.0e-9)
+
+	# **A gas giant has no ground**: no plan, no field uniforms.
+	var saturn := scene.body_by_id("planet:saturn")
+	if saturn != null:
+		h.check(saturn.surface_plan == null, "a gas giant has no surface plan")
+		var giant := saturn.mesh.material_override as ShaderMaterial
+		h.check(giant != null and giant.get_shader_parameter("field_seed") == null,
+			"and its material is handed no field")
+
+	# **The shader derives nothing and reads the one field**: the include is there, the height is the vertex's
+	# plus the detail, and no look knob survives.
+	var code := FileAccess.get_file_as_string("res://addons/stoichon/render/body_surface.gdshader")
+	h.check(code.contains("surface_field.gdshaderinc") and code.contains("surface_detail("),
+		"the surface shader includes the one field and evaluates its detail per pixel")
+	h.check(code.contains("UV.x + detail"), "the height is the vertex's plus the detail")
+	h.check(not code.contains("relief_exaggeration"), "and there is no exaggeration knob")
+	h.check(not code.contains("height_map"), "and no height map: the geometry carries the height")
+
+
+## **The colour ramp maps field values, not percentiles** — a band edge is the measured quantile's value, the
+## colour above it the next band's, the transition soft rather than a step, and the snow line a value too.
+## Headless, because a ramp built from the wrong percentile is the class of bug the record already paid for.
+func _test_the_ramp_places_bands_by_value(h) -> void:
+	var table := StoichonQuantiles.linear_quantiles()    # -1 .. 1
+	var red := Color(1.0, 0.0, 0.0)
+	var blue := Color(0.0, 0.0, 1.0)
+	var bands := [
+		{"from": 0.0, "to": 0.5, "color": red, "roughness": 0.9, "specular": 0.1},
+		{"from": 0.5, "to": 1.0, "color": blue, "roughness": 0.2, "specular": 0.5},
+	]
+	var ramp := StoichonBodyRenderer.surface_ramp(bands, table, {}, red)
+	h.check_near(ramp.low, -1.0, "the ramp spans the measured extremes", 1.0e-9)
+	h.check_near(ramp.high, 1.0, "the ramp spans the measured extremes", 1.0e-9)
+	var colour := ramp.colour.get_image()
+	var shading := ramp.shading.get_image()
+	# Texel i is the value -1 + 2·(i + 0.5)/256; band B starts at value_at(0.5) = 0.0, between i=127 and i=128.
+	h.check(colour.get_pixel(32, 0).r > 0.9 and colour.get_pixel(32, 0).b < 0.1,
+		"below the band edge the first band's colour is drawn")
+	h.check(colour.get_pixel(160, 0).b > 0.9 and colour.get_pixel(160, 0).r < 0.1,
+		"above it the second band's")
+	h.check_near(shading.get_pixel(32, 0).r, 0.9, "with the first band's roughness", 1.0e-3)
+	h.check_near(shading.get_pixel(160, 0).r, 0.2, "and the second band's", 1.0e-3)
+	var edge := colour.get_pixel(128, 0)
+	h.check(edge.r > 0.15 and edge.r < 0.85 and edge.b > 0.15 and edge.b < 0.85,
+		"and the edge itself is a soft blend (%.2f, %.2f)" % [edge.r, edge.b])
+	var snow := {"value": 0.5, "color": Color(1.0, 1.0, 1.0), "roughness": 0.4, "specular": 0.35}
+	var snowy := StoichonBodyRenderer.surface_ramp(bands, table, snow, red)
+	var snowy_colour := snowy.colour.get_image()
+	h.check(snowy_colour.get_pixel(160, 0).b > 0.9,
+		"the snow line does not paint below its own value")
+	h.check(snowy_colour.get_pixel(200, 0).r > 0.9 and snowy_colour.get_pixel(200, 0).b > 0.9,
+		"and above it the snow colour is drawn")
+	h.check_near(snowy.shading.get_image().get_pixel(200, 0).r, 0.4, "with the snow's roughness", 1.0e-3)
 
 
 ## The sky: that the shader's inputs are the derivation's, and that the derivation agrees with
@@ -909,9 +847,8 @@ func _test_the_air_is_drawn_only_where_its_ring_resolves(h, scene: StoichonSyste
 ## Evert, 2026-11-02, on a gas giant's picture: *"we need the vertex sphere to be generated, as the clouds are drawn
 ## on copies of it. However, we don't need to draw the displacement map on to it when the planet has no surface."*
 ##
-## Two halves, and both are asserted because either alone leaves the fault: the **displacement scale** (`amplitude`,
-## which the worker's translation and `StoichonScenePatches.cover_angle`'s basin term both read) and the **shader's own field**, which is
-## what had been painting terrain on a ball that is really the top of an atmosphere.
+## What survives the 2026-12-17 strip: the mesh is still built (the decks are copies of it), it draws the body's
+## own derived colour, and a body with no surface content gets no sea.
 func _test_a_body_without_a_surface_has_no_field(h, scene) -> void:
 	# Typed explicitly: `body_by_id` returns a Variant, so `:=` here is the `INFERENCE_ON_VARIANT` error.
 	var jupiter: StoichonSceneBody = scene.body_by_id("planet:jupiter")
@@ -919,19 +856,12 @@ func _test_a_body_without_a_surface_has_no_field(h, scene) -> void:
 	h.check(jupiter != null and earth != null, "both a giant and a surfaced body are in the scene")
 	if jupiter == null or earth == null:
 		return
-	h.check(jupiter.surface_plan != null and jupiter.surface_plan.amplitude == 0.0,
-		"a body with no surface is not displaced (Jupiter amplitude 0)")
-	h.check(earth.surface_plan != null and earth.surface_plan.amplitude > 0.0,
-		"and a body with one still is (Earth amplitude %.0f m)" % earth.surface_plan.amplitude)
 	# **The mesh still exists**, which is the other half of Evert's sentence: the decks are copies of it.
 	h.check(jupiter.mesh != null,
 		"the vertex sphere is still built, because the decks are drawn on copies of it")
 	var material := jupiter.mesh_material as ShaderMaterial
-	h.check(material != null and float(material.get_shader_parameter("has_surface")) == 0.0,
-		"and its shader is told there is no surface, so it draws a flat interior")
-	var earth_material := earth.mesh_material as ShaderMaterial
-	h.check(earth_material != null and float(earth_material.get_shader_parameter("has_surface")) == 1.0,
-		"where a surfaced body is told there is one")
+	h.check(material != null and material.get_shader_parameter("base_color") == jupiter.color,
+		"and it is drawn in the giant's own derived colour")
 
 	# **And no sea.** Evert, 2026-11-02: *"If a planet does not have a surface, it should not have an ocean either,
 	# right?"* — right, and `_liquid_material` says so by refusing a body with no surface content. Asserted because
@@ -1107,13 +1037,9 @@ func _test_the_air_takes_its_share_of_the_starlight(h, scene: StoichonSystemScen
 	h.check(code.contains("rayleigh_height") and code.contains("mie_height"),
 		"with each species through its own scale height")
 	h.check(FileAccess.get_file_as_string(
-		"res://addons/stoichon/render/body_surface.gdshader"
-	).contains("star_air_transmittance(up, body_sun, air_altitude, planet_radius)"),
-		"which the ground applies to the light it reflects")
-	h.check(FileAccess.get_file_as_string(
 		"res://addons/stoichon/atmosphere/body_deck.gdshader"
 	).contains("star_air_transmittance(p, body_sun, air_altitude, planet_radius)"),
-		"and so does a cloud — the limb spots were a cloud drawn in top-of-atmosphere sunlight")
+		"which a cloud applies to the light it reflects — the limb spots were a cloud drawn in top-of-atmosphere sunlight")
 
 	# **The dip is ONE home, and the light's colour and its occlusion both read it.** With it only in the
 	# transmittance, the sunset light kept arriving for two degrees of arc after the occlusion had multiplied it by
@@ -1127,63 +1053,20 @@ func _test_the_air_takes_its_share_of_the_starlight(h, scene: StoichonSystemScen
 	).contains("+ cloud_air_dip(air_altitude, solid_radius)"),
 		"and it is added to the elevation there, not re-derived")
 
-	# **And on the two surfaces with a specular lobe, the transmittance is SPLIT**: its brightness goes into
-	# `AO`, which the engine applies to the whole light contribution, and only its hue stays on `ALBEDO`. Scaling
-	# the albedo alone left the sun's path across the water blazing at top-of-atmosphere brightness while the sea
-	# around it went almost black — a specular lobe is built from the light, not from the reflectance.
-	for path in ["res://addons/stoichon/render/body_surface.gdshader"]:
-		var spec := FileAccess.get_file_as_string(path)
-		var named := String(path).get_file()
-		h.check(spec.contains("float air_brightness = dot(air_through"),
-			"%s measures how much light the air left (its brightness)" % named)
-		h.check(spec.contains("ALBEDO *= air_through / max(air_brightness, 1.0e-3);"),
-			"and keeps only the HUE on the reflectance, at unit brightness")
-		h.check(spec.contains("AO *= air_brightness;"),
-			"with the brightness on the light itself, so the specular loses it too")
-		# **And a highlight behind a cloud owes a BEAM's transmittance, not the diffuse one the composite applies.**
-		h.check(spec.contains("SPECULAR *= deck_specular_share("),
-			"%s dims a specular highlight by the deck's beam transmittance, not its diffuse one" % named)
 	h.check(FileAccess.get_file_as_string(
 		"res://addons/stoichon/render/deck_shadow.gdshaderinc"
 	).contains("return exp(-x) * (1.0 + x);"),
 		"the share is exp(-x)*(1+x): the ratio of a beam's to a diffuse transmittance, and never above 1")
 
 
-## **A body occludes itself, and the surface has to be told so.**
-##
-## A surface's `NORMAL` is a shading *fiction*: `body_surface.gdshader` tilts it by the ground's own relief so a
-## planet shades like terrain instead of like a billiard ball. A tilted normal faces the star from **past the
-## geometric terminator**, so a ridge that should be in darkness is drawn lit — thin bright outlines tracing every
-## coastline in the planet's dark half. Two flights have reported it, and `relief_exaggeration` 12 -> 5 with a 19°
-## clamp only narrowed it: **a clamp bounds how far a normal may lean and says nothing about where the star is.**
-##
-## So the light is zeroed where the geometry says the star is below the horizon, through `AO` with
-## `AO_LIGHT_AFFECT = 1.0` — which is the engine's direct-light occlusion, exactly a shadow, and needs no BRDF of
-## our own. Headless cannot draw it and `tests/shader_check.sh` only proves it compiles, so what is pinned here is
-## the wiring that would fail **silently**: the law is in both surface materials, and **every** drawn body is told
-## where the star is and how wide it looks.
+## **Every drawn body is told where the star is and how wide it looks** — the wiring that would fail **silently**,
+## and it outlives the ground shader stripped on 2026-12-17: the decks, the sea and the ground all read these.
 ##
 ## **The body is chosen for having no deck, and that is the point of the check.** The publish used to live inside
 ## the deck's own per-frame function, after its `decks.is_empty()` early return, so an airless body kept the
 ## uniform's default `Vector3.UP` — a northern sun on every terminator in the system, and nothing would have said
 ## so.
 func _test_the_star_occludes_itself(h, scene: StoichonSystemScene, root: Node) -> void:
-	for path in ["res://addons/stoichon/render/body_surface.gdshader"]:
-		var shader: Shader = load(path)
-		var named := String(path).get_file()
-		if shader == null:
-			h.check(false, "%s loads" % named)
-			continue
-		h.check(shader.code.contains("star_transmission.gdshaderinc"),
-			"%s includes the star's own transmission" % named)
-		# **Multiplied, not assigned** — `AO` already holds the air's brightness from the split above (hue on
-		# `ALBEDO`, brightness on `AO`), and `body_ocean.gdshader` always composed the two. A plain `=` threw the
-		# brightness away and left the sun's glint exactly as undimmed as before the split existed — Evert, flying,
-		# 2026-10-25. This check is why the fault could not come back quietly.
-		h.check(shader.code.contains("AO *= star_transmission("),
-			"%s multiplies the star's transmission into the air's brightness rather than replacing it" % named)
-		h.check(shader.code.contains("AO *= air_brightness"),
-			"and the air's brightness is in `AO` before that, which is what `*=` keeps" % [])
 	h.check(
 		FileAccess.get_file_as_string(
 			"res://addons/stoichon/render/star_transmission.gdshaderinc"
@@ -1291,7 +1174,7 @@ func _test_the_noise_comes_from_one_generator(h) -> void:
 				users += 1
 				user_names.append(named)
 			# A compiled shader that calls the generator directly must include it. One that gets the field through
-			# an include of its own — `body_surface.gdshader` through `surface_field.gdshaderinc` — still includes
+			# an include of its own — `body_deck.gdshader` through `cloud_coverage.gdshaderinc` — still includes
 			# the generator, because the include is text: nothing reaches `fnl_` without it in the same translation
 			# unit.
 			if code.contains("fnl_"):
@@ -1301,7 +1184,7 @@ func _test_the_noise_comes_from_one_generator(h) -> void:
 	# generator — which the loop above had already asserted file by file. What is worth pinning is *which* shaders
 	# must keep taking their noise from the shared generator: the ground and the deck are the two that would
 	# quietly acquire a second noise source if one were swapped in.
-	for required in ["body_deck.gdshader", "body_surface.gdshader"]:
+	for required in ["body_deck.gdshader"]:
 		h.check(user_names.has(required),
 			"%s takes its noise from the shared generator (%d users in all)" % [required, users])
 
@@ -1329,11 +1212,7 @@ static func _shader_files(root: String) -> Array[String]:
 
 
 func _test_shader_defaults_are_the_hosts(h) -> void:
-	var surface := "res://addons/stoichon/render/body_surface.gdshader"
 	var pairs := [
-		# The fallback when a publish is missed: a 1080-line 70-degree frame's centre pixel, the same unit
-		# `StoichonLod.pixel_angle` works in — not zero, which would ask for unbounded detail.
-		[surface, "pixel_angle", StoichonLod.pixel_angle(70.0, 1080.0)],
 		["res://addons/stoichon/atmosphere/body_deck.gdshader", "softness", StoichonBodyRenderer.DECK_SOFTNESS],
 	]
 	for pair in pairs:

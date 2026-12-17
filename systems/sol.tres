@@ -2312,6 +2312,8 @@ size_ceiling = 30000.0
 script = ExtResource("system")
 content_version = 1
 epoch = "2000-01-01T12:00:00"
+; Years since formation — the Sun's own age, shared by every body. A generator will derive it from the star.
+age = 4.6e9
 framing = SubResource("Framing_sol")
 start_body_id = "planet:earth"
 start_altitude = 20000000.0

@@ -3,7 +3,7 @@
 //
 // It lives in its own file because the two consumers compile differently:
 //
-//  - `StoichonCloudGpu`/`StoichonSurfaceGpu` assemble it as TEXT with a kernel and hand the result to
+//  - `StoichonCloudGpu` assembles it as TEXT with a kernel and hand the result to
 //    `shader_compile_spirv_from_source()`, which processes no directives — so `_source()` concatenates
 //    this file in front of the kernel on purpose;
 //  - a Godot fragment shader reaches it with `#include` — `body_deck.gdshader` does exactly that, for the
@@ -251,15 +251,27 @@ float fnl_os2s3(int seed, vec3 p) {
 //
 // **Faded and not skipped**, because a fade is continuous and a skip is a step: the octave count changes with distance
 // on every frame of an approach, and a sum whose terms appeared and vanished would make the ground pop as it refined.
-// Full while a pixel holds four samples per feature, gone by two — the sampling limit. `surface_height` is the one
-// consumer left, and it applies the same law by hand (`smoothstep(feature * 0.25, feature * 0.5, footprint)` in
-// `surface_field.gdshaderinc`): the ground's per-pixel field.
+// Full while a pixel holds four samples per feature, gone by two — the sampling limit. `surface_height` applied the
+// same law by hand before it was stripped on 2026-12-17; the cloud field is the consumer left.
 //
 // **The feature starts at `1/frequency`** because `p` is a direction: octave `i` samples the generator at
 // `direction * frequency * lacunarity^i`, so its feature is `1/(frequency * lacunarity^i)` radians across the sphere.
+//
+// **`damping` is weathering and nothing else**: octave `i`'s amplitude is multiplied by `exp(-damping · cycles²)`,
+// where `cycles = frequency · lacunarity^i` is that octave's wavenumber in cycles across the sphere — the
+// diffusion-shaped erosion, fine detail first. **`0.0` leaves the sum untouched**, which is the cloud field and an
+// airless body; the scale `1/W²` (and `wear`) is the surface's own constant, passed in pre-multiplied as
+// `wear/W²`, so this function knows nothing of wear beyond one number.
+//
+// **`weighted_strength` is FastNoiseLite's own `mWeightedStrength`** (`GenFractalFBm`): after each octave the
+// amplitude is multiplied by `lerp(1, (noise + 1) * 0.5, weight)` — the octave just drawn scales the strength of
+// the octaves below it, so deep noise stays rough and shallow noise goes smooth. **0 is the plain fbm** (the
+// cloud field, the surface field's own mechanisms); the surface's close-up detail passes a positive weight
+// (Evert, 2026-12-17: *"at a very large scale, the noise looks too even, I think we are missing an octave that
+// scales the strength of the noise."*).
 float fnl_fbm3_banded(
 	vec3 p, int seed, float frequency, int octaves, float gain, float lacunarity,
-	float fractal_bounding, float footprint
+	float fractal_bounding, float footprint, float damping, float weighted_strength
 ) {
 	p *= frequency;
 	float feature = 1.0 / max(frequency, 1.0e-9);
@@ -269,15 +281,21 @@ float fnl_fbm3_banded(
 
 	float sum = 0.0;
 	float amp = fractal_bounding;
+	float cycles = frequency;
 	for (int octave = 0; octave < octaves; octave++) {
 		float fade = 1.0 - smoothstep(feature * 0.25, feature * 0.5, footprint);
 		if (fade <= 0.0) {
 			break;
 		}
-		sum += fnl_os2s3(seed + octave, p) * amp * fade;
+		float damp = damping > 0.0 ? exp(-damping * cycles * cycles) : 1.0;
+		float noise = fnl_os2s3(seed + octave, p);
+		sum += noise * amp * fade * damp;
+		// FastNoiseLite's `mWeightedStrength`: the octave just drawn scales the amplitude of the next.
+		amp *= mix(1.0, (noise + 1.0) * 0.5, weighted_strength);
 		p *= lacunarity;
 		amp *= gain;
 		feature /= lacunarity;
+		cycles *= lacunarity;
 	}
 	return sum;
 }
@@ -286,5 +304,5 @@ float fnl_fbm3_banded(
 float fnl_fbm3(
 	vec3 p, int seed, float frequency, int octaves, float gain, float lacunarity, float fractal_bounding
 ) {
-	return fnl_fbm3_banded(p, seed, frequency, octaves, gain, lacunarity, fractal_bounding, 0.0);
+	return fnl_fbm3_banded(p, seed, frequency, octaves, gain, lacunarity, fractal_bounding, 0.0, 0.0, 0.0);
 }

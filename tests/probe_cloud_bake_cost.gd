@@ -18,7 +18,7 @@ func _init() -> void:
 		var opacity := StoichonCloudMaps.mean_opacity(
 			image, threshold, 1000.0
 		)
-		var quantiles := StoichonSurfaceDistribution.quantiles_of(image)
+		var quantiles := StoichonQuantiles.quantiles_of(image)
 		var old_us := Time.get_ticks_usec() - t
 		# The NEW shape: one subsampled histogram, four numbers out of it.
 		t = Time.get_ticks_usec()

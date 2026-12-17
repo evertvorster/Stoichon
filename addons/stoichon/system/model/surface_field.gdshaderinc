@@ -1,295 +1,407 @@
-// **The surface height field, as GLSL** — and the *single* implementation of it.
+// **The surface height field — one field, an evaluable function of direction, band-limited by the footprint.**
 //
-// Two consumers, and neither is a reimplementation:
+// Every reader of the ground compiles this one file: the measurement bake, the vertex heights (the geometry and
+// its normals) and the fragment shader's detail. There is no second generator and no baked height source, so the
+// map, the triangles and the pixels cannot describe different planets.
 //
-//  - `StoichonSurfaceGpu` compiles it inside a compute kernel and bakes the whole-body map from it;
-//  - `body_surface.gdshader` includes it for the detail below the map's own Nyquist.
+// ## What the field is
 //
-// The GDScript side (`StoichonSurfaceField`) owns the **numbers** — the frequencies, the octave counts, the
-// strengths, the FBM normalisers — and hands them over as a `SurfacePlan`. A constant typed in here would
-// be a second copy of a number the plan already knows, and it would drift away from the one the tests
-// check.
+//   plates + belts + fbm + craters + channels
 //
-// **Everything is sampled on the UNIT SPHERE**, never in world metres: a planet is millions of metres
-// across and the field is tens of features, so world sampling lands adjacent pixels in unrelated voxels —
-// a cloud of dots rather than structure, and worse at astronomical coordinates where a float has metres of
-// resolution. The unit direction is the one coordinate this field has.
+// - **The spectrum is one law**: the fbm's octave amplitude falls as `gain = 2^-1/2` per octave, i.e.
+//   `a(s) = s^1/2` in feature size `s`. That is the law that makes the surface zoomable: a 1 km hill carries
+//   tens of metres of relief rather than millimetres, and the slope grows as the eye approaches — real
+//   terrain's own property. A gain of 0.5 (the abandoned branch's number) gives the same slope at every scale,
+//   which reads as uniform noise.
+// - **The plates are a Voronoi partition on the sphere** — sixteen seed points, Fibonacci spread, rotated into
+//   the body's own frame — and each plate carries a level. A minority stands (continents) and the rest sag
+//   (basins): that is what makes the elevation histogram bimodal, which a single fbm never gives.
+// - **Mountain belts where two plates meet**: the difference between the nearest and second-nearest plate's
+//   dot product is the distance to the boundary in radians, so the belt falls out with no edge-distance
+//   function. Inside a belt the fbm's octaves are **ridged** (`(1 - |n|)^2`), which is the one mechanism that
+//   reads as a mountain crest rather than as bumpy ground — and it costs no extra noise evaluation, only a
+//   different shaping of the octave already drawn.
+// - **A domain warp** (three noise evaluations at a low frequency) makes the cells irregular.
+// - **Craters**: jittered lattices, one per level, built *downward* from the largest scale. Level `L`'s
+//   largest crater is `CRATER_MAX_RADIUS / 2^L` radians; a crater's depth is proportional to its own diameter
+//   (0.2 D, saturating at a basin's few kilometres), which is what makes a size distribution zoomable. A level
+//   is complete over a 2x2x2 neighbourhood when its crater radius is at most half a cell and the jitter is
+//   confined to the middle half of the cell. Density is the share of cells that hold one, so the count per
+//   level rises fourfold — `N(>D) ∝ D^-2` — and the whole population is cut off by the air's two floors
+//   (`surface_model.gd`: the smallest impactor the column lets through, and weathering, linear in `wear`).
+// - **Channels**: a canyon network cut along the zero crossings of a slow noise, gated on the liquid verdict.
+//   Meandered by the warp, band-limited by its own width. Not a drainage simulation.
 //
-// ## Land is not cloud, and the mechanisms are not the cloud field's
+// ## Band-limiting, and why it is a subtraction
 //
-// The only thing this shares with the cloud field is `noise.gdshaderinc` — a FastNoiseLite primitive, which
-// is a *noise function*, not weather. Everything the clouds are built from is wrong here, and none of it is
-// used:
+// Every mechanism has a feature size and fades to **zero** — never to its mean — as the footprint passes it:
+// `fade(feature, footprint) = 1 - smoothstep(feature/4, feature/2, footprint)` (full while a pixel holds four
+// samples per feature, gone by two — the sampling limit, the same law `noise.gdshaderinc` applies). A mean
+// would be a depression that the sum over unresolved levels does not converge from.
 //
-//  - **no zonal stretch.** `StoichonCloudField` squeezes latitude so its features are drawn out east-west,
-//    because a jet does that. **Land has no jet**: a continent is as wide as it is, and a stretched one
-//    would read as weather painted onto the ground.
-//  - **no advection, no eddies, no vortices.** A cloud is carried and torn; a plate is not. What moves rock
-//    is tectonic, and it moves it at plate boundaries.
-//  - **no bands.** Latitude structure in a cloud field is a circulation cell. Here latitude enters through
-//    nothing at all — a body's land would look the same from any axis, because a rotating sphere tessellates
-//    the same way whichever way you spin it.
+// `surface_height(p, footprint)` is the field at one footprint. `surface_detail(p, fine, coarse)` is the
+// *difference* between the field at two footprints: every component is weighted by `fade(fine) - fade(coarse)`.
+// So `height(coarse) + detail(fine, coarse) == height(fine)` — exactly, by construction — for any pair of
+// footprints. That is what makes the geometry and the fragment agree: the vertices carry `height(facet)` and
+// the fragment adds `detail(pixel, facet)`, so the drawn height is `height(pixel)` at every distance with no
+// seam, no pop and nothing left over when the two footprints meet.
 //
-// What replaces them is **geology, in three mechanisms:**
+// **`SurfaceField` is the derived half** — the body's own numbers, from the derivation (`surface_field.gd`):
 //
-//  - **Plates** — a Voronoi partition of the sphere (`Procedural Generation` §"Voronoi": *"a planet's biome
-//    or terrain zones are a partition of a sphere, and spherical Voronoi is the honest way to make one"*).
-//    Each plate carries a level, standing or sagging, which is what makes the elevation histogram
-//    **bimodal** — continents and ocean basins, which is Earth's own hypsometric signature and the reason a
-//    single fbm never looks like a planet.
-//  - **Mountain belts along the boundaries**, because that is where rock is deformed: `ridged` noise
-//    multiplied by how close the sample is to a plate edge, and by nothing else.
-//  - **Ridged noise for the crests themselves** (`1 - |n|`, squared), which is the one mechanism that reads
-//    as "mountain" rather than as "bumpy".
-//  - **A region term**, slower than a plate, multiplied into the level — so one continent stands higher than
-//    another and one basin floods deeper, with the plate interiors still flat. Added 2026-10-19 because
-//    nothing in the field was slower than a plate, and a planet of one place repeated is what that looks like.
-//
-// **The result is a field, not a height in metres, and it is not sea-levelled.** The datum is 0 and the
-// spread is about ±1; sea level is a *percentile* of this distribution, measured after the bake, so the
-// field cannot pre-empt where the ocean goes. Metres are the host's business (`plan.amplitude`).
+//     seed            a seed from the body's id, so the same world is the same ground
+//     radius          metres
+//     amplitude       metres per field unit: `radius * RELIEF_FRACTION`, Earth's ±9 km per unit
+//     wear            0..1, weathers the fbm's fine octaves and erases the craters
+//     crater_density  0..1, the share of crater cells the system's age gives
+//     crater_floor    metres: the smallest crater radius that survives (shielding or wear)
+//     channel         0..1, the liquid verdict
+//     finest          radians: the field's own smallest fbm feature (`FINEST_METRES / radius`)
+//     bounding        the fBm normaliser `(1-g)/(1-g^n)` over the octaves the floor gives — computed on the host
+//                     so no evaluation pays a `pow` for a number that is a constant of the body
 
-struct SurfacePlan {
+struct SurfaceField {
 	int seed;
-	float continent_frequency;
-	int continent_octaves;
-	float ridge_frequency;
-	int ridge_octaves;
-	float warp_frequency;
-	int warp_octaves;
-	float warp_strength;
-	float ridge_strength;
-	float continent_share;
-	float plate_bias_share;
-	float belt_width;
-	float plate_phase;
-	float gain;
-	float lacunarity;
-	float continent_bounding;
-	float warp_bounding;
-	float region_frequency;
-	int region_octaves;
-	float region_share;
-	float region_bounding;
-	float mottle_plain_gain;
+	float radius;
+	float amplitude;
+	float wear;
+	float crater_density;
+	float crater_floor;
+	float channel;
+	float finest;
+	float bounding;
 };
 
-// **How many plates.** Fourteen, which is Earth's count of major plates, and it is a *shape* number rather
-// than a derived one: nothing in a body's composition says how it fractured. A rock with no air will want
-// craters and few plates, an ice shell long cracks — those are the next mechanisms, and this is the seam
-// they join at.
-const int SURFACE_PLATES = 14;
-// `pi * (3 - sqrt(5))`, the golden angle: successive Fibonacci points turn by this much, which is what
-// makes them quasi-uniform on the sphere.
-const float SURFACE_GOLDEN_ANGLE = 2.3999632297286535;
+const float SURFACE_TAU = 6.283185307179586;
+
+// **One spectrum law.** `a(s) ∝ s^H` with `H = 1/2` — amplitude `2^-1/2` per octave.
+const float SURFACE_GAIN = 0.7071067811865476;
+const float SURFACE_LACUNARITY = 2.0;
+// A guard from the finest feature and the base frequency (log2(1/finest) + slack), not a tuning knob.
+const int SURFACE_MAX_OCTAVES = 24;
+// A GUESS: the largest feature is one radian across, so the octave stack starts at the continent scale.
+// Settled by the elevation histogram's shape against Earth's hypsometry.
+const float SURFACE_BASE_FREQUENCY = 1.0;
+// A GUESS: the fBm's share of the field's range — the plates carry the rest. Settled by the measured range
+// against Earth's ±9 km and by the flight.
+const float SURFACE_FBM_AMPLITUDE = 0.34;
+
+// The plate partition. `SURFACE_PLATE_SCALE` is the structure's own feature (its fade), the blend is how far
+// from a boundary the two levels average, the belt is how wide the mountain belt is — both in dot units, which
+// near a boundary are radians.
+// A GUESS: the plate count and the levels' spread — no plate model is derived yet. Settled by the elevation
+// histogram's bimodality (two modes, the sea level in the gap) against Earth's hypsometry.
+const int SURFACE_PLATE_COUNT = 16;
+const float SURFACE_PLATE_SCALE = 0.55;
+const float SURFACE_PLATE_BLEND = 0.035;
+// A GUESS: how wide a mountain belt is. Settled by a flight over a continent margin.
+const float SURFACE_BELT_WIDTH = 0.055;
+// A GUESS: the share of plates that stand (continents). Settled by the derived sea-level percentile landing at
+// the foot of the standing mode rather than in the gap.
+const float SURFACE_STANDING_FRACTION = 0.34;
+// A GUESS: the warp's amplitude and frequency. Settled by how irregular the plate margins look in flight.
+const float SURFACE_WARP = 0.12;
+const float SURFACE_WARP_FREQUENCY = 1.7;
+
+// Weathering: octave `i` loses `exp(-wear · (freq/W)^2)` — a diffusion-shaped damping, fine octaves first, so the
+// plate scale barely moves while the texture softens. `W` is where a fully weathered body loses 1/e of an octave:
+// 1e5 rad^-1 is a 64 m feature on Earth, so Earth keeps its terrain down to a few tens of metres and loses the
+// very finest, while an airless body (wear 0) is untouched. (The record's 120 was that same choice for an octave
+// stack that topped out near 88 rad^-1; the stack now runs to the field's floor.)
+// A GUESS: settled by a flight at a few hundred metres over Earth — is the finest octave too rough or too smooth.
+const float SURFACE_WEAR_DAMPING_CYCLES = 100000.0;
+
+// Craters. Level `L`'s largest crater is `SURFACE_CRATER_MAX_RADIUS / 2^L` radians; its cell is twice that.
+// Depth is `0.2 · diameter = 0.4 · radius`, capped at a basin's depth. `SURFACE_CRATER_MAX_LEVELS` is where a
+// float32 direction stops resolving the lattice (level 17 is a 24 m crater on Earth, a 0.03 cell quantum) —
+// measured, not chosen.
+// A GUESS: the top crater radius (a global basin size). Settled by the lunar crater count at a stated diameter.
+const float SURFACE_CRATER_MAX_RADIUS = 0.25;
+const int SURFACE_CRATER_MAX_LEVELS = 17;
+// Measured on the abandoned craters branch: depth is 0.2 × the crater's own diameter.
+const float SURFACE_CRATER_DEPTH_RATIO = 0.4;
+// A GUESS: a basin's depth cap ("a few km"). Settled by the measured depths of lunar and Martian basins.
+const float SURFACE_CRATER_MAX_DEPTH = 2500.0;
+// A GUESS: the rim's height as a share of the bowl's depth. Settled by a flight with the ground at metres.
+const float SURFACE_CRATER_RIM = 0.22;
+
+// Channels: the zero crossings of a slow noise, cut to a fixed depth where the liquid verdict allows.
+// A GUESS: the network's frequency, the canyon width and depth, and the width the band limit fades at — none
+// derived. Settled by a flight at a few kilometres over Earth and by a canyon's measured width.
+const float SURFACE_CHANNEL_FREQUENCY = 16.0;
+const float SURFACE_CHANNEL_WIDTH = 0.03;
+const float SURFACE_CHANNEL_DEPTH = 0.04;
+const float SURFACE_CHANNEL_FEATURE = 0.004;
 
 
-// **A plate's centre: a Fibonacci lattice, turned by the body's own phase.**
-//
-// A lattice rather than a hash, deliberately: it is *exactly* the same arithmetic in GDScript and in GLSL
-// (no integer mixing to agree on, which is where a cross-language invariant usually breaks), and it needs
-// no buffer to carry it — which matters because the fragment shader will want this field too, and a
-// fragment shader cannot read the compute kernel's `shared` memory. What the lattice gives up in
-// irregularity, the domain warp below restores: the distance test is made from the **warped** direction, so
-// the cells come out irregular while the centres stay put.
-vec3 surface_plate_centre(int index, float phase) {
-	float z = 1.0 - (2.0 * float(index) + 1.0) / float(SURFACE_PLATES);
-	float ring = sqrt(max(1.0 - z * z, 0.0));
-	float angle = float(index) * SURFACE_GOLDEN_ANGLE + phase;
-	return vec3(ring * cos(angle), z, ring * sin(angle));
+// A deterministic hash to [0, 1). Unsigned arithmetic wraps by definition in GLSL, and `uint()` of a negative
+// int is the two's-complement value, so two devices agree bit for bit.
+float surface_rand(int seed, int index) {
+	uint h = uint(seed) * 2654435761u ^ uint(index) * 2246822519u;
+	h ^= h >> 15u;
+	h *= 3266489917u;
+	h ^= h >> 13u;
+	return float(h & 0xffffffu) * (1.0 / 16777216.0);
+}
+
+float surface_cell_rand(int seed, ivec3 cell, int salt) {
+	uint h = uint(seed) ^ uint(cell.x) * 73856093u ^ uint(cell.y) * 19349663u
+		^ uint(cell.z) * 83492791u ^ uint(salt) * 2654435761u;
+	h ^= h >> 15u;
+	h *= 2246822519u;
+	h ^= h >> 13u;
+	h *= 3266489917u;
+	h ^= h >> 16u;
+	return float(h & 0xffffffu) * (1.0 / 16777216.0);
 }
 
 
-// **Whether a plate stands or sags**, on -1..1 — the bimodality itself.
-//
-// **Two populations, and the asymmetry is what keeps them from being a coin.** A field with as many plates standing
-// as sitting puts the sea level's percentile in the middle of the gap between the two modes, which drowns every
-// standing plate to its peaks and puts every coastline on a plate boundary. A standing minority is the default
-// instead — `OCEANIC_SHARE` is the ledger — which is what Earth's own hypsometry asks for: a floor with most of the
-// area, and a minority standing clear of it. What the fraction of *water* is stays content's business.
-// **TWO POPULATIONS, not a spread.** Evert, 2026-11-02: *"a planet has to have a certain amount of rock, with a
-// surface roughness that turns into continents and islands. Then it also needs to have an amount of liquid, which would
-// then fill the lower surfaces first, and give us the ocean level. Should be calculable.... special casing things below
-// the ocean surface would make later work more difficult."*
-//
-// Continental crust and oceanic crust are different things at two different levels; a planet is not one surface with a
-// symmetric spread about its mean. So a plate is either standing or sitting, and *which* is a hash of its index — that
-// is what makes them populations rather than a slope — with the region term and the roughness on top carrying the
-// variation within each one.
-//
-// **The split is a hash, not a coin flip against the water.** The sea level is a percentile of this field, so the area
-// of ocean is whatever content says it is either way; what this decides is how much *land* exists to be flooded. At
-// 62 % oceanic plates, 71 % water leaves the sea standing in the shallow continental crust — shelves — rather than
-// drowning every standing plate down to its peaks.
-const float OCEAN_CRUST = -0.95;
-const float CONTINENT_CRUST = 0.45;
-const float OCEANIC_SHARE = 0.62;
-
-float surface_plate_level(int index, float phase) {
-	// A hash, not an interpolation: the point is that the value is one of exactly two, so the hypsometry has two modes
-	// and the sea level lands between them instead of somewhere on a ramp.
-	float hash = fract(sin(float(index) * 12.9898 + phase * 7.0) * 43758.5453);
-	return mix(CONTINENT_CRUST, OCEAN_CRUST, step(1.0 - OCEANIC_SHARE, hash));
+// **The tangent frame every slope is measured in** — `t1` along longitude-ish, `t2 = p x t1`, right-handed.
+// Both the vertex heights and the fragment shader build it the same way from the same direction, so a slope
+// written by one is read by the other in the same basis. The reference vector flips near the poles, which is
+// only a choice of basis: a vector encoded and decoded in the same frame is the same vector either way.
+void surface_frame(vec3 p, out vec3 t1, out vec3 t2) {
+	vec3 reference = abs(p.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+	t1 = normalize(cross(reference, p));
+	t2 = cross(p, t1);
 }
 
 
-// **The two things the plates decide**: the level of the one you are standing on, and how close to a
-// boundary you are (1 at an edge, 0 well inside).
-void surface_plates(vec3 q, float phase, float belt_width, out float level, out float belt) {
-	float nearest = 2.0;
-	float second = 2.0;
-	int nearest_index = 0;
-	for (int index = 0; index < SURFACE_PLATES; index++) {
-		// `1 - dot` is a monotone stand-in for the angle: 0 at the centre, 2 at the antipode.
-		float distance = 1.0 - dot(q, surface_plate_centre(index, phase));
-		if (distance < nearest) {
-			second = nearest;
-			nearest = distance;
-			nearest_index = index;
-		} else if (distance < second) {
-			second = distance;
+// **The field's own octave law** — full while a pixel holds four samples per feature, gone by two.
+float surface_fade(float feature, float footprint) {
+	return 1.0 - smoothstep(feature * 0.25, feature * 0.5, footprint);
+}
+
+
+// The domain warp: a low-frequency vec3 noise added to the direction, renormalised. It is a coordinate change
+// and not a component of the height, so it is never faded — the components themselves do that.
+vec3 surface_warp(vec3 p, SurfaceField f) {
+	vec3 n = vec3(
+		fnl_os2s3(f.seed + 101, p * SURFACE_WARP_FREQUENCY),
+		fnl_os2s3(f.seed + 102, p * SURFACE_WARP_FREQUENCY),
+		fnl_os2s3(f.seed + 103, p * SURFACE_WARP_FREQUENCY)
+	);
+	return normalize(p + SURFACE_WARP * n);
+}
+
+
+// **The plate partition**: rotates the direction into this body's plate frame, finds the nearest and
+// second-nearest of sixteen Fibonacci-spread plate centres, and returns the blended level with the belt mask
+// through `belt`. The Fibonacci spread makes the cells even; the warp above makes them irregular.
+float surface_plates(vec3 q, int seed, out float belt) {
+	float a = surface_rand(seed, 900) * SURFACE_TAU;
+	float b = (surface_rand(seed, 901) - 0.5) * SURFACE_TAU * 0.5;
+	float ca = cos(a), sa = sin(a), cb = cos(b), sb = sin(b);
+	vec3 r = vec3(q.x * ca + q.z * sa, q.y, q.z * ca - q.x * sa);
+	r = vec3(r.x, r.y * cb - r.z * sb, r.y * sb + r.z * cb);
+
+	// The golden angle's cosine and sine, so the spread is a rotation recurrence rather than sixteen trig calls.
+	const float CG = -0.7373688780783197;
+	const float SG = 0.6754902942615238;
+	float phi = surface_rand(seed, 902) * SURFACE_TAU;
+	float c = cos(phi);
+	float s = sin(phi);
+
+	float best = -2.0;
+	float second = -2.0;
+	int best_index = 0;
+	int second_index = 0;
+	for (int i = 0; i < SURFACE_PLATE_COUNT; i++) {
+		float t = (float(i) + 0.5) / float(SURFACE_PLATE_COUNT);
+		float y = 1.0 - 2.0 * t;
+		float ring = sqrt(max(0.0, 1.0 - y * y));
+		float d = dot(r, vec3(c * ring, y, s * ring));
+		if (d > best) {
+			second = best;
+			second_index = best_index;
+			best = d;
+			best_index = i;
+		} else if (d > second) {
+			second = d;
+			second_index = i;
 		}
+		float next_c = c * CG - s * SG;
+		s = s * CG + c * SG;
+		c = next_c;
 	}
-	level = surface_plate_level(nearest_index, phase);
-	// The gap between the nearest two centres is zero *on* the boundary and grows inward, so it is the
-	// boundary distance without an edge distance function.
-	belt = 1.0 - smoothstep(0.0, max(belt_width, 1.0e-4), second - nearest);
+	// **A minority stands.** 34 % of the plates carry continental crust; the rest are basins. The bias is what
+	// keeps the sea-level percentile inside the gap between the two modes rather than on a plate margin.
+	// The levels are close enough that the sea level (a percentile of the whole distribution) lands at the
+	// foot of the standing mode: continents stand ~1 km proud of the datum, not a whole mode above it — a
+	// 7 km freeboard is a planet with nothing but snow above the shoreline.
+	float u = surface_rand(seed, 2000 + best_index);
+	float l1 = (u < SURFACE_STANDING_FRACTION)
+		? 0.10 + 0.14 * surface_rand(seed, 3000 + best_index)
+		: -0.42 + 0.12 * surface_rand(seed, 3000 + best_index);
+	float u2 = surface_rand(seed, 2000 + second_index);
+	float l2 = (u2 < SURFACE_STANDING_FRACTION)
+		? 0.10 + 0.14 * surface_rand(seed, 3000 + second_index)
+		: -0.42 + 0.12 * surface_rand(seed, 3000 + second_index);
+
+	float e = max(best - second, 0.0);
+	// **At the boundary the two levels average**, so the step is continuous across it; away from it the
+	// nearest plate owns the point. The kink at the boundary is the plate margin, which is what a margin is.
+	float blend = 1.0 - smoothstep(0.0, SURFACE_PLATE_BLEND, e);
+	belt = 1.0 - smoothstep(0.0, SURFACE_BELT_WIDTH, e);
+	return mix(l1, 0.5 * (l1 + l2), blend);
 }
 
 
-// **Ridged multifractal**: crests where the noise crosses zero, sharp because the absolute value is, and
-// smooth on the flanks because the square of `1 - |n|` is.
-//
-// **Each rung is one octave through `fnl_fbm3`, not a bare `fnl_os2s3`** — the fbm wrapper is what applies
-// the R3 rotation every other sample of this generator gets, so a bare lattice call would be a *different
-// field* under the same seed. One octave also makes `fractal_bounding` exactly 1, so the rung comes back on
-// [-1, 1] and the weighting below is the whole of the shape.
-// **The ridged sum, band-limited by the pixel** — the same law as `fnl_fbm3_banded`, and full strength at
-// `footprint` 0 so a bake is untouched. `p` is already multiplied by the caller's `ridge_frequency`, so octave 0's
-// feature is one unit of `p`, which is one radian of sphere-arc.
-float surface_ridged3_banded(
-	vec3 p, int seed, int octaves, float gain, float lacunarity, float footprint
-) {
+// **The fbm, with the spectrum's one law** — damped by weathering, and ridged inside the mountain belts.
+float surface_fbm(vec3 q, float sp, float sc, SurfaceField f, float belt) {
 	float sum = 0.0;
-	float amplitude = 1.0;
-	float weight = 0.0;
-	float frequency = 1.0;
-	float feature = 1.0;
-	for (int octave = 0; octave < octaves; octave++) {
-		// **Not `sample`**: that is a RESERVED WORD in GLSL, and the error it produces names the wrong
-		// thing entirely — *"syntax error, unexpected SAMPLE, expecting COMMA or SEMICOLON"* on a line that
-		// looks correct. `filter`, `input`, `output`, `common`, `partition` and `active` are in the same set.
-		float fade = 1.0 - smoothstep(feature * 0.25, feature * 0.5, footprint);
-		if (fade <= 0.0) {
+	float amp = f.bounding;
+	float freq = SURFACE_BASE_FREQUENCY;
+	for (int i = 0; i < SURFACE_MAX_OCTAVES; i++) {
+		float feature = 1.0 / freq;
+		if (feature < f.finest) {
 			break;
 		}
-		float rung = fnl_fbm3(p, seed + octave, frequency, 1, gain, lacunarity, 1.0);
-		float ridge = 1.0 - abs(rung);
-		sum += amplitude * ridge * ridge * fade;
-		// **The divisor carries the fade TOO, and it did not until 2026-11-03.** This sum is NORMALISED, so a
-		// weight that ignored the fade made the normalised height a *discontinuous* function of the pixel's
-		// footprint: while an octave tapered out its contribution shrank but its weight did not, so the whole
-		// height sagged toward zero; and the moment that octave's fade reached 0 the loop broke and the weight
-		// lost it in one step, so the height jumped back UP.
-		//
-		// Evert, 2026-11-03: *"Keeping stationary, and just adjusting the camera angle, there is a line that
-		// sweeps through the images that seems to invert the shadow direction."* That is exactly it, and the
-		// footprint is the only camera-DIRECTION-dependent quantity in the ground shader: `pixel_angle /
-		// max(dot(up, eye_direction), 0.02)`, so rotating on the spot walks the octave count across the frame.
-		// The height feeds the colour ramp AND `dFdx(height)`/`dFdy(height)`, which is the relief gradient the
-		// normal leans by — so a step in the height flips the shading of every slope it crosses, along the
-		// locus where the count changes. Seen on Luna, where the ground is grey and the shading is all there is;
-		// Earth's ramp hides it.
-		weight += amplitude * fade;
-		amplitude *= gain;
-		frequency *= lacunarity;
-		feature /= lacunarity;
+		// `w` is zero for every octave both footprints carry whole, and for every octave neither resolves.
+		if (feature < 2.0 * sp) {
+			break;
+		}
+		if (feature < 4.0 * sc) {
+			float w = surface_fade(feature, sp) - surface_fade(feature, sc);
+			if (w > 0.0) {
+				float n = fnl_os2s3(f.seed + i, q * freq);
+				if (belt > 0.0) {
+					float ridge = 1.0 - abs(n);
+					n = mix(n, ridge * ridge, belt);
+				}
+				float damp = f.wear > 0.0
+					? exp(-f.wear * (freq / SURFACE_WEAR_DAMPING_CYCLES) * (freq / SURFACE_WEAR_DAMPING_CYCLES))
+					: 1.0;
+				sum += w * damp * amp * n;
+			}
+		}
+		amp *= SURFACE_GAIN;
+		freq *= SURFACE_LACUNARITY;
 	}
-	return sum / max(weight, 1.0e-6);
+	return sum * SURFACE_FBM_AMPLITUDE;
 }
 
 
-float surface_ridged3(vec3 p, int seed, int octaves, float gain, float lacunarity) {
-	return surface_ridged3_banded(p, seed, octaves, gain, lacunarity, 0.0);
+// **The crater population**: a jittered 3D lattice per level, built downward from the largest scale, each
+// level's contribution fading to zero as its largest crater goes sub-pixel.
+float surface_craters(vec3 p, float sp, float sc, SurfaceField f) {
+	if (f.crater_density <= 0.0) {
+		return 0.0;
+	}
+	float sum = 0.0;
+	float r_max = SURFACE_CRATER_MAX_RADIUS;
+	for (int level = 0; level < SURFACE_CRATER_MAX_LEVELS; level++) {
+		if (r_max * f.radius < f.crater_floor) {
+			break;    // this level and every finer one is below the floor
+		}
+		float cell = r_max * 2.0;
+		float feature = cell;
+		if (feature < 2.0 * sp) {
+			break;    // sub-pixel: gone, and every finer level with it
+		}
+		if (feature < 4.0 * sc) {
+			float w = surface_fade(feature, sp) - surface_fade(feature, sc);
+			if (w > 0.0) {
+				float level_sum = 0.0;
+				int salt = level * 8;
+				// **The 2x2x2 neighbourhood is complete** for radii up to half a cell with the jitter confined
+				// to the middle half: offsetting the grid half a cell puts the point at most half a cell from
+				// the nearest lattice centre, and no centre further than that can reach it.
+				ivec3 base = ivec3(floor(p / cell - 0.5));
+				for (int dz = 0; dz < 2; dz++) {
+					for (int dy = 0; dy < 2; dy++) {
+						for (int dx = 0; dx < 2; dx++) {
+							ivec3 id = base + ivec3(dx, dy, dz);
+							if (surface_cell_rand(f.seed, id, salt) > f.crater_density) {
+								continue;
+							}
+							vec3 centre = (vec3(id) + vec3(0.25 + 0.5 * surface_cell_rand(f.seed, id, salt + 1),
+								0.25 + 0.5 * surface_cell_rand(f.seed, id, salt + 2),
+								0.25 + 0.5 * surface_cell_rand(f.seed, id, salt + 3))) * cell;
+							float radius = cell * (0.2 + 0.3 * surface_cell_rand(f.seed, id, salt + 4));
+							float t = length(p - centre) / radius;
+							if (t >= 1.4) {
+								continue;
+							}
+							// Bowl, and a raised rim at its lip — a crater is not a dimple.
+							float bowl = t < 1.0 ? (t * t - 1.0) : 0.0;
+							float lip = exp(-(t - 1.0) * (t - 1.0) / 0.02);
+							float depth_m = min(SURFACE_CRATER_DEPTH_RATIO * radius * f.radius,
+								SURFACE_CRATER_MAX_DEPTH);
+							float depth = depth_m / max(f.amplitude, 1.0) * (1.0 - f.wear);
+							level_sum += depth * (bowl + SURFACE_CRATER_RIM * lip);
+						}
+					}
+				}
+				sum += w * level_sum;
+			}
+		}
+		r_max *= 0.5;
+	}
+	return sum;
 }
 
 
-// **The field.** `unit` must be a unit vector; the return is the field's own value, about ±1.
-//
-// **`footprint` is the angle one pixel spans, and it is what lets this be the ground's ONLY height source**: every
-// octave is faded where a pixel can no longer resolve it, so the same function serves a 20-pixel moon and the ground
-// at walking height, at a cost that follows what is resolvable rather than what is stored. **`0.0` means no limit**,
-// which is what the bake passes — its raster is its own resolution. Evert, 2026-10-28: *"I would like to stop having
-// a raster at all."* Before this, the height came from a baked map with a quadtree of tiles over the cap the eye could
-// see, and the raster's own texel grid decided where a coastline was.
-float surface_height(vec3 unit, SurfacePlan plan, float footprint) {
-	// **The domain warp, as a vec3**: three samples of one generator through three different swizzles of
-	// the same position, which decorrelates them without a second generator (Planet 3D's trick). A scalar
-	// warp displaces everything along one direction and looks extruded. This is also what makes the plate
-	// cells irregular without jittering their centres.
-	vec3 warp = vec3(
-		fnl_fbm3_banded(unit.yzx, plan.seed + 101, plan.warp_frequency, plan.warp_octaves,
-			plan.gain, plan.lacunarity, plan.warp_bounding, footprint),
-		fnl_fbm3_banded(unit.zxy, plan.seed + 211, plan.warp_frequency, plan.warp_octaves,
-			plan.gain, plan.lacunarity, plan.warp_bounding, footprint),
-		fnl_fbm3_banded(unit.xyz, plan.seed + 307, plan.warp_frequency, plan.warp_octaves,
-			plan.gain, plan.lacunarity, plan.warp_bounding, footprint)
-	);
-	// Back onto the sphere, because the field is a function of *direction* and nothing else may shift.
-	vec3 q = normalize(unit + plan.warp_strength * warp);
+// **The canyon network**: the zero crossings of a slow noise, cut where the liquid verdict allows.
+float surface_channels(vec3 q, float sp, float sc, SurfaceField f) {
+	if (f.channel <= 0.0) {
+		return 0.0;
+	}
+	float w = surface_fade(SURFACE_CHANNEL_FEATURE, sp) - surface_fade(SURFACE_CHANNEL_FEATURE, sc);
+	if (w <= 0.0) {
+		return 0.0;
+	}
+	float n = fnl_os2s3(f.seed + 201, q * SURFACE_CHANNEL_FREQUENCY);
+	float band = 1.0 - smoothstep(0.0, SURFACE_CHANNEL_WIDTH, abs(n));
+	return -w * f.channel * SURFACE_CHANNEL_DEPTH * band * band;
+}
 
-	float level;
-	float belt;
-	surface_plates(q, plan.plate_phase, plan.belt_width, level, belt);
 
-	// **The region term: what makes one continent stand higher than another, and one basin sit deeper.**
-	// Evert, 2026-10-19: *"the noise is far too uniform. It needs an extra slow octave to make higher and
-	// lower peaks, as well as create flat areas."* Nothing in the field was slower than a plate, so every
-	// continent had the same relief budget and the same grain — a planet of one place repeated.
-	//
-	// **Multiplied into the level rather than added to it**, because the property asked for is a *scaling* of
-	// ground that is already flat: a standing plate stands higher where the region is high and lower where it
-	// is low, a sagging plate floods deeper somewhere than elsewhere, and the interior of a plate stays flat
-	// while a slow field varies across it. An additive term would tilt those interiors instead of scaling
-	// them, which is the opposite of a plain.
-	float region = fnl_fbm3_banded(
-		q, plan.seed + 733, plan.region_frequency, plan.region_octaves,
-		plan.gain, plan.lacunarity, plan.region_bounding, footprint
-	);
-	float standing = level * (1.0 + plan.region_share * region);
+// **The field between two footprints**: every component weighted by how much more of it the finer footprint
+// resolves. `sc` at a billion radians is no coarse footprint at all (`fade(…, 1e9) == 0`), which is what
+// [method surface_height] is.
+float surface_terms(vec3 p, float sp, float sc, SurfaceField f) {
+	float plate_w = surface_fade(SURFACE_PLATE_SCALE, sp) - surface_fade(SURFACE_PLATE_SCALE, sc);
+	float channel_w = surface_fade(SURFACE_CHANNEL_FEATURE, sp) - surface_fade(SURFACE_CHANNEL_FEATURE, sc);
+	// An fbm octave can only have a weight when its feature lies between the two footprints' fades.
+	float lo = max(2.0 * sp, f.finest);
+	float hi = min(4.0 * sc, 1.0 / SURFACE_BASE_FREQUENCY);
+	bool fbm_any = hi > lo;
+	bool crater_any = f.crater_density > 0.0
+		&& f.crater_floor < SURFACE_CRATER_MAX_RADIUS * f.radius
+		&& 2.0 * sp < 2.0 * SURFACE_CRATER_MAX_RADIUS
+		&& 4.0 * sc > 2.0 * max(f.crater_floor / max(f.radius, 1.0), 1.0e-9);
+	if (plate_w <= 0.0 && channel_w <= 0.0 && !fbm_any && !crater_any) {
+		return 0.0;
+	}
+	vec3 q = surface_warp(p, f);
+	float sum = 0.0;
+	float belt = 0.0;
+	if (plate_w > 0.0 || fbm_any) {
+		// The belt mask shapes the fbm's octaves even where the plate level itself is not in the detail.
+		float level = surface_plates(q, f.seed, belt);
+		sum += plate_w * level;
+	}
+	if (fbm_any) {
+		sum += surface_fbm(q, sp, sc, f, belt);
+	}
+	if (crater_any) {
+		sum += surface_craters(p, sp, sc, f);
+	}
+	if (channel_w > 0.0) {
+		sum += surface_channels(q, sp, sc, f);
+	}
+	return sum;
+}
 
-	// **How much texture this ground is allowed.** `surface_plates` gives a plate a *constant* level, so a
-	// plate interior has no shape of its own at all — `variation` is its whole character, and it was laid over
-	// every plate at one strength. Evert, 2026-10-19: *"for most of the planet the mottling should be much
-	// less, so we have some flat plains too... it stretches all the way to the coast, so it needs to be less at
-	// low altitudes."* So the low ground gets a fraction of it and the uplands keep the grain.
-	//
-	// **The proxy is the plate level, deliberately, and NOT the sea level.** Sea level is a *percentile of this
-	// field*, measured after the bake, so attenuating by it would be circular — the attenuation would move the
-	// percentile that decided the attenuation, and a second bake would be needed to settle it. Plate level is
-	// causal, needs nothing measured, and already means "this ground is low".
-	float mottle = mix(plan.mottle_plain_gain, 1.0, smoothstep(-0.5, 0.5, level));
 
-	// **Structure within a plate**: the broad shape inside a continent, not the continents themselves —
-	// those are the plate levels, and a low-frequency fbm big enough to make its own continents would
-	// fight them and produce a planet that is neither.
-	float variation = fnl_fbm3_banded(
-		q, plan.seed + 577, plan.continent_frequency, plan.continent_octaves,
-		plan.gain, plan.lacunarity, plan.continent_bounding, footprint
-	);
-	// The `ridge_frequency` scaling moves into the footprint too: octave 0 of the ridged sum has a feature of
-	// `1/ridge_frequency` radians, not one radian.
-	float mountains = surface_ridged3_banded(
-		q * plan.ridge_frequency, plan.seed + 991, plan.ridge_octaves, plan.gain, plan.lacunarity,
-		footprint * plan.ridge_frequency
-	);
-	// Squared, so a belt is a *chain* with a crest rather than a wide band of hills.
-	float crest = belt * belt;
+// **The field at one footprint** — what the measurement bake and the vertex heights read.
+float surface_height(vec3 p, float footprint, SurfaceField f) {
+	return surface_terms(p, footprint, 1.0e9, f);
+}
 
-	// **The ridges are not scaled by `mottle`**: they are already gated to plate boundaries by `crest`, and a
-	// belt that vanished over a low plate would leave a plain with no edge, which is the one place a plain
-	// should have relief.
-	return plan.plate_bias_share * standing
-		+ plan.continent_share * mottle * variation
-		+ plan.ridge_strength * mountains * crest;
+
+// **What the finer footprint resolves that the coarser one did not** — what the fragment adds to the
+// interpolated vertex height.
+float surface_detail(vec3 p, float fine, float coarse, SurfaceField f) {
+	return surface_terms(p, fine, coarse, f);
 }

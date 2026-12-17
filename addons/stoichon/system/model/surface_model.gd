@@ -533,3 +533,60 @@ static func band_shading(material: StoichonSpecies) -> Vector2:
 	if material.melting_temperature > 0.0:
 		return Vector2(0.45, 0.35)
 	return Vector2(0.9, 0.15)
+
+
+# ===== WHAT THE AIR DOES TO THE GROUND ===========================================================
+#
+# The three drivers the surface field's craters, weathering and channels will spend (vault:
+# `Surface — atmosphere effects`). None of them is a shape: they say how much cratering survives, how
+# worn the relief is, and whether a channel can run. **Headless arithmetic**, tested against the
+# falsifier set in `tests/test_surface_atmosphere.gd`.
+
+## The pressure at which weathering has worn a surface to nothing (`wear → 1`). **Measured on the
+## abandoned craters branch** (its vault note): the one constant that spans Luna 0, Mars 0.18 and Earth 1.
+const WEAR_PRESSURE := 3000.0
+
+## **The smallest crater the air lets through, per kg/m² of column above the ground.** The pancake
+## criterion: an impactor of diameter `d` and density `ρ` clears the column `p/g` when
+## `(2/3)·ρ·d ≥ p/g`, so the smallest impactor is `d_min = 3p/(2ρg)` and the crater it makes is
+## `k · d_min`. This constant is `3k/(2ρ)` with ρ = 3000 kg/m³ (silicate) and k = 15 (simple
+## hypervelocity crater). **A GUESS**: ρ and k are calibration numbers until the falsifier table settles
+## them against Luna, Mars, Earth and Venus.
+const IMPACT_FLOOR_PER_COLUMN := 0.0075
+
+## How long crater accumulation takes to saturate a surface, in years. **A GUESS**: the Moon's 4.6 Gyr
+## highlands are saturated at the small sizes; a real production function saturates small craters first,
+## which this single curve does not.
+const CRATER_SATURATION_YEARS := 4.6e9
+
+
+## **Weathering, 0–1** — `1 − exp(−p / p₀)`, the abandoned craters branch's law.
+static func weathering(pressure: float) -> float:
+	if pressure <= 0.0:
+		return 0.0
+	return 1.0 - exp(-pressure / WEAR_PRESSURE)
+
+
+## **The smallest crater diameter the air leaves, in metres.** Zero on an airless body — nothing is
+## shielded there, so the population runs down to the field's own floor.
+static func impact_floor(pressure: float, gravity: float) -> float:
+	if pressure <= 0.0 or gravity <= 0.0:
+		return 0.0
+	return IMPACT_FLOOR_PER_COLUMN * pressure / gravity
+
+
+## **How much of the crater record a surface of this age has**, 0–1 — rising with age and saturating.
+static func crater_density(age_years: float) -> float:
+	if age_years <= 0.0:
+		return 0.0
+	return 1.0 - exp(-age_years / CRATER_SATURATION_YEARS)
+
+
+## **Whether the ground can carry a channel** — 1 where a liquid volatile is at the surface, 0 where
+## none is. The phase is `phase_of`'s own verdict, taken through `ocean_bearing`, so this cannot
+## disagree with the sea.
+static func channel_strength(
+	body: StoichonSystemBody, materials: StoichonMaterialTable, luminosity: float, distance: float
+) -> float:
+	var bearing := ocean_bearing(body, materials, luminosity, distance)
+	return 1.0 if not bearing.is_empty() and int(bearing["phase"]) == Phase.LIQUID else 0.0

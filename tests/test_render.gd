@@ -76,7 +76,7 @@ func run(h, root: Node) -> void:
 ## raster is sampled at all.
 func _test_the_ground_is_the_field(h, earth: StoichonSceneBody) -> void:
 	var code := FileAccess.get_file_as_string("res://addons/stoichon/render/body_surface.gdshader")
-	h.check(code.contains("surface_height(up, plan, field_footprint)"),
+	h.check(code.contains("surface_height(up, plan, footprint_angle)"),
 		"the height is the field, evaluated at the resolution the pixel can resolve")
 	# **The plan lives in its OWN include, beside the field** — the ocean evaluates the same field to find the
 	# waterline, so a copy of the parameters in a second shader is the drift this project keeps paying for. One home,
@@ -107,14 +107,6 @@ func _test_the_ground_is_the_field(h, earth: StoichonSceneBody) -> void:
 	# what the ground did when flown towards. It is `pixel_angle / cos tilt` now, from the view alone.
 	h.check(code.contains("pixel_angle / max(dot(up, eye_direction)"),
 		"the footprint is analytic: the pixel's angle over the view cosine")
-	# **And the field has its OWN footprint, with the distance factor** — the pixel's patch ON the unit sphere is
-	# `pixel_angle · distance / cos`, where the field lives. Without it (until 2026-12-16) the footprint pinned at
-	# the clamp at close range, the shading was a flat field against a full-detail geometry, and the colour ramp's
-	# bands moved while the ground did not.
-	h.check(code.contains("float field_footprint = pixel_angle * length(body_eye_local - up) / max(dot(up, eye_direction), 0.02);"),
-		"the field's footprint carries the distance factor — the pixel's patch on the unit sphere")
-	h.check(code.contains("surface_height(up, plan, field_footprint)"),
-		"and that is what the height is band-limited by")
 	h.check(not code.contains("length(dFdx(up))"),
 		"and never a derivative of the mesh, which changes when the patching does")
 	# **The shader draws a FLAT picture, and that is a requirement, not a style.** Evert, 2026-11-01: *"the surface

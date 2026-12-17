@@ -210,32 +210,22 @@ void fragment() {
 		SPECULAR = land_specular;
 	} else {
 		vec3 up = unit_position;
+		// **The angle one pixel spans on THIS surface, and it is the ONE currency resolution is measured in here**: the
+		// field's own octaves are faded by it, and the star's transmission is filtered by it.
+		//
+		//     footprint = pixel_angle / cos(tilt),   tilt from the surface point to the EYE
+		//
+		// **Not taken from `dFdx(up)`**, which measures the same quantity but only as faithfully as the mesh does: a
+		// derivative of an interpolated varying depends on the TRIANGULATION, so re-selecting the patches changes it
+		// at a fixed pixel — and with it the octave count, the height, the colour ramp's index and the relief normal.
+		// That is a texture that moves while the geometry does not, which is what the ground was doing when flown
+		// towards. `body_eye_local` is the eye in the body's own frame, so this is one normalize and one dot, and it
+		// is the same foreshortening the patch walk's apparent-size limit now holds constant.
+		//
+		// **The floor is the silhouette's**: at the limb a pixel covers thousands of times the surface it does under
+		// the eye, and the honest answer there is a coarse footprint — but not an unbounded one.
 		vec3 eye_direction = normalize(body_eye_local - up);
-		// **Two footprints, and they are two different quantities** — they were one variable until 2026-12-16.
-		//
-		// `footprint_angle` is **the pixel's angle at the eye**, widened by the surface's tilt: what the star's
-		// penumbra, the deck's shadow and the planetshine are filtered by. **The floor is the silhouette's**: at
-		// the limb a pixel covers thousands of times the surface it does under the eye, and the honest answer
-		// there is a coarse footprint — but not an unbounded one.
-		//
-		// **`field_footprint` is that pixel measured ON THE UNIT SPHERE**, where the field lives (a function of
-		// direction): a pixel of `pixel_angle` at a distance `d` (in body radii — `length(body_eye_local - up)`)
-		// covers a patch of the sphere `pixel_angle · d / cos(tilt)` radians across.
-		//
-		// **The distance factor was missing until 2026-12-16**: at 100 m over Earth a pixel's patch of the field
-		// is 2e-8 rad and the shader was given 1.3e-3, 65,000 times too big. The footprint then pinned at the
-		// 0.02 clamp over all but a 0.05° spot round the nadir, so at close range the shading drew a nearly flat
-		// field while the geometry carried everything — a hard edge round the nadir, a colour ramp indexed by a
-		// band-limited height against the full field's quantiles (the beach moving), and no detail arriving with
-		// descent. Evert, flying: *"a color change which gives a hard edge from between where the noise applies,
-		// and where it does not apply ... positional uncertainty on the beaches."*
-		//
-		// **Not taken from `dFdx(up)`**, which measures the same quantity but only as faithfully as the mesh does:
-		// a derivative of an interpolated varying depends on the TRIANGULATION, so re-selecting the patches
-		// changes it at a fixed pixel — and with it the octave count, the height, the colour ramp's index and
-		// the relief normal. That is a texture that moves while the geometry does not.
 		float footprint_angle = pixel_angle / max(dot(up, eye_direction), 0.02);
-		float field_footprint = pixel_angle * length(body_eye_local - up) / max(dot(up, eye_direction), 0.02);
 
 		// ===== THE GROUND, AS ITS OWN FUNCTION ====================================================
 		//
@@ -254,7 +244,7 @@ void fragment() {
 		// aliases. That is also what makes this affordable: the work follows what is *resolvable*, and a distant
 		// body has almost no pixels to spend it on.
 		SurfacePlan plan = surface_plan();
-		float height = surface_height(up, plan, field_footprint);
+		float height = surface_height(up, plan, footprint_angle);
 
 		// ===== THE RELIEF, LEANING THE LIGHT =====================================================
 		//

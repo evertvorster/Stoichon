@@ -253,12 +253,7 @@ float surface_ridged3(vec3 p, int seed, int octaves, float gain, float lacunarit
 //
 // **Carried from the abandoned craters branch** (its vault note: amplitude ∝ own diameter, a level sequence
 // built downward from the largest scale, prefilter sub-pixel features to zero, density from the radius).
-// **Seventeen levels, not twenty**: level k's lattice is `2·2^k` cells, so `pos = unit · cells` at k = 20 is a
-// float32 coordinate of ~1e6 whose cell index is quantised at ~0.06 cell — the lattice blurs and puts metre-scale
-// noise into the vertex heights (`CRATER_MAX_LEVELS` 20 → 17 after the 2026-12-16 flight). Seventeen levels reach
-// a ~6 m radius crater on the Moon, finer than any pixel the engine draws; cells at k = 16 are 131,072, where
-// float32 resolves the cell to ~0.008.
-const int CRATER_MAX_LEVELS = 17;
+const int CRATER_MAX_LEVELS = 20;
 const float CRATER_FREQUENCY = 2.0;   // cells across the sphere at level 0 — a quarter-radian basin at the largest
 const float CRATER_RADIUS_MIN = 0.2;  // of a cell: the smallest a level holds
 const float CRATER_RADIUS_MAX = 0.5;  // of a cell: neighbours touch, and the level stack does the overlapping

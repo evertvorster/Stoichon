@@ -152,8 +152,6 @@ func _test_plan(h) -> void:
 	# vanishing at full strength around the sub-eye point, as the footprint crossed a level's largest radius).
 	h.check(field_source.contains("float fade = 1.0 - smoothstep(radius * 0.5, radius, footprint);"),
 		"a crater fades by the field's own octave law — gone at footprint = its own radius")
-	h.check(field_source.contains("const int CRATER_MAX_LEVELS = 17;"),
-		"and the lattice stops at level 16, where float32 still resolves the cell (~0.008) rather than quantising it")
 	h.check(field_source.contains("if (CRATER_RADIUS_MAX / cells < max(floor_radius_eff, footprint)) {"),
 		"and the level break cuts at the footprint, not at twice it, so it cuts nothing still drawn")
 

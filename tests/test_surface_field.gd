@@ -120,8 +120,13 @@ func _test_plan(h) -> void:
 			"%s source places the plan's block before its kernel" % pair[0])
 		h.check(source.contains("surface_plan_params()"),
 			"and the kernel reads the plan through the shared assembly, not a copy of it")
-	h.check(heights_source.contains("surface_height(unit, surface_plan_params(), 0.0)"),
-		"the heights kernel asks for every octave: footprint 0 is `no limit`, so a point's height never moves with the LOD")
+	# **The heights kernel is band-limited by the vertex's own footprint**, carried in the `w` of its direction
+	# vec4 — the shortest edge at that vertex. Full detail put the geometry on a knife edge and made the ground
+	# jump on every rebuild (2026-12-16).
+	h.check(heights_source.contains("surface_height(unit, surface_plan_params(), input_dirs.dirs[index].w)"),
+		"the heights kernel evaluates the field at the vertex's own footprint (the w of its direction)")
+	h.check(heights_source.contains("vec4 dirs[]"),
+		"with the fourth slot of the direction vec4 carrying it")
 	h.check(not heights_source.contains("imageStore"),
 		"and it writes a buffer, not an image — no raster anywhere in the geometry's path")
 	# **The launch shapes, by name** — an `xy` image launch against an `x`-only buffer launch. Writing this as "the

@@ -9,9 +9,13 @@
 // the directions the lattice holds, so the geometry and the colour cannot disagree by a texel or drift apart as two
 // implementations.
 //
-// **No band limit, deliberately.** `footprint` is 0, which `surface_height` reads as *no limit*: a point's height is
-// then a pure function of its direction and never changes when the LOD does, so refining a patch only adds points
-// and never moves the ones already there. Band-limiting it later is a decision with a pop attached, not a default.
+// **Band-limited by the vertex's own footprint — the `w` of its direction vec4.** That footprint is the shortest
+// edge at the vertex, as an angle on the unit sphere, set by `StoichonScenePatches._prepare_heights`. **Without it
+// the geometry sampled the field at full detail** (footprint 0 — the crater lattice down to a few metres), several
+// times finer than the facet spacing, so a vertex's height was effectively a random draw and the ground jumped
+// whenever the walk rebuilt the mesh — Evert, 2026-12-16: *"the height of the vertexes seem to jump around when the
+// camera rotates or translates, and stops when the camera stops moving."* With the footprint each refinement adds
+// the detail the finer mesh can carry, smoothly.
 //
 // Includes `surface_params.gdshaderinc` for the plan's block, so the numbers here are the bake's and the draw
 // shader's, field for field.
@@ -35,5 +39,5 @@ void main() {
 	// bound here would need a number in the push-constant block, which the bake's layout owns. The host allocates
 	// the padding and discards the tail, so there is no branch and nothing to get wrong.
 	vec3 unit = normalize(input_dirs.dirs[index].xyz);
-	output_heights.values[index] = surface_height(unit, surface_plan_params(), 0.0);
+	output_heights.values[index] = surface_height(unit, surface_plan_params(), input_dirs.dirs[index].w);
 }

@@ -129,7 +129,9 @@ func heights(plan_data: StoichonSurfaceField.Plan, directions: PackedVector3Arra
 ## **This cannot be a `PackedVector3Array.to_byte_array()`.** That array is 24 bytes per element in this
 ## build (`real_t` is double) and the kernel reads 32-bit floats, so the downcast is a loop someone has to
 ## pay for; `StoichonScenePatches._prepare_heights` pays it on a worker.
-static func pack_directions(directions: PackedVector3Array) -> PackedByteArray:
+static func pack_directions(
+	directions: PackedVector3Array, footprints := PackedFloat32Array()
+) -> PackedByteArray:
 	if directions.is_empty():
 		return PackedByteArray()
 	var count := directions.size()
@@ -141,6 +143,12 @@ static func pack_directions(directions: PackedVector3Array) -> PackedByteArray:
 		input[index * 4] = unit.x
 		input[index * 4 + 1] = unit.y
 		input[index * 4 + 2] = unit.z
+		# **The fourth slot is the vertex's own footprint**, in radians on the unit sphere — the shortest edge at
+		# that vertex. The heights kernel band-limits the field to what the mesh can draw, so the geometry never
+		# samples a detail finer than its own facets (which put the sampled height on a knife edge and made the
+		# surface jump as the walk rebuilt the mesh — 2026-12-16). **Zero means no limit**, which is what the
+		# comparison against the bake in `tests/test_surface_gpu.gd` wants.
+		input[index * 4 + 3] = footprints[index] if index < footprints.size() else 0.0
 	return input.to_byte_array()
 
 

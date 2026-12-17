@@ -182,7 +182,13 @@ func _test_the_heights_input_is_packed_for_the_kernel(h) -> void:
 		"padded to a whole workgroup of vec4 (%d bytes)" % bytes.size())
 	h.check_near(bytes.decode_float(0), 1.0, "the first direction's x", 1.0e-6)
 	h.check_near(bytes.decode_float(4), 0.0, "and its y", 1.0e-6)
-	h.check_near(bytes.decode_float(12), 0.0, "with the pad left at zero", 1.0e-6)
+	h.check_near(bytes.decode_float(12), 0.0, "with the pad left at zero when no footprint is given", 1.0e-6)
+	var with_footprint := StoichonSurfaceGpu.pack_directions(
+		directions, PackedFloat32Array([0.5, 0.25, 0.125])
+	)
+	h.check_near(with_footprint.decode_float(12), 0.5,
+		"and the fourth slot carries the vertex's own footprint when one is passed", 1.0e-6)
+	h.check_near(with_footprint.decode_float(28), 0.25, "one per direction", 1.0e-6)
 	h.check_near(bytes.decode_float(16), 0.0, "the second direction starts one vec4 later, in x", 1.0e-6)
 	h.check_near(bytes.decode_float(20), 1.0, "and its y is the next float", 1.0e-6)
 	h.check(StoichonSurfaceGpu.pack_directions(PackedVector3Array()).is_empty(),

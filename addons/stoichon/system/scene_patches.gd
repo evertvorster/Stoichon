@@ -298,7 +298,7 @@ func _build_patch_arrays(
 	# **The heights kernel's input, prepared HERE** — 52 000 vertices measured 5 ms of the main thread's frame
 	# when the publish did it, and both inputs (the vertices and the origin) are already in this task's hands.
 	# A pure function of data, no node and no device, so it is legal on a worker.
-	_prepare_heights(body, base[0], origin)
+	_prepare_heights(body, base[0], origin, base[1], lines)
 	# **The rest of what the publish must know about THESE arrays**, for the same reason as the origin above: the
 	# request members are overwritten by the next request even when it is deferred, so a build landing after one was
 	# drawn as a LINES mesh from solid arrays, given the wrong material, its triangle count divided by six instead of
@@ -313,7 +313,10 @@ func _build_patch_arrays(
 ## The direction is recovered from the vertex exactly as `_apply_offsets` and the draw shader do: a vertex is
 ## metres from the lattice's own origin, so adding the origin back gives the offset from the body's centre, and a
 ## double-precision normalise of a 6,371 km vector is exact enough for a direction.
-func _prepare_heights(body: StoichonSceneBody, vertices: PackedVector3Array, origin: Vector3) -> void:
+func _prepare_heights(
+	body: StoichonSceneBody, vertices: PackedVector3Array, origin: Vector3,
+	indices: PackedInt32Array, edges: bool
+) -> void:
 	if body.surface_plan == null or vertices.is_empty():
 		body.patch_directions = PackedVector3Array()
 		body.patch_input = PackedByteArray()
@@ -322,8 +325,43 @@ func _prepare_heights(body: StoichonSceneBody, vertices: PackedVector3Array, ori
 	directions.resize(vertices.size())
 	for index in vertices.size():
 		directions[index] = (vertices[index] + origin).normalized()
+	# **The shortest edge at each vertex, squared — the footprint that vertex is band-limited by.** The geometry
+	# must not sample the field finer than its own facets: the craters (2026-12-16) reach a few metres, so a vertex
+	# sampled detail several times finer than the facet spacing, its height was effectively a random draw, and the
+	# surface jumped every time the walk rebuilt the mesh. A shared vertex on a seam takes the finer side's
+	# spacing, which is the band the mesh can draw there. `edges` is true for the wireframe's pair list.
+	var shortest := PackedFloat32Array()
+	shortest.resize(vertices.size())
+	shortest.fill(-1.0)
+	if edges:
+		for pair in range(0, indices.size(), 2):
+			_keep_shortest(shortest, vertices, indices[pair], indices[pair + 1])
+	else:
+		for triangle in range(0, indices.size(), 3):
+			var a := indices[triangle]
+			var b := indices[triangle + 1]
+			var c := indices[triangle + 2]
+			_keep_shortest(shortest, vertices, a, b)
+			_keep_shortest(shortest, vertices, b, c)
+			_keep_shortest(shortest, vertices, c, a)
+	var footprints := PackedFloat32Array()
+	footprints.resize(vertices.size())
+	var inverse_radius := 1.0 / maxf(body.radius, 1.0)
+	for index in vertices.size():
+		# Unreferenced lattice points (the buffer is append-only) keep 0 — no limit; they are never drawn.
+		footprints[index] = sqrt(maxf(shortest[index], 0.0)) * inverse_radius
 	body.patch_directions = directions
-	body.patch_input = StoichonSurfaceGpu.pack_directions(directions)
+	body.patch_input = StoichonSurfaceGpu.pack_directions(directions, footprints)
+
+
+static func _keep_shortest(
+	shortest: PackedFloat32Array, vertices: PackedVector3Array, a: int, b: int
+) -> void:
+	var squared := vertices[a].distance_squared_to(vertices[b])
+	if shortest[a] < 0.0 or squared < shortest[a]:
+		shortest[a] = squared
+	if shortest[b] < 0.0 or squared < shortest[b]:
+		shortest[b] = squared
 
 
 ## **Put a published mesh where its vertices were measured from — and tell the interpolator, or it glides.**
@@ -588,7 +626,7 @@ func _begin_publish(body: StoichonSceneBody, arrays: Array, lines: bool, publish
 		# **`record["origin"]`, not `body.patch_arrays_origin`** — a build that landed while this publish spans
 		# frames has already overwritten the body's copy, and these directions would then be prepared for a
 		# different vertex set than the one being published.
-		_prepare_heights(body, vertices, record["origin"] as Vector3)
+		_prepare_heights(body, vertices, record["origin"] as Vector3, arrays[1], lines)
 		record["directions"] = body.patch_directions
 		record["input"] = body.patch_input
 		body.patch_directions = PackedVector3Array()

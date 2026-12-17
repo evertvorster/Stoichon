@@ -141,6 +141,8 @@ func _test_the_ground_is_the_field(h, earth: StoichonSceneBody) -> void:
 		"with the lean clamped, so a slope steeper than the ceiling cannot tip the normal")
 	h.check(code.contains("vec3 n = up;"),
 		"the tilt basis is the body-space direction, not the view-space `NORMAL`")
+	h.check(code.contains("if (abs(det) > 1.0e-6 * basis) {"),
+		"the determinant guard is relative to the basis scale — a fixed 1e-12 skipped the tilt within kilometres of the camera")
 	h.check(code.contains("mat3(VIEW_MATRIX * MODEL_MATRIX) * normalize(n - relief_exaggeration * gradient)"),
 		"and the leaned normal is rotated into view space once, where the light loop reads it")
 	# **AND THE BAND-LIMITED SUM'S DIVISOR CARRIES THE FADE.** `surface_ridged3_banded` is *normalised*, so a weight

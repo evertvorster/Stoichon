@@ -260,7 +260,15 @@ void fragment() {
 			float c = dot(duy, t1);
 			float d = dot(duy, t2);
 			float det = a * d - b * c;
-			if (abs(det) > 1.0e-12) {
+			// **The guard is RELATIVE to the screen-space scale of the tangent basis, not a fixed 1e-12.**
+			// `det` is the area the pixel's two steps cover on the surface, so it scales as the footprint
+			// SQUARED: with the footprint now carrying the distance to the eye — 2.4e-7 rad at 1.2 km over
+			// Earth — `det` is ~6e-14, below the old threshold, and the whole tilt was skipped within a few
+			// kilometres of the camera. Evert, 2026-12-17: *"the ground near the camera is entirely
+			// featureless."* The threshold is `1e-6 · |dux||duy|` — the sine of the angle between the two
+			// screen directions — which is only degenerate at the limb where the tangent basis truly collapses.
+			float basis = sqrt(dot(dux, dux) * dot(duy, duy));
+			if (abs(det) > 1.0e-6 * basis) {
 				float dhx = dFdx(height);
 				float dhy = dFdy(height);
 				vec3 gradient = ((d * dhx - b * dhy) / det) * t1 + ((a * dhy - c * dhx) / det) * t2;

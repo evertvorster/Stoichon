@@ -376,7 +376,7 @@ float surface_channels(vec3 q, int seed, float strength, float footprint, float 
 		return 0.0;
 	}
 	float n = fnl_fbm3_banded(
-		q, seed + 1471, CHANNEL_FREQUENCY, CHANNEL_OCTAVES, 0.5, 2.0, CHANNEL_BOUNDING, footprint, 0.0
+		q, seed + 1471, CHANNEL_FREQUENCY, CHANNEL_OCTAVES, 0.5, 2.0, CHANNEL_BOUNDING, footprint, 0.0, 0.0
 	);
 	float width = CHANNEL_WIDTH * (0.6 + 0.8 * smoothstep(0.0, 0.5, relief));
 	float band = 1.0 - smoothstep(0.0, width, abs(n));
@@ -400,6 +400,9 @@ const int DETAIL_OCTAVES = 16;
 const float DETAIL_GAIN = 0.5;
 const float DETAIL_BOUNDING = 0.6666667;  // 1/(1 + 0.5 + 0.25 + …), the gain-0.5 fbm's normaliser
 const float DETAIL_AMPLITUDE = 0.055;     // field units at full strength — A GUESS
+// **How strongly each octave scales the strength of the next** — FastNoiseLite's weighted strength, the
+// `(noise + 1) * 0.5` weight: at 0 the noise is an even fbm, at 1 rough where rough and smooth where smooth.
+const float DETAIL_WEIGHT = 0.8;          // A GUESS
 // **A slow octave that scales the strength.** Without it the detail is the same everywhere and reads as an
 // even wash at a continent's scale — Evert, 2026-12-17: *"at a very large scale, the noise looks too even, I
 // think we are missing an octave that scales the strength of the noise."* One octave of the same generator at
@@ -413,11 +416,11 @@ float surface_detail(vec3 unit, int seed, float map_width, float footprint) {
 	// **The strength octave** — one slow rung, remapped to [DETAIL_STRENGTH_FLOOR, 1] with a smoothstep so
 	// there are clear rough and plain regions rather than a wash of near-average.
 	float slow = fnl_fbm3_banded(
-		unit, seed + 5309, DETAIL_STRENGTH_FREQUENCY, 1, 0.5, 2.0, 1.0, footprint, 0.0
+		unit, seed + 5309, DETAIL_STRENGTH_FREQUENCY, 1, 0.5, 2.0, 1.0, footprint, 0.0, 0.0
 	);
 	float strength = mix(DETAIL_STRENGTH_FLOOR, 1.0, smoothstep(0.35, 0.65, slow * 0.5 + 0.5));
 	float detail = fnl_fbm3_banded(
-		unit, seed + 4211, frequency, DETAIL_OCTAVES, DETAIL_GAIN, 2.0, DETAIL_BOUNDING, footprint, 0.0
+		unit, seed + 4211, frequency, DETAIL_OCTAVES, DETAIL_GAIN, 2.0, DETAIL_BOUNDING, footprint, 0.0, DETAIL_WEIGHT
 	);
 	return DETAIL_AMPLITUDE * strength * detail;
 }
@@ -442,11 +445,11 @@ float surface_height(vec3 unit, SurfacePlan plan, float footprint) {
 	// cells irregular without jittering their centres.
 	vec3 warp = vec3(
 		fnl_fbm3_banded(unit.yzx, plan.seed + 101, plan.warp_frequency, plan.warp_octaves,
-			plan.gain, plan.lacunarity, plan.warp_bounding, footprint, 0.0),
+			plan.gain, plan.lacunarity, plan.warp_bounding, footprint, 0.0, 0.0),
 		fnl_fbm3_banded(unit.zxy, plan.seed + 211, plan.warp_frequency, plan.warp_octaves,
-			plan.gain, plan.lacunarity, plan.warp_bounding, footprint, 0.0),
+			plan.gain, plan.lacunarity, plan.warp_bounding, footprint, 0.0, 0.0),
 		fnl_fbm3_banded(unit.xyz, plan.seed + 307, plan.warp_frequency, plan.warp_octaves,
-			plan.gain, plan.lacunarity, plan.warp_bounding, footprint, 0.0)
+			plan.gain, plan.lacunarity, plan.warp_bounding, footprint, 0.0, 0.0)
 	);
 	// Back onto the sphere, because the field is a function of *direction* and nothing else may shift.
 	vec3 q = normalize(unit + plan.warp_strength * warp);
@@ -467,7 +470,7 @@ float surface_height(vec3 unit, SurfacePlan plan, float footprint) {
 	// them, which is the opposite of a plain.
 	float region = fnl_fbm3_banded(
 		q, plan.seed + 733, plan.region_frequency, plan.region_octaves,
-		plan.gain, plan.lacunarity, plan.region_bounding, footprint, damping
+		plan.gain, plan.lacunarity, plan.region_bounding, footprint, damping, 0.0
 	);
 	float standing = level * (1.0 + plan.region_share * region);
 
@@ -488,7 +491,7 @@ float surface_height(vec3 unit, SurfacePlan plan, float footprint) {
 	// fight them and produce a planet that is neither.
 	float variation = fnl_fbm3_banded(
 		q, plan.seed + 577, plan.continent_frequency, plan.continent_octaves,
-		plan.gain, plan.lacunarity, plan.continent_bounding, footprint, damping
+		plan.gain, plan.lacunarity, plan.continent_bounding, footprint, damping, 0.0
 	);
 	// The `ridge_frequency` scaling moves into the footprint too: octave 0 of the ridged sum has a feature of
 	// `1/ridge_frequency` radians, not one radian. **The damping scales with it**: the ridged sum's own

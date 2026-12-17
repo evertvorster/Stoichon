@@ -196,7 +196,7 @@ func _test_plan(h) -> void:
 	)
 	h.check(noise_source.contains("float damp = damping > 0.0 ? exp(-damping * cycles * cycles) : 1.0;"),
 		"the fbm's banded sum takes the same law on its own octave wavenumber")
-	h.check(field_source.count("plan.warp_bounding, footprint, 0.0)") == 3,
+	h.check(field_source.count("plan.warp_bounding, footprint, 0.0, 0.0)") == 3,
 		"while the warp is not damped — a warp moves detail, it is not relief")
 	h.check(field_source.contains("plan.region_bounding, footprint, damping")
 			and field_source.contains("plan.continent_bounding, footprint, damping"),

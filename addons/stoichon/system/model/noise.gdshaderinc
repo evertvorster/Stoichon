@@ -263,9 +263,16 @@ float fnl_os2s3(int seed, vec3 p) {
 // diffusion-shaped erosion, fine detail first. **`0.0` leaves the sum untouched**, which is the cloud field and an
 // airless body; the scale `1/W²` (and `wear`) is the surface's own constant, passed in pre-multiplied as
 // `wear/W²`, so this function knows nothing of wear beyond one number.
+//
+// **`weighted_strength` is FastNoiseLite's own `mWeightedStrength`** (`GenFractalFBm`): after each octave the
+// amplitude is multiplied by `lerp(1, (noise + 1) * 0.5, weight)` — the octave just drawn scales the strength of
+// the octaves below it, so deep noise stays rough and shallow noise goes smooth. **0 is the plain fbm** (the
+// cloud field, the surface field's own mechanisms); the surface's close-up detail passes a positive weight
+// (Evert, 2026-12-17: *"at a very large scale, the noise looks too even, I think we are missing an octave that
+// scales the strength of the noise."*).
 float fnl_fbm3_banded(
 	vec3 p, int seed, float frequency, int octaves, float gain, float lacunarity,
-	float fractal_bounding, float footprint, float damping
+	float fractal_bounding, float footprint, float damping, float weighted_strength
 ) {
 	p *= frequency;
 	float feature = 1.0 / max(frequency, 1.0e-9);
@@ -282,7 +289,10 @@ float fnl_fbm3_banded(
 			break;
 		}
 		float damp = damping > 0.0 ? exp(-damping * cycles * cycles) : 1.0;
-		sum += fnl_os2s3(seed + octave, p) * amp * fade * damp;
+		float noise = fnl_os2s3(seed + octave, p);
+		sum += noise * amp * fade * damp;
+		// FastNoiseLite's `mWeightedStrength`: the octave just drawn scales the amplitude of the next.
+		amp *= mix(1.0, (noise + 1.0) * 0.5, weighted_strength);
 		p *= lacunarity;
 		amp *= gain;
 		feature /= lacunarity;
@@ -295,5 +305,5 @@ float fnl_fbm3_banded(
 float fnl_fbm3(
 	vec3 p, int seed, float frequency, int octaves, float gain, float lacunarity, float fractal_bounding
 ) {
-	return fnl_fbm3_banded(p, seed, frequency, octaves, gain, lacunarity, fractal_bounding, 0.0, 0.0);
+	return fnl_fbm3_banded(p, seed, frequency, octaves, gain, lacunarity, fractal_bounding, 0.0, 0.0, 0.0);
 }

@@ -332,8 +332,16 @@ static func ramp_image(
 			StoichonSurfaceDistribution.value_at(quantiles, float(band["to"])),
 			band["color"],
 		])
+	# **Across the MEASURED range**, not the nominal ±1: the craters take the field to about −2.65 on Luna, so a
+	# ramp built over ±1 left the bottom fifth of the ground clamped to one texel. `quantiles[0]..quantiles[last]`
+	# is that range, and it is the same pair the shader maps its position over (`field_min`/`field_max`).
+	var low := -1.0
+	var high := 1.0
+	if quantiles.size() >= 2:
+		low = quantiles[0]
+		high = quantiles[quantiles.size() - 1]
 	for index in RAMP_WIDTH:
-		var value := lerpf(-1.0, 1.0, float(index) / float(RAMP_WIDTH - 1))
+		var value := lerpf(low, high, float(index) / float(RAMP_WIDTH - 1))
 		image.set_pixel(index, 0, _band_colour(edges, value, fallback))
 	return image
 
@@ -376,6 +384,10 @@ static func surface_material(
 	# **The plan the scene built**, not a second one: it carries the body's own air numbers, and the
 	# measurement that made the ramp was taken from this same object (`StoichonSurfaceDistribution.prepare`).
 	# A caller with no plan falls back to the body-only plan — the airless, un-aged body with no craters.
+	# **The ramp's range**, as the material is built: the body's measured field extremes when the distribution
+	# has landed, the nominal ±1 otherwise — `system_scene` republishes them once the bake is measured.
+	material.set_shader_parameter("field_min", body.field_min)
+	material.set_shader_parameter("field_max", body.field_max)
 	var plan: StoichonSurfaceField.Plan = body.surface_plan
 	if plan == null:
 		plan = StoichonSurfaceField.plan(body.id, body.radius)

@@ -977,6 +977,10 @@ func _build_body(body: StoichonSceneBody) -> void:
 		# the MEASURED one; `tests/probe_surface_distribution.gd` prints the table.
 		body.field_min = entry.quantiles[0]
 		body.field_max = entry.quantiles[entry.quantiles.size() - 1]
+		# **The colour ramp spans the same measured range** — the shader indexes it over `field_min..field_max`,
+		# which is what `ramp_image` built its texels across.
+		(body.mesh_material as ShaderMaterial).set_shader_parameter("field_min", body.field_min)
+		(body.mesh_material as ShaderMaterial).set_shader_parameter("field_max", body.field_max)
 	(body.mesh_material as ShaderMaterial).set_shader_parameter("sea_level", body.sea_level)
 	# The mesh itself is built by the first `update_lod`, from the patch tree — there is no whole-sphere
 	# level to start from any more.

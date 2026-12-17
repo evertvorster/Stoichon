@@ -82,6 +82,13 @@ uniform sampler2D colour_ramp : filter_linear, repeat_disable, hint_default_blac
 // the sphere that the ship's altitude, the framings' bands and a deck's condensation level all still measure from.
 // With a bare `height` the land stood up to 1.56 km above that sphere, which was a flown fault on 2026-10-27.
 uniform float sea_level = 0.0;
+// **The field's measured extremes** — the ramp is built across these, not across the nominal ±1. The craters
+// drove the field to −2.65 on Luna against a +1.17 top, and a ramp spanning only ±1 clamped the bottom fifth
+// of the ground to one texel — the crater floors drew as a flat field ("the craters and all structures
+// dissolve into a flat field at the camera", 2026-12-16). Published from the measured quantiles, the same
+// numbers `body.field_min/max` carry for the vertex translation.
+uniform float field_min = -1.0;
+uniform float field_max = 1.0;
 uniform float planet_radius = 1.0;
 // **The moon's own light**: the direction to it in this body's frame, and what it delivers — the frame's value of a white
 // Lambertian under that illuminance, because the ground's reflectance is what multiplies it. Written every frame by
@@ -299,8 +306,10 @@ void fragment() {
 			}
 		}
 
-		// The colour, from the ramp the derivation built, indexed by the field's own value.
-		float ramp_position = clamp(height * 0.5 + 0.5, 0.0, 1.0);
+		// The colour, from the ramp the derivation built, indexed by the field's own value — **over the MEASURED
+		// range** (`field_min`..`field_max`, the same range `ramp_image` built its texels across), not the nominal
+		// ±1, or everything below −1 clamps to the bottom texel.
+		float ramp_position = clamp((height - field_min) / max(field_max - field_min, 1.0e-6), 0.0, 1.0);
 		ALBEDO = texture(colour_ramp, vec2(ramp_position, 0.5)).rgb;
 		// **The reflectance, kept**, because `ALBEDO` stops being one: the air's transmittance is multiplied into it further
 		// down (its hue there, its brightness in `AO`). The moon's light below is a radiance and multiplies a *reflectance*.

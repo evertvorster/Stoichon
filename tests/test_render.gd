@@ -76,8 +76,15 @@ func run(h, root: Node) -> void:
 ## raster is sampled at all.
 func _test_the_ground_is_the_field(h, earth: StoichonSceneBody) -> void:
 	var code := FileAccess.get_file_as_string("res://addons/stoichon/render/body_surface.gdshader")
-	h.check(code.contains("surface_height(up, plan, field_footprint)"),
-		"the height is the field, evaluated at the resolution the pixel can resolve")
+	# **The coarse height is the BAKED MAP** — one fetch, with an explicit LOD from the pixel footprint
+	# (`cloud_uv_lod`), and **the close-up detail on top** — cheap octaves finer than the map's texel. The ground
+	# no longer evaluates the field per pixel; the expensive noise is spent once, in the bake.
+	h.check(code.contains("textureLod(height_map, cloud_map_uv(up), map_lod)"),
+		"the coarse height is the baked map, sampled with an explicit LOD from the footprint")
+	h.check(code.contains("height += surface_detail(up, plan.seed, map_width, field_footprint)"),
+		"and a cheap detail layer finer than the map's texel is added on top")
+	h.check(code.count("surface_height(") == 0,
+		"the ground evaluates no field per pixel any more (%d call)" % code.count("surface_height("))
 	# **The plan lives in its OWN include, beside the field** — the ocean evaluates the same field to find the
 	# waterline, so a copy of the parameters in a second shader is the drift this project keeps paying for. One home,
 	# included by both. It is a separate file for a reason that cost a day: `surface_field.gdshaderinc` is
@@ -111,8 +118,8 @@ func _test_the_ground_is_the_field(h, earth: StoichonSceneBody) -> void:
 	# limb pinned at the 0.02 clamp (the flat far ground). `footprint_angle` stays the pixel's angle at the eye.
 	h.check(code.contains("float field_footprint = pixel_angle * length(body_eye_local - up) / max(dot(up, eye_direction), 0.02);"),
 		"the field's footprint is the pixel's patch on the unit sphere — pixel angle times the distance to the eye over the view cosine")
-	h.check(code.contains("surface_height(up, plan, field_footprint)"),
-		"and that is what the height is band-limited by")
+	h.check(code.contains("float map_lod = cloud_uv_lod(up, field_footprint, map_width);"),
+		"and that is the footprint the map's LOD and the detail are band-limited by")
 	h.check(code.contains("float footprint_angle = pixel_angle / max(dot(up, eye_direction), 0.02);"),
 		"with the pixel's angle at the eye kept for the star's penumbra")
 	h.check(code.contains("vec3 up = normalize(unit_position);"),
@@ -126,15 +133,16 @@ func _test_the_ground_is_the_field(h, earth: StoichonSceneBody) -> void:
 	# normal tilted by the field's gradient (`relief_exaggeration`), which was relief the geometry did not have.
 	h.check(not code.contains("VERTEX +="),
 		"the vertex stage moves no height into the position, because the geometry carries it")
-	# **The relief tilt is GONE — removed for good 2026-12-17.** It was re-enabled in 2026-11-01 as
-	# `relief_exaggeration`, and with the craters in the field the gradient is dominated by sub-pixel crater walls:
-	# the lean clamp saturates and the normal ends up tilted 19° in a noise direction. The relief is the geometry's.
-	for gone in [
-		"relief_exaggeration", "MAP_MAX_TILT", "dFdx(height)", "dFdy(height)", "vec3 n = up;",
-	]:
-		h.check(not code.contains(gone), "the normal is the geometric one — no %s" % gone)
-	h.check(code.count("surface_height(") == 1,
-		"one sampling of the field per pixel (%d call)" % code.count("surface_height("))
+	# **The bounded tilthis BACK, leaning by the detail's gradient** — the shading trick, and the cheap detail
+	# layer is what it differentiates. It leans the normal by at most `atan(MAP_MAX_TILT)` ~ 19°.
+	h.check(code.contains("uniform float relief_exaggeration"),
+		"the normal leans by a look number, an exaggeration of the relief the ground carries")
+	h.check(code.contains("MAP_MAX_TILT / lean"),
+		"with the lean clamped, so a slope steeper than the ceiling cannot tip the normal")
+	h.check(code.contains("vec3 n = up;"),
+		"the tilt basis is the body-space direction, not the view-space `NORMAL`")
+	h.check(code.contains("mat3(VIEW_MATRIX * MODEL_MATRIX) * normalize(n - relief_exaggeration * gradient)"),
+		"and the leaned normal is rotated into view space once, where the light loop reads it")
 	# **AND THE BAND-LIMITED SUM'S DIVISOR CARRIES THE FADE.** `surface_ridged3_banded` is *normalised*, so a weight
 	# that ignored the fade made the normalised height a discontinuous function of the pixel's footprint: while an
 	# octave tapered out its contribution shrank but its weight did not, so the height sagged, and when the fade
@@ -153,11 +161,12 @@ func _test_the_ground_is_the_field(h, earth: StoichonSceneBody) -> void:
 	h.check(code.contains("NORMAL = unit_position"),
 		"which is set in `vertex()` from the direction, because the mesh carries no normal array")
 	h.check(not code.contains("vec3 n = NORMAL;"),
-		"and no tangent basis at all, so the view-space `NORMAL` is never mixed with body-space derivatives")
-	# **Absences, each one a mechanism that existed only to work around a raster.**
+		"and never `NORMAL`, which would mix the two frames in every term of the solve")
+	# **Absences, each one a mechanism that existed only to work around a raster** — the tile quadtree and its
+	# helpers are still gone; the single whole-body map (`height_map`) and the detail layer are back.
 	for gone in [
-		"height_map", "tile_map", "tile_count", "height_smooth(", "banded_detail(",
-		"surface_relief(", "surface_detail(", "map_width", "detail_variation",
+		"tile_map", "tile_count", "height_smooth(", "banded_detail(",
+		"surface_relief(", "detail_variation",
 	]:
 		h.check(not code.contains(gone), "and no %s" % gone)
 	var material := earth.mesh_material as ShaderMaterial

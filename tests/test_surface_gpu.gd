@@ -98,25 +98,38 @@ func run(h, root: Node) -> void:
 			"and the craters change the ground (%d of %d texels, largest %.3f)"
 				% [changed, WIDTH * HEIGHT, largest])
 
-	# **The channels are a mechanism too**: the same Earth baked with the liquid verdict and without it.
-	var dry := StoichonSurfaceField.plan("planet:earth", 6.371e6)
-	var wet := StoichonSurfaceField.plan("planet:earth", 6.371e6, 0.0, 0.0, 0.0, 1.0)
-	var dry_image := gpu.bake(dry, WIDTH, HEIGHT)
-	var wet_image := gpu.bake(wet, WIDTH, HEIGHT)
-	h.check(dry_image != null and wet_image != null, "the same Earth bakes dry and wet")
-	if dry_image != null and wet_image != null:
-		var carved := 0
-		for y in HEIGHT:
-			for x in WIDTH:
-				if absf(wet_image.get_pixel(x, y).r - dry_image.get_pixel(x, y).r) > 0.005:
-					carved += 1
-		h.check(carved > 0 and carved < WIDTH * HEIGHT,
-			"and the liquid verdict carves part of the upland (%d of %d texels changed)"
-				% [carved, WIDTH * HEIGHT])
-
 	h.check(gpu.live_rids() == 2,
 		"a bake gives back everything it created — only the shader and pipeline remain (%d live)"
 			% gpu.live_rids())
+
+	# **The channels are a mechanism too**: the same Earth asked with the liquid verdict and without it, at a
+	# footprint fine enough to resolve the canyon (the carve fades below a pixel of its own width, and a 64-wide
+	# bake is far coarser than that — so this one asks the heights kernel directly). Run after the RID check above
+	# because it opens the heights pipeline.
+	var dry := StoichonSurfaceField.plan("planet:earth", 6.371e6)
+	var wet := StoichonSurfaceField.plan("planet:earth", 6.371e6, 0.0, 0.0, 0.0, 1.0)
+	var channel_dirs := PackedVector3Array()
+	for gy in 32:
+		for gx in 64:
+			var lat := PI * (float(gy) + 0.5) / 32.0 - PI * 0.5
+			var lon := TAU * (float(gx) + 0.5) / 64.0 - PI
+			channel_dirs.append(Vector3(cos(lat) * cos(lon), sin(lat), cos(lat) * sin(lon)))
+	var channel_footprints := PackedFloat32Array()
+	channel_footprints.resize(channel_dirs.size())
+	channel_footprints.fill(1.0e-4)
+	var channel_packed := StoichonSurfaceGpu.pack_directions(channel_dirs, channel_footprints)
+	var dry_heights := gpu.heights_packed(dry, channel_packed, channel_dirs.size())
+	var wet_heights := gpu.heights_packed(wet, channel_packed, channel_dirs.size())
+	h.check(dry_heights.size() == channel_dirs.size() and wet_heights.size() == channel_dirs.size(),
+		"the same Earth answers dry and wet")
+	if dry_heights.size() == channel_dirs.size() and wet_heights.size() == channel_dirs.size():
+		var carved := 0
+		for index in dry_heights.size():
+			if absf(wet_heights[index] - dry_heights[index]) > 0.001:
+				carved += 1
+		h.check(carved > 0 and carved < channel_dirs.size(),
+			"and the liquid verdict carves part of the upland (%d of %d samples changed)"
+				% [carved, channel_dirs.size()])
 
 	# ===== THE HEIGHTS, AND THAT THEY ARE THE SAME FIELD ======================================
 	#
@@ -141,7 +154,14 @@ func run(h, root: Node) -> void:
 			cos_latitude * cos(longitude), sin(latitude), cos_latitude * sin(longitude)
 		))
 		sampled.append(directions[directions.size() - 1])
-	var heights := gpu.heights(plan, directions)
+	# **The heights carry the bake's own footprint** — the map's texel, `TAU/width` — which is what `_prepare_heights`
+	# passes for every vertex, so this compares the field the bake holds with the field the geometry gets.
+	var bake_footprints := PackedFloat32Array()
+	bake_footprints.resize(directions.size())
+	bake_footprints.fill(TAU / float(WIDTH))
+	var heights := gpu.heights_packed(
+		plan, StoichonSurfaceGpu.pack_directions(directions, bake_footprints), directions.size()
+	)
 	h.check(heights.size() == directions.size(),
 		"the field answers at each direction it was asked (%d of %d)" % [heights.size(), directions.size()])
 	if heights.size() == directions.size():
@@ -168,7 +188,9 @@ func run(h, root: Node) -> void:
 	# **The staged dispatch, which is what the scene actually uses.** `dispatch_heights` returns without
 	# syncing; the data is collected a frame later. The demo above is one call, so this is the shape the game
 	# runs and the only place the split is exercised.
-	var request := gpu.dispatch_heights(plan, StoichonSurfaceGpu.pack_directions(directions), directions.size())
+	var request := gpu.dispatch_heights(
+		plan, StoichonSurfaceGpu.pack_directions(directions, bake_footprints), directions.size()
+	)
 	h.check(request >= 0 and gpu.pending_requests() == 1,
 		"a dispatch is queued and answers a request id (%d, %d pending)" % [request, gpu.pending_requests()])
 	var collected := gpu.collect_heights(request)
@@ -180,7 +202,7 @@ func run(h, root: Node) -> void:
 	# to wait until done"* and the dispatch never happens, and a `sync()` with nothing submitted logs its own
 	# error. A flight found it — the publish stages overlapped — and `gpu_check.sh` fails on any `ERROR:` in
 	# the log, so this is the run that would have said so.
-	var packed := StoichonSurfaceGpu.pack_directions(directions)
+	var packed := StoichonSurfaceGpu.pack_directions(directions, bake_footprints)
 	var first := gpu.dispatch_heights(plan, packed, directions.size())
 	var refused := gpu.dispatch_heights(plan, packed, directions.size())
 	h.check(first >= 0 and refused == StoichonSurfaceGpu.BUSY and gpu.busy(),

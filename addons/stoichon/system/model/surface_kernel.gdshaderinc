@@ -42,5 +42,10 @@ void main() {
 	// here and in the heights kernel would have been a second copy of them.
 	SurfacePlan plan = surface_plan_params();
 
-	imageStore(out_map, pos, vec4(surface_height(direction, plan, 0.0), 0.0, 0.0, 1.0));
+	// **The bake is band-limited by its own texel** — `TAU / width` radians across — so the map carries what its
+	// resolution can draw and no sub-texel craters alias into noise. The same footprint is what the vertex
+	// heights are asked for (`surface_heights_kernel` carries it in the direction's `w`), so the geometry and
+	// the map hold the same field.
+	float texel = SURFACE_TAU * params.uv_size.x / float(params.size.x);
+	imageStore(out_map, pos, vec4(surface_height(direction, plan, texel), 0.0, 0.0, 1.0));
 }

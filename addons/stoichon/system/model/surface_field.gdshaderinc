@@ -389,6 +389,28 @@ float surface_channels(vec3 q, int seed, float strength, float footprint, float 
 }
 
 
+// ===== THE CLOSE-UP DETAIL =====================================================================
+//
+// **The cheap shader's own structure, finer than the baked map's texel.** The ground samples the map for the
+// coarse height and adds this on top — a few octaves of the same noise starting at the map's own Nyquist (two
+// of its texels per feature) and band-limited by the pixel footprint exactly as the field's octaves are. It
+// is what the map cannot resolve and the mesh does not carry; nothing here is expensive, and the octaves that
+// a pixel cannot see fade out by the same law as the rest of the field.
+const int DETAIL_OCTAVES = 16;
+const float DETAIL_GAIN = 0.5;
+const float DETAIL_BOUNDING = 0.6666667;  // 1/(1 + 0.5 + 0.25 + …), the gain-0.5 fbm's normaliser
+const float DETAIL_AMPLITUDE = 0.055;     // field units at full strength — A GUESS
+
+float surface_detail(vec3 unit, int seed, float map_width, float footprint) {
+	// The map's texel is `TAU / map_width` radians across; two texels per feature is its Nyquist.
+	float frequency = map_width / (2.0 * 6.283185307179586);
+	float detail = fnl_fbm3_banded(
+		unit, seed + 4211, frequency, DETAIL_OCTAVES, DETAIL_GAIN, 2.0, DETAIL_BOUNDING, footprint, 0.0
+	);
+	return DETAIL_AMPLITUDE * detail;
+}
+
+
 // **The field.** `unit` must be a unit vector; the return is the field's own value, about ±1.
 //
 // **`footprint` is the angle one pixel spans, and it is what lets this be the ground's ONLY height source**: every

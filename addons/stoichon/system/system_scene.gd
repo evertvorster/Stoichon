@@ -977,6 +977,11 @@ func _build_body(body: StoichonSceneBody) -> void:
 		# the MEASURED one; `tests/probe_surface_distribution.gd` prints the table.
 		body.field_min = entry.quantiles[0]
 		body.field_max = entry.quantiles[entry.quantiles.size() - 1]
+		# **The baked map and its width** — the ground samples it for the coarse height, one fetch per pixel.
+		(body.mesh_material as ShaderMaterial).set_shader_parameter("height_map", entry.map_texture)
+		(body.mesh_material as ShaderMaterial).set_shader_parameter(
+			"map_width", float(StoichonSurfaceDistribution.MAP_WIDTH)
+		)
 	(body.mesh_material as ShaderMaterial).set_shader_parameter("sea_level", body.sea_level)
 	# The mesh itself is built by the first `update_lod`, from the patch tree — there is no whole-sphere
 	# level to start from any more.

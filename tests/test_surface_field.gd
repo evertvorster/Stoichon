@@ -120,8 +120,8 @@ func _test_plan(h) -> void:
 			"%s source places the plan's block before its kernel" % pair[0])
 		h.check(source.contains("surface_plan_params()"),
 			"and the kernel reads the plan through the shared assembly, not a copy of it")
-	h.check(heights_source.contains("surface_height(unit, surface_plan_params(), 0.0)"),
-		"the heights kernel asks for every octave: footprint 0 is `no limit`, so a point's height never moves with the LOD")
+	h.check(heights_source.contains("surface_height(unit, surface_plan_params(), input_dirs.dirs[index].w)"),
+		"the heights kernel band-limits by the map's texel, carried in the w of the direction vec4")
 	h.check(not heights_source.contains("imageStore"),
 		"and it writes a buffer, not an image — no raster anywhere in the geometry's path")
 	# **The launch shapes, by name** — an `xy` image launch against an `x`-only buffer launch. Writing this as "the

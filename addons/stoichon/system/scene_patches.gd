@@ -322,8 +322,13 @@ func _prepare_heights(body: StoichonSceneBody, vertices: PackedVector3Array, ori
 	directions.resize(vertices.size())
 	for index in vertices.size():
 		directions[index] = (vertices[index] + origin).normalized()
+	# **The map's texel, as the footprint every vertex is band-limited by** — `surface_kernel` bakes the map at
+	# the same footprint, so the geometry carries the field the map holds and the two cannot disagree.
+	var footprints := PackedFloat32Array()
+	footprints.resize(vertices.size())
+	footprints.fill(StoichonSurfaceDistribution.map_footprint())
 	body.patch_directions = directions
-	body.patch_input = StoichonSurfaceGpu.pack_directions(directions)
+	body.patch_input = StoichonSurfaceGpu.pack_directions(directions, footprints)
 
 
 ## **Put a published mesh where its vertices were measured from — and tell the interpolator, or it glides.**

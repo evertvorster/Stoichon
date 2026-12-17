@@ -129,7 +129,9 @@ func heights(plan_data: StoichonSurfaceField.Plan, directions: PackedVector3Arra
 ## **This cannot be a `PackedVector3Array.to_byte_array()`.** That array is 24 bytes per element in this
 ## build (`real_t` is double) and the kernel reads 32-bit floats, so the downcast is a loop someone has to
 ## pay for; `StoichonScenePatches._prepare_heights` pays it on a worker.
-static func pack_directions(directions: PackedVector3Array) -> PackedByteArray:
+static func pack_directions(
+	directions: PackedVector3Array, footprints := PackedFloat32Array()
+) -> PackedByteArray:
 	if directions.is_empty():
 		return PackedByteArray()
 	var count := directions.size()
@@ -141,6 +143,10 @@ static func pack_directions(directions: PackedVector3Array) -> PackedByteArray:
 		input[index * 4] = unit.x
 		input[index * 4 + 1] = unit.y
 		input[index * 4 + 2] = unit.z
+		# **The fourth slot is the footprint the heights kernel band-limits by** — the map's texel, so the
+		# vertex heights are the field the baked map holds. **Zero means no limit**, which is the unbounded
+		# field a test compares against.
+		input[index * 4 + 3] = footprints[index] if index < footprints.size() else 0.0
 	return input.to_byte_array()
 
 

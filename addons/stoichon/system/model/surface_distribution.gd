@@ -28,6 +28,17 @@ extends RefCounted
 ## table needs no more resolution than that to be stable to three decimals.
 const BUILD_WIDTH := 256
 
+## **The width the field is baked at for the ground** — one fixed width for every body, the map the shader
+## samples and the vertices are translated by (the *rough structure*). 4096 across is a texel `TAU/4096` =
+## 1.53 mrad, about a pixel of the 1080p default; what is finer than that is the close-up detail shader's job.
+const MAP_WIDTH := 4096
+
+
+## **The band-limit the map carries** — its own texel, in radians of sphere-arc. The bake kernel and the
+## vertex heights both ask for it, so the map and the geometry hold the same field.
+static func map_footprint() -> float:
+	return TAU / float(MAP_WIDTH)
+
 ## Entries in the percentile table. One per 1/64th of the area: enough that a band edge between two of them is a
 ## lerp and not an assumption, and few enough to publish as a `PackedFloat32Array`.
 const QUANTILES := 65
@@ -43,10 +54,15 @@ const QUANTILE_BUDGET := 1 << 18
 const HISTOGRAM_BINS := 2048
 
 
-## One body's measurement: its percentile table, or why it has none.
+## One body's measurement: its percentile table, its baked map, or why it has none.
 class Entry:
 	## The value at each 1/64th of the area, ascending — the percentile table.
 	var quantiles := PackedFloat32Array()
+	## **The baked map** — equirect, `R16F`, north at the top row, the field at `MAP_WIDTH`. The ground shader
+	## samples it for the coarse height.
+	var map: Image
+	## The same map as a mipmapped texture, handed to the ground material (`height_map`).
+	var map_texture: ImageTexture
 	## Why this body has no table, or an empty string.
 	var error := ""
 
@@ -103,7 +119,7 @@ func prepare(body_id: String, plan: StoichonSurfaceField.Plan) -> Entry:
 		_failed = true
 		entry.error = error()
 		return entry
-	var image := _gpu.bake(plan, BUILD_WIDTH, BUILD_WIDTH / 2)
+	var image := _gpu.bake(plan, MAP_WIDTH, MAP_WIDTH / 2)
 	if image == null:
 		# **One body's bake failing is not the device failing.** This used to set `_failed`, which turned a single
 		# unmeasurable body into "no body is measured" for the rest of the session, and reported it as a missing
@@ -112,9 +128,13 @@ func prepare(body_id: String, plan: StoichonSurfaceField.Plan) -> Entry:
 		return entry
 	_bakes += 1
 	entry.quantiles = quantiles_of(image)
-	# **No `ImageTexture`, no mipmaps, no width.** Nothing samples this image — it is read here, reduced to 65
-	# numbers, and dropped. Building a texture from it and handing it to a material was the *raster*, and it is what
-	# the whole of this class used to be about.
+	# **The map itself, and a mipmapped copy for the shader** — the ground samples it for its coarse height, at a
+	# LOD its own pixel footprint chooses (`cloud_uv_lod`). The copy is what takes the mips, the way
+	# `StoichonCloudMaps._map_texture` does: `entry.map` stays a plain image for reading.
+	entry.map = image
+	var mipmapped := image.duplicate()
+	mipmapped.generate_mipmaps()
+	entry.map_texture = ImageTexture.create_from_image(mipmapped)
 	return entry
 
 

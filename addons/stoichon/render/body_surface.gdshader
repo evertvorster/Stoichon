@@ -99,6 +99,18 @@ uniform float pixel_angle = 0.0012966806;
 // vegetation and ice.
 uniform float land_roughness : hint_range(0.0, 1.0) = 0.9;
 
+// **The baked height map** — the field at `map_width` across, equirect, R16F, north at the top row
+// (`StoichonSurfaceDistribution` bakes it at build). **The ground's coarse height is one texture fetch**, not
+// an evaluation of the field: the expensive noise is spent once, in the bake, like the clouds' cover map.
+uniform sampler2D height_map : filter_linear, repeat_disable, hint_default_black;
+uniform float map_width = 4096.0;
+
+// **The map's own tilt ceiling** — 0.35 is about 19°, the steepest slope the close-up detail is allowed to
+// lean the normal by. The tilt is the shading's own relief on top of the geometry's: it is removed and restored
+// with `relief_exaggeration` (the detail layer below the map's texel is what it leans by).
+const float MAP_MAX_TILT = 0.35;
+uniform float relief_exaggeration : hint_range(0.0, 6.0) = 1.0;
+
 uniform float land_specular : hint_range(0.0, 1.0) = 0.15;
 
 
@@ -209,14 +221,58 @@ void fragment() {
 		// aliases. That is also what makes this affordable: the work follows what is *resolvable*, and a distant
 		// body has almost no pixels to spend it on.
 		SurfacePlan plan = surface_plan();
-		float height = surface_height(up, plan, field_footprint);
+		// **The coarse height from the BAKED MAP — one fetch, with an explicit LOD from the pixel footprint**
+		// (`cloud_uv_lod`, the cloud map's own law: no screen derivative of a wrapping uv, and no second copy of
+		// the equirect mapping). The expensive field is spent once, in the bake; nothing here re-evaluates it.
+		float map_lod = cloud_uv_lod(up, field_footprint, map_width);
+		float height = textureLod(height_map, cloud_map_uv(up), map_lod).r;
+		// **And the close-up detail on top** — cheap octaves of the same noise finer than the map's texel,
+		// band-limited by the same footprint. This is the structure the map cannot resolve and the mesh does not
+		// carry: the ground gets its texture back up close without the field's price per pixel.
+		height += surface_detail(up, plan.seed, map_width, field_footprint);
 
-		// **No normal tilt.** The relief is the geometry's — the vertex positions — and this shader draws a flat
-		// picture coloured by the field. A tilt from the height's screen derivative was tried, re-enabled as an exaggeration,
-		// and removed for good 2026-12-17: with the craters in the field the gradient is dominated by sub-pixel
-		// walls, the lean clamp saturates, and the normal ends up tilted ~19° in a noise direction — and it was
-		// a second mechanism for a relief that the mesh already carries. The whole 2x2 solve and its four screen
-		// derivatives are gone with it.
+		// ===== THE RELIEF, LEANING THE LIGHT =====================================================
+		//
+		// **The gradient of the height already in hand**, projected onto the tangent plane and taken off the normal.
+		// `dFdx(up)` and `dFdy(up)` are the screen-space steps across the sphere, so a 2x2 solve turns the height's
+		// screen derivatives into a gradient *on the surface* — no tangent attribute, and no second sampling of the
+		// field. Length-clamped, because a slope steeper than `MAP_MAX_TILT` is one the geometry is already showing.
+		if (relief_exaggeration > 0.0) {
+			// **The tangent basis is `up`, the BODY-space direction, and it was `NORMAL` until 2026-11-03.**
+			// `NORMAL` inside `fragment()` is in VIEW space — this file says so two hundred lines up — while
+			// `dFdx(up)` and `dFdx(height)` are body space. So every dot product below was between two vectors
+			// in DIFFERENT FRAMES: a meaningless scalar that moves only when the camera's orientation does.
+			// `det` is a signed quantity built from those scalars, so it crosses zero on a curve of the screen
+			// as the camera turns, and the reconstructed gradient blows up and FLIPS across it.
+			//
+			// Evert, 2026-11-03, and it is a perfect description of that: *"Keeping stationary, and just
+			// adjusting the camera angle, there is a line that sweeps through the images that seems to invert
+			// the shadow direction… The texture is the same, the rendered shadow seems to invert direction
+			// after the effect."* The texture is the same because `ALBEDO` never sees this; the shading inverts
+			// because `NORMAL` does. Seen on Luna, where grey ground leaves shading as the only signal.
+			vec3 n = up;
+			vec3 t1 = normalize(cross(n, abs(n.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+			vec3 t2 = cross(n, t1);
+			vec3 dux = dFdx(up);
+			vec3 duy = dFdy(up);
+			float a = dot(dux, t1);
+			float b = dot(dux, t2);
+			float c = dot(duy, t1);
+			float d = dot(duy, t2);
+			float det = a * d - b * c;
+			if (abs(det) > 1.0e-12) {
+				float dhx = dFdx(height);
+				float dhy = dFdy(height);
+				vec3 gradient = ((d * dhx - b * dhy) / det) * t1 + ((a * dhy - c * dhx) / det) * t2;
+				float lean = length(gradient);
+				if (lean > MAP_MAX_TILT) {
+					gradient *= MAP_MAX_TILT / lean;
+				}
+				// **Body space -> view space, once, at the end** — the same transform the sea does for its wave
+				// normal, and the only reason the solve above can stay in one frame throughout.
+				NORMAL = normalize(mat3(VIEW_MATRIX * MODEL_MATRIX) * normalize(n - relief_exaggeration * gradient));
+			}
+		}
 
 		// The colour, from the ramp the derivation built, indexed by the field's own value.
 		float ramp_position = clamp(height * 0.5 + 0.5, 0.0, 1.0);

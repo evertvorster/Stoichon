@@ -9,9 +9,10 @@
 // the directions the lattice holds, so the geometry and the colour cannot disagree by a texel or drift apart as two
 // implementations.
 //
-// **No band limit, deliberately.** `footprint` is 0, which `surface_height` reads as *no limit*: a point's height is
-// then a pure function of its direction and never changes when the LOD does, so refining a patch only adds points
-// and never moves the ones already there. Band-limiting it later is a decision with a pop attached, not a default.
+// **Band-limited by the map's texel** — the `w` of the direction vec4, set by `_prepare_heights` to
+// `StoichonSurfaceDistribution.map_footprint()`. The vertex heights are then the same field the baked map holds
+// (the bake kernel asks for the same footprint), so the geometry and the colour cannot disagree about the
+// coastline. `0.0` means no limit, which a comparison against the unbounded field uses.
 //
 // Includes `surface_params.gdshaderinc` for the plan's block, so the numbers here are the bake's and the draw
 // shader's, field for field.
@@ -35,5 +36,5 @@ void main() {
 	// bound here would need a number in the push-constant block, which the bake's layout owns. The host allocates
 	// the padding and discards the tail, so there is no branch and nothing to get wrong.
 	vec3 unit = normalize(input_dirs.dirs[index].xyz);
-	output_heights.values[index] = surface_height(unit, surface_plan_params(), 0.0);
+	output_heights.values[index] = surface_height(unit, surface_plan_params(), input_dirs.dirs[index].w);
 }

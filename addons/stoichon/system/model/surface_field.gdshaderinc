@@ -400,14 +400,26 @@ const int DETAIL_OCTAVES = 16;
 const float DETAIL_GAIN = 0.5;
 const float DETAIL_BOUNDING = 0.6666667;  // 1/(1 + 0.5 + 0.25 + …), the gain-0.5 fbm's normaliser
 const float DETAIL_AMPLITUDE = 0.055;     // field units at full strength — A GUESS
+// **A slow octave that scales the strength.** Without it the detail is the same everywhere and reads as an
+// even wash at a continent's scale — Evert, 2026-12-17: *"at a very large scale, the noise looks too even, I
+// think we are missing an octave that scales the strength of the noise."* One octave of the same generator at
+// a continental feature: rough ground here, plain ground a thousand kilometres away. A GUESS.
+const float DETAIL_STRENGTH_FREQUENCY = 1.7;
+const float DETAIL_STRENGTH_FLOOR = 0.2;  // the quietest ground keeps this share of the detail
 
 float surface_detail(vec3 unit, int seed, float map_width, float footprint) {
 	// The map's texel is `TAU / map_width` radians across; two texels per feature is its Nyquist.
 	float frequency = map_width / (2.0 * 6.283185307179586);
+	// **The strength octave** — one slow rung, remapped to [DETAIL_STRENGTH_FLOOR, 1] with a smoothstep so
+	// there are clear rough and plain regions rather than a wash of near-average.
+	float slow = fnl_fbm3_banded(
+		unit, seed + 5309, DETAIL_STRENGTH_FREQUENCY, 1, 0.5, 2.0, 1.0, footprint, 0.0
+	);
+	float strength = mix(DETAIL_STRENGTH_FLOOR, 1.0, smoothstep(0.35, 0.65, slow * 0.5 + 0.5));
 	float detail = fnl_fbm3_banded(
 		unit, seed + 4211, frequency, DETAIL_OCTAVES, DETAIL_GAIN, 2.0, DETAIL_BOUNDING, footprint, 0.0
 	);
-	return DETAIL_AMPLITUDE * detail;
+	return DETAIL_AMPLITUDE * strength * detail;
 }
 
 

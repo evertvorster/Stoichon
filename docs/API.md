@@ -571,11 +571,12 @@ how those arrays land on its mesh.** Its own file because it is 660 lines that s
 the scene but a body's own patch members, and every change to it used to land in `system_scene.gd` beside
 every other feature's wiring.
 
-**It owns** the selection handshake, the pool tasks that select and merge, the heights device and the offset
-that reads it, the tint in force, and the tree's counts (`triangles`, `chunks`, `deepest` — reported through
-`StoichonSystemScene`'s own `triangles()`/`chunks()`/`deepest_level()`). **It does not own** the bodies, their
-nodes, or when any of this runs: `update_lod` decides that once a frame and hands the body list in. **The
-bodies are passed, not stored**, so there is no reference back into the scene and no `RefCounted` cycle.
+**It owns** the selection handshake, the pool tasks that select and merge, the surface's GPU work (the
+measurement bake at scene build and the heights dispatch per publish), the tint in force, the flat flag, and
+the tree's counts (`triangles`, `chunks`, `deepest` — reported through `StoichonSystemScene`'s own
+`triangles()`/`chunks()`/`deepest_level()`). **It does not own** the bodies, their nodes, or when any of this
+runs: `update_lod` decides that once a frame and hands the body list in. **The bodies are passed, not stored**,
+so there is no reference back into the scene and no `RefCounted` cycle.
 
 | Member | |
 |---|---|
@@ -584,19 +585,23 @@ bodies are passed, not stored**, so there is no reference back into the scene an
 | `request_patch_build(body, lines)` | ask for a rebuild of the selection already published. Deferred behind an in-flight build rather than queued: the result is seen to be stale and starts the next |
 | `poll_walks(bodies)` | the main thread's half of a walk, once a frame: publish the selection and ask its rebuild in the same frame |
 | `poll_patch_builds(bodies)` | the arrays become a mesh, and the body starts drawing it |
-| `poll_publishes(bodies, force := false)` | collect a dispatch that has had a frame, hand the vertices to the pool, publish when that lands. `force` collects immediately — for a headless test with no frames to give |
+| `measure_surface(plan) -> PackedFloat32Array` | **the field's distribution for one body**, measured on the GPU at scene build (a 128×64 sample of the sphere) — empty when there is no device, where `StoichonSystemScene` falls back to the nominal table |
+| `poll_heights(bodies)` | the main thread's half of the heights stage, once a frame: collect a dispatch that has had a frame, translate that body's vertices (`_displace`), publish it, and start the next body that is waiting. One dispatch in flight scene-wide — a local device submits one thing at a time |
 | `await_builds(bodies, rounds := 8)` | bounded `while`-poll over the whole handshake; what `StoichonSystemScene.await_patch_builds` delegates to |
-| `publish_surface_flags(bodies, flat)` | reads `render.depth_tint` into the pipeline's `depth_tint`, which the walk gate compares so a tint change rebuilds the arrays |
+| `publish_surface_flags(bodies, flat)` | reads `render.depth_tint` into the pipeline's `depth_tint` (which the walk gate compares, so a tint change rebuilds the arrays) and, when the view changes, writes `flat_mode` on every surface material |
 | `count_drawn_triangles(bodies) -> int` | what is actually drawn this frame, and the tree's own numbers with it |
-| `close()` | frees the heights device — its own `RenderingDevice`, so its own lifetime |
+| `close()` | collects a heights dispatch still in flight (its three RIDs come back) and closes the surface device — its own `RenderingDevice`, so its own lifetime |
 
-**A publish is four stages, and everything is captured because a build can land mid-publish.**
-`_begin_publish` captures **everything the publish will draw** — the arrays, the origin, the sea, the
-interior, the sphere, each deck with its own origin, and the heights input — into one record, then
-dispatches the heights; `poll_publishes` collects them a frame later and hands the vertices to the pool;
-`_apply_offsets` moves them on a worker; `_finish_publish` builds the meshes. **One publish in flight per
-body**, enforced in `poll_patch_builds`. Reading those fields at publish time instead drew a newer lattice
-than the ground beside it, and a second publish over the same build nulled the sea until the ship moved.
+**A publish, and everything is captured because a build can land mid-publish.** `_begin_publish` captures
+**everything the publish will draw** — the arrays, origin, footprints, the worker-packed directions and heights
+input, the sea, the interior, the sphere, each deck with its own origin — into one record. A body with a
+surface plan and a device then dispatches its heights (`_start_heights` → `StoichonSurfaceGpu.heights_begin`)
+and returns; `poll_heights` collects them a frame later, `_displace` moves the vertices by
+`(height − sea_level) · amplitude` and writes `UV` = `(height, facet footprint)` and `UV2` = the surface slope,
+and `_finish_publish` builds the meshes. A body with no plan, or a dispatch that cannot start, publishes
+undisplaced straight away (the shader then falls back to the flat albedo). **One publish in flight per body**,
+enforced in `poll_patch_builds`. Reading those fields at publish time instead drew a newer lattice than the
+ground beside it, and a second publish over the same build nulled the sea until the ship moved.
 
 ### `StoichonAir` — `RefCounted`
 

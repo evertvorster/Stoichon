@@ -64,7 +64,7 @@ func configure(system: StoichonSystemScene) -> void:
 	if chosen is Color:
 		_highlight = chosen as Color
 	panel_size = Vector2(1120.0, 640.0)
-	build_screen("Map")
+	build_screen("Map", true)
 
 	var row := HBoxContainer.new()
 	row.name = "MapRow"

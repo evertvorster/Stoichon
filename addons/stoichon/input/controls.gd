@@ -107,6 +107,20 @@ var _pointer := Vector2.ZERO
 var _value := {}
 
 
+## **Clear everything held, accumulated or waiting** — called when a screen opens: the flying controls are
+## not fed while a menu is up (a wheel notch on the map's zoom must not also wind the throttle), and a key
+## held when the screen opened would otherwise never see its release and read as held when the screen
+## closes.
+func release_all() -> void:
+	_down.clear()
+	_holds.clear()
+	_notches.clear()
+	_blocked.clear()
+	_pointer = Vector2.ZERO
+	for dof in DOFS:
+		_value[dof] = 0.0
+
+
 ## One DOF's lines: the store's over the defaults, so a missing key is never a missing line.
 func _row(dof: String) -> Dictionary:
 	var row := defaults_for(dof)

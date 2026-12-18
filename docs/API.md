@@ -1735,7 +1735,7 @@ same chrome would drift apart, so there is one.
 |---|---|
 | `PANEL_SIZE` | how big the panel is |
 | `panel_size: Vector2` | …and a dialog overrides it before `build_screen` |
-| `build_screen(title)` | build the chrome; a subclass then fills `content` and `actions` |
+| `build_screen(title, fullscreen := false)` | build the chrome; a subclass then fills `content` and `actions`. `fullscreen` makes the panel fill the window instead of the centred `panel_size` box — the map uses it |
 | `content: VBoxContainer` | where a subclass puts its rows |
 | `actions: HBoxContainer` | where it puts its buttons |
 | `title_label: Label` | the heading, so a reused dialog can change what it is asking |
@@ -2001,7 +2001,7 @@ away. Nothing on this screen can move the player, which is why it has no `sessio
 
 ### `StoichonMapScreen`
 
-`addons/stoichon/navigation/map_screen.gd`, a `StoichonScreen` reached from the **Map** button on the
+`addons/stoichon/navigation/map_screen.gd`, a full-screen `StoichonScreen` (`build_screen("Map", true)`) reached from the **Map** button on the
 personal-data screen. **2D, from above the ecliptic** (the engine's X–Z plane): the star at the centre,
 the planets' orbits as their true ellipses sampled from `StoichonKepler.position_at`, the planets
 scaled up to a visible few pixels, their moons as nameless dots. Selecting a planet zooms in on it —

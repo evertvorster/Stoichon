@@ -267,9 +267,13 @@ func _input(event: InputEvent) -> void:
 
 	# **Every key and button event is fed, released ones too**: a release is what clears a held source,
 	# and a screen that swallows it is why `release_all()` exists.
+	# **The flying controls are only fed while flying**: the mouse buttons and the wheel belong to
+	# whatever screen is open — the map zooms on the wheel, and a wheel bound to the throttle (Evert's
+	# bindings do) wound the throttle to full on the way out of it (Evert, 2026-12-18).
 	if event is InputEventKey or event is InputEventMouseButton or event is InputEventJoypadButton:
 		_input_map.feed(event)
-		_controls.feed(event)
+		if _screen == null:
+			_controls.feed(event)
 
 	if not (event is InputEventKey) or not event.pressed or event.echo:
 		return
@@ -415,6 +419,7 @@ func _toggle(screen: StoichonScreen) -> void:
 func _open_screen(screen: StoichonScreen) -> void:
 	# **The game stops watching while a menu is open**, so nothing may be left held when it resumes.
 	_input_map.release_all()
+	_controls.release_all()
 	if _screen != null:
 		_screen.visible = false
 		_screen.dismissed()

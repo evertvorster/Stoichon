@@ -128,6 +128,12 @@ func _test_the_screen(h, root: Node, scene: StoichonSystemScene) -> void:
 	root.add_child(layer)
 	var map := _map(layer, scene)
 
+	var panel := map.get_node("Panel") as Control
+	h.check(
+		panel != null and is_zero_approx(panel.anchor_left) and is_equal_approx(panel.anchor_right, 1.0)
+			and is_zero_approx(panel.anchor_top) and is_equal_approx(panel.anchor_bottom, 1.0),
+		"the map's panel fills the window, not a centred box"
+	)
 	var labels: Array = []
 	for button in map.actions.get_children():
 		labels.append(String(button.text))

@@ -646,6 +646,18 @@ func _test_degrees_of_freedom(h) -> void:
 	controls.step(0.1)
 	h.check(is_zero_approx(controls.value("throttle")), "and it does not repeat on the next frame")
 
+	# --- **a screen takes the wheel with it**: a notch accumulated before the screen opens is forgotten,
+	# and a key held when it opened is not still held when it closes — the map's zoom wheel wound the
+	# throttle to full on the way out (Evert, 2026-12-18).
+	controls.feed(notch)
+	controls.feed(_key_event("BracketRight"))
+	controls.release_all()
+	controls.step(0.1)
+	h.check(
+		is_zero_approx(controls.value("throttle")) and is_zero_approx(controls.value("roll")),
+		"release_all drops a pending notch and a held key, so a screen's input cannot reach the ship"
+	)
+
 	# --- **the pointer is an angle, and it is signed by the DOF's own axis**
 	store.stage_control("yaw", {"mouse_movement": "glide"})
 	controls.pointer_sensitivity = 0.01

@@ -24,7 +24,7 @@ var actions: HBoxContainer
 var title_label: Label
 
 
-func build_screen(title: String) -> void:
+func build_screen(title: String, fullscreen := false) -> void:
 	# `set_anchors_and_offsets_preset`, not `set_anchors_preset`. The latter defaults to keeping the
 	# rect the control *currently* has — which for a control that has just been made is 0x0, so it
 	# stays 0x0 and everything anchored inside it lands off the corner of the window. The screens get
@@ -42,14 +42,19 @@ func build_screen(title: String) -> void:
 
 	var panel := PanelContainer.new()
 	panel.name = "Panel"
-	panel.anchor_left = 0.5
-	panel.anchor_top = 0.5
-	panel.anchor_right = 0.5
-	panel.anchor_bottom = 0.5
-	panel.offset_left = -panel_size.x * 0.5
-	panel.offset_top = -panel_size.y * 0.5
-	panel.offset_right = panel_size.x * 0.5
-	panel.offset_bottom = panel_size.y * 0.5
+	if fullscreen:
+		# **The chrome fills the window** — the map is the whole screen, not a panel centred on a
+		# dimmed 3D; the margin, the title and the button bar still frame it.
+		panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	else:
+		panel.anchor_left = 0.5
+		panel.anchor_top = 0.5
+		panel.anchor_right = 0.5
+		panel.anchor_bottom = 0.5
+		panel.offset_left = -panel_size.x * 0.5
+		panel.offset_top = -panel_size.y * 0.5
+		panel.offset_right = panel_size.x * 0.5
+		panel.offset_bottom = panel_size.y * 0.5
 	add_child(panel)
 
 	var margin := MarginContainer.new()

@@ -47,9 +47,10 @@ const RESOLUTION := 64
 const ROCK_RESOLUTION := 32
 
 ## **How big a body has to look before its shape is worth extracting**, in pixels of RADIUS — and it is **half the
-## point tier** (`StoichonLod.POINT_TIER_SCREEN_RADIUS` is 4), because the work has to be STARTED before the eye
-## arrives and finished before the handover. Every other ladder in this project starts its work the same way.
-const RESOLVE_PIXELS := 2.0
+## point tier** (`StoichonLod.POINT_TIER_PREPARE`, the shared law: `StoichonLod.POINT_TIER_SCREEN_RADIUS` is 4),
+## because the work has to be STARTED before the eye arrives and finished before the handover. Every other ladder
+## in this project starts its work the same way.
+const RESOLVE_PIXELS := StoichonLod.POINT_TIER_PREPARE
 
 
 ## **How big a body of this material has to be before its own gravity rounds it.**

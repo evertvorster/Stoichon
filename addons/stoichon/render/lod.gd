@@ -120,6 +120,14 @@ static func triangles_at(level: int) -> int:
 ## a player who moved it would be moving a boundary rather than a budget.
 const POINT_TIER_SCREEN_RADIUS := 4.0
 
+## **How big a body has to look before the work for the handover starts** — half the point tier, the same law
+## the irregular bodies learned (`StoichonIrregularBody.RESOLVE_PIXELS`). A body approaching 4 px is still a
+## splat, but its patch walk, its mesh and its decks are already being built, so the geometry exists when the
+## point gives way. Until 2026-12-18 the walk sat below the `is_point` branch and was only requested at the
+## handover, so the first frames after the splat were a body with no geometry yet — Evert, flying: *"a couple
+## of frames where Venus was not a splat … but no atmosphere"*.
+const POINT_TIER_PREPARE := POINT_TIER_SCREEN_RADIUS * 0.5
+
 ## **How wide the air's own limb ring is, in pixels** — the projection of the atmosphere's depth at a
 ## distance, and so the width over which its column, and the picture, actually changes:
 ##

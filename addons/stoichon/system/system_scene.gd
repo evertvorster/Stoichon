@@ -1367,7 +1367,15 @@ func update_lod(camera: Camera3D, eye: Variant = null) -> void:
 			body.point.visible = is_point
 		if is_point:
 			_place_point(body, observer, energy, distance, pixel, screen, camera)
-			continue
+			# **The work for the handover starts while the body is still a splat** — at
+			# `POINT_TIER_PREPARE`, half the point tier, the same law the irregular bodies use
+			# (`RESOLVE_PIXELS`). Below it there is nothing to prepare; above it the walk, the mesh and
+			# the decks are being built, and the visibility flags above keep them hidden until the point
+			# gives way. Evert, 2026-12-18, after a flight: *"I still did see a couple of frames where
+			# Venus was not a splat … but no atmosphere"* — the walk was requested at the handover and
+			# the first frames after it were a body with no geometry yet.
+			if screen < StoichonLod.POINT_TIER_PREPARE:
+				continue
 		if body.mesh == null:
 			continue
 		_publish_body_frame(body, camera, observer, pixel, air_strength)

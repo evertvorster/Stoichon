@@ -1154,7 +1154,9 @@ func _build_hud() -> void:
 func _update_hud() -> void:
 	var frame: Frame = _system.frame_tree.active_frame
 	var length: float = _ship.travel_length
-	var contact := "on the surface" if _ship.landed else "free flight"
+	var contact := "free flight"
+	if _ship.landed:
+		contact = "at the cloud floor" if _ship.on_cloud_floor() else "on the surface"
 	var bodies := "visible" if _bodies_visible else "hidden"
 
 	# **Two lines, both led by a name**: what is nearest and how high you are over it, then what is selected

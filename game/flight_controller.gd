@@ -122,9 +122,16 @@ func _update_proximity() -> void:
 		)
 
 
-## Altitude above the nearest significant surface, in metres.
+## Altitude above the nearest significant surface, in metres — negative below a body's 1-bar datum, where a
+## gas giant's floor (its deepest cloud deck) sits.
 func altitude() -> float:
 	return nearest_distance
+
+
+## **Whether the ship is resting on a cloud floor rather than a ground** — a body with no surface stops at its
+## deepest deck, and "on the surface" would be the wrong word for it in the HUD.
+func on_cloud_floor() -> bool:
+	return _nearest_body != null and _nearest_body.floor_radius < _nearest_body.radius
 
 
 ## The surface is a constraint, not a latch.
@@ -143,11 +150,13 @@ func _constrain_to_surface() -> void:
 	)
 	var offset := global_position - origin
 	var distance := offset.length()
-	if distance >= _nearest_body.radius:
+	# **`floor_radius`**, not `radius`: a body with a ground has its sphere, and a body with no ground (a gas
+	# giant) has its deepest modelled cloud deck — below the 1-bar datum. See `StoichonScaleBody.floor_radius`.
+	if distance >= _nearest_body.floor_radius:
 		return
 
 	var outward := Vector3.UP
 	if distance > 0.0:
 		outward = offset / distance
-	global_position = origin + outward * _nearest_body.radius
+	global_position = origin + outward * _nearest_body.floor_radius
 	landed = true

@@ -30,6 +30,11 @@ var name: String = ""
 ## Evert, 2026-11-15: *"I told you many times we are not doing physics yet, so no collisions."*
 var solid := true
 var radius: float
+## **The radius the ship cannot go inside.** `radius` for a body with a ground — its sphere. For a body with no
+## ground it is the base of the deepest cloud deck the model places (`Regime.LEVEL`), below the 1-bar datum the
+## radius is: a gas giant has no floor, so the bottom of the modelled stack is the floor (Jupiter's water deck,
+## 43 km below the datum). Set by `StoichonSystemScene._build_body`; the flight constraint is the only reader.
+var floor_radius: float
 ## **A body's own surface, when it has an irregular one** — the vertices of its mesh, binned for a per-tick query.
 ## Null for a body that really is a sphere. See [method surface_distance_mesh].
 var surface: StoichonSurfacePoints
@@ -38,6 +43,7 @@ var surface: StoichonSurfacePoints
 func _init(p_node: Node3D, p_radius: float, p_surface: StoichonSurfacePoints = null) -> void:
 	node = p_node
 	radius = p_radius
+	floor_radius = p_radius
 	surface = p_surface
 
 
@@ -63,6 +69,9 @@ func surface_distance_to(where: Vector3) -> float:
 ## at altitude it is a fraction of a percent, and the bin's rings would be walking out through empty space to
 ## reach a shell that is kilometres away. Where it matters — landing, hovering, the last kilometre — the mesh is
 ## asked.
+##
+## **Signed below the datum.** A body with no ground has a floor below the 1-bar datum (its deepest cloud deck,
+## see [member floor_radius]), so the altitude can be negative there — "43 km below the datum", not "0 m".
 func surface_distance_mesh(where: Vector3) -> float:
 	# **A fragment has no mesh to ask**: it is a circle through the point it was made up at, so its own
 	# radius is the honest answer and its relief is tens of metres at most.
@@ -73,4 +82,4 @@ func surface_distance_mesh(where: Vector3) -> float:
 	var local := node.global_transform.basis.orthonormalized().inverse() * (where - node.global_position)
 	if surface != null and local.length() <= surface.reach * 1.35:
 		return surface.nearest_distance(local)
-	return maxf(0.0, local.length() - radius)
+	return local.length() - radius

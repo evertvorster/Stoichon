@@ -26,6 +26,7 @@ func run(h, root: Node) -> void:
 	_test_zoom_and_pan(h, root, scene)
 	_test_target(h, root, scene)
 	_test_the_player(h, root, scene)
+	_test_the_belt(h, root, scene, sol)
 	scene.container.free()
 
 
@@ -33,6 +34,13 @@ func _body(sol: StoichonSolarSystem, id: String) -> StoichonSystemBody:
 	for body in sol.bodies:
 		if body.id == id:
 			return body
+	return null
+
+
+func _population(sol: StoichonSolarSystem, id: String) -> StoichonPopulation:
+	for population in sol.populations:
+		if population.id == id:
+			return population
 	return null
 
 
@@ -326,4 +334,87 @@ func _test_the_player(h, root: Node, scene: StoichonSystemScene) -> void:
 	h.check(map._focus == earth, "the player's marker over Earth does not stop Earth being selected")
 
 	ship.queue_free()
+	layer.free()
+
+
+## **The asteroid belt, and a planet's rings** — populations are distributions, not bodies: drawn as a
+## seeded scatter of dots in their own annulus, named at its outer edge, and the belt is selectable for
+## the information panel.
+func _test_the_belt(
+	h, root: Node, scene: StoichonSystemScene, sol: StoichonSolarSystem
+) -> void:
+	var belt := _population(sol, "population:main_belt")
+	h.check(belt != null, "Sol has a main belt population")
+	if belt == null:
+		return
+	var points := Map.population_points(belt, Vector2.ZERO)
+	h.check(points.size() == Map.POPULATION_DOTS, "the belt draws %d dots" % points.size())
+	var near := INF
+	var far := 0.0
+	for point in points:
+		near = minf(near, point.length())
+		far = maxf(far, point.length())
+	h.check(near >= belt.semi_major_axis.x and far <= belt.semi_major_axis.y,
+		"every dot lies between the belt's inner and outer semi-major axis (%.2f-%.2f AU)"
+			% [near / 1.495978707e11, far / 1.495978707e11])
+	h.check(Map.population_points(belt, Vector2.ZERO) == points,
+		"the scatter is the same on every call — seeded from the population's own seed")
+	h.check(Map.population_points(belt, Vector2(5.0, 0.0))[0] == points[0] + Vector2(5.0, 0.0),
+		"with the origin shifting all of it")
+	h.check(Map.format_length(1000.0) == "1 km" and Map.format_length(100.0) == "100 m",
+		"a reference size reads in metres or kilometres")
+	h.check(Map.shares_text({"carbonaceous": 0.75, "silicate": 0.17, "iron": 0.08})
+		== "Carbonaceous 75%, Silicate 17%, Iron 8.0%",
+		"a population's composition is its dictionary (%s)"
+			% Map.shares_text({"carbonaceous": 0.75, "silicate": 0.17, "iron": 0.08}))
+
+	var layer := CanvasLayer.new()
+	root.add_child(layer)
+	var map := _map(layer, scene)
+	var half := CANVAS * 0.5
+	h.check(map._populations().size() == 1 and map._populations()[0] == belt,
+		"the system view draws the main belt — and no rings, which orbit a planet")
+
+	# A point in the middle of the belt's annulus, clear of every planet's hit circle.
+	var star_plane := Map.plane_of(scene.star().position)
+	var mid := (belt.semi_major_axis.x + belt.semi_major_axis.y) * 0.5
+	var probe := Vector2.INF
+	for step in 36:
+		var angle := TAU * float(step) / 36.0
+		var screen := half + (star_plane + Vector2(cos(angle), sin(angle)) * mid - map._centre) * map._scale
+		if map._body_at(screen) == null:
+			probe = screen
+			break
+	h.check(probe != Vector2.INF, "there is a point in the belt clear of the planets")
+	if probe != Vector2.INF:
+		map._click_at(probe)
+	h.check(map._selected_pop == belt and map._selected == null,
+		"clicking the belt selects the population, not a body")
+	h.check(Ui.shows(map, "Main Belt"), "the panel's heading is the belt's name")
+	h.check(Ui.shows(map, "Asteroid belt"), "with its kind")
+	h.check(Ui.shows(map, "2.10 – 3.30 AU"), "its radial extent in AU")
+	h.check(Ui.shows(map, "1,100,000") and Ui.shows(map, "1 km"), "its count at the reference size")
+	h.check(Ui.shows(map, "20.0°"), "its inclination")
+	h.check(Ui.shows(map, "Carbonaceous"), "and its composition")
+	h.check(Ui.buttons(map, "Target")[0].disabled,
+		"Target is disabled for a population — it has no node to point the ship at")
+
+	# A planet still wins over the belt when it is under the click, and clears the population.
+	map._fit(CANVAS)
+	var earth := scene.body_by_id("planet:earth")
+	map._click_at(map._body_point(earth, half))
+	h.check(map._selected_pop == null and map._focus == earth,
+		"clicking Earth selects and zooms to Earth, clearing the population")
+
+	# Saturn's view draws its three rings. Back to the system view first.
+	map._go_up()
+	map._fit(CANVAS)
+	var saturn := scene.body_by_id("planet:saturn")
+	map._click_at(map._body_point(saturn, half))
+	h.check(map._focus == saturn, "clicking Saturn zooms to it")
+	var names: Array = []
+	for population in map._populations():
+		names.append(population.display_name)
+	h.check(names == ["C ring", "B ring", "A ring"],
+		"and its view draws Saturn's three ring populations (%s)" % str(names))
 	layer.free()

@@ -43,6 +43,14 @@ const STAR_COLOUR := Color(1.0, 0.9, 0.62)
 ## the map uses.
 const PLAYER_PX := 7.0
 const PLAYER_COLOUR := Color(0.45, 1.0, 0.78)
+## **A population of small bodies — the asteroid belt, a planet's rings — is a distribution, not a
+## body** (`StoichonPopulation`): it has no radius and no orbit, only an annulus of semi-major axes. The
+## map draws a seeded scatter of dots in that annulus (uniform in area) and the population's name at
+## its outer edge. The dot count is a drawing budget, not a count — the main belt has 1.1 million
+## members — and the seed is the population's own, so the same belt draws the same dots every open.
+const POPULATION_DOTS := 240
+const POPULATION_DOT_PX := 1.2
+const POPULATION_COLOUR := Color(0.66, 0.62, 0.56, 0.8)
 
 var _system: StoichonSystemScene
 ## Where the player is — the ship's node, read on every draw so a moving ship's marker moves.
@@ -56,8 +64,12 @@ var _highlight := Color(1.0, 0.9, 0.3)
 
 ## The planet the view is zoomed in on, or null for the whole-system view.
 var _focus: StoichonSceneBody
-## The body the information panel and Target are about — null means the system itself.
+## The body the information panel and Target are about — null means the system itself (or a
+## population, see `_selected_pop`).
 var _selected: StoichonSceneBody
+## The population the information panel is about, if a belt or ring was clicked instead of a body —
+## a population has no node, so Target is disabled while one is selected.
+var _selected_pop: StoichonPopulation
 var _scale := 1.0 ## pixels per metre
 var _centre := Vector2.ZERO ## the world point (X–Z, metres) under the canvas centre
 var _needs_fit := true
@@ -115,6 +127,7 @@ func configure(system: StoichonSystemScene, ship: Node3D = null) -> void:
 func opened() -> void:
 	_focus = null
 	_selected = null
+	_selected_pop = null
 	_needs_fit = true
 	_update_buttons()
 	_rebuild_info()
@@ -184,6 +197,70 @@ func _labelled(body: StoichonSceneBody) -> bool:
 	if _focus != null:
 		return true
 	return body.content != null and body.content.kind != StoichonSystemBody.Kind.MOON
+
+
+## **The populations this view draws** — belts round the star in the system view (the main belt), a
+## planet's rings in the planet view (Saturn's C, B and A bands). A population's `parent_id` is the
+## body it orbits; empty means the primary star, exactly as for a body.
+func _populations() -> Array:
+	var list: Array = []
+	if _system == null or _system.content == null:
+		return list
+	var star_body := _star()
+	var parent_id := ""
+	if _focus == null:
+		if star_body == null:
+			return list
+		parent_id = star_body.id
+	else:
+		parent_id = _focus.id
+	for population in _system.content.populations:
+		if population == null:
+			continue
+		if population.semi_major_axis.x <= 0.0 or population.semi_major_axis.y < population.semi_major_axis.x:
+			continue
+		var owner_id: String = population.parent_id
+		if owner_id.is_empty():
+			if star_body == null:
+				continue
+			owner_id = star_body.id
+		if owner_id == parent_id:
+			list.append(population)
+	return list
+
+
+## Where a population's annulus is centred on the plane — its parent body's position.
+func _population_origin(population: StoichonPopulation) -> Vector2:
+	if population == null:
+		return Vector2.ZERO
+	if population.parent_id.is_empty():
+		var star_body := _star()
+		return plane_of(star_body.position) if star_body != null else Vector2.ZERO
+	var parent := _system.body_by_id(population.parent_id)
+	return plane_of(parent.position) if parent != null else Vector2.ZERO
+
+
+## **A population's drawn scatter**: `count` points uniform in area over its annulus, seeded from the
+## population's own `seed_value` (its id when it has none) — the same belt draws the same dots every
+## open.
+static func population_points(
+	population: StoichonPopulation, origin: Vector2, count := POPULATION_DOTS
+) -> PackedVector2Array:
+	var points := PackedVector2Array()
+	if population == null or count <= 0:
+		return points
+	var inner: float = population.semi_major_axis.x
+	var outer: float = population.semi_major_axis.y
+	if inner <= 0.0 or outer < inner:
+		return points
+	var rng := RandomNumberGenerator.new()
+	rng.seed = population.seed_value if population.seed_value != 0 else hash(population.id)
+	for index in count:
+		# **Area-uniform**: r drawn as sqrt(U(inner², outer²)) — the number per unit area is even.
+		var radius := sqrt(lerpf(inner * inner, outer * outer, rng.randf()))
+		var angle := rng.randf() * TAU
+		points.append(origin + Vector2(cos(angle), sin(angle)) * radius)
+	return points
 
 
 # --- the plane, the orbit outlines, the fit -------------------------------------------------------
@@ -328,6 +405,23 @@ func _draw_body(body: StoichonSceneBody, half: Vector2, font: Font) -> void:
 		)
 
 
+func _draw_population(population: StoichonPopulation, half: Vector2, font: Font) -> void:
+	var origin := _population_origin(population)
+	var selected := population == _selected_pop
+	var colour := _highlight if selected else POPULATION_COLOUR
+	for point in population_points(population, origin):
+		_canvas.draw_circle(half + (point - _centre) * _scale, POPULATION_DOT_PX, colour)
+	if font == null:
+		return
+	# The name sits at the annulus's outer edge on the right, like a body's label beside its dot.
+	var outer: float = population.semi_major_axis.y
+	var label_at := half + (origin + Vector2(outer, 0.0) - _centre) * _scale + Vector2(4.0, 4.0)
+	_canvas.draw_string(
+		font, label_at, population.display_name, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_SIZE,
+		_highlight if selected else LABEL_COLOUR
+	)
+
+
 func _draw_map() -> void:
 	var size := _canvas.size
 	if size.x <= 0.0 or size.y <= 0.0:
@@ -345,6 +439,8 @@ func _draw_map() -> void:
 			_draw_orbit(moon, half)
 
 	var font := _canvas.get_theme_default_font()
+	for population in _populations():
+		_draw_population(population, half, font)
 	for body in _visible_bodies():
 		_draw_body(body, half, font)
 	_draw_player(half)
@@ -412,18 +508,42 @@ func _body_at(position: Vector2) -> StoichonSceneBody:
 	return best
 
 
+## **The population whose annulus the click falls in**, if any — the belt is a ring of space, so a
+## click anywhere between its inner and outer semi-major axis is the belt. A body under the click wins
+## (see `_click_at`), so a planet in the middle of its rings is still the planet.
+func _population_at(position: Vector2) -> StoichonPopulation:
+	var half := _canvas.size * 0.5
+	var world := _centre + (position - half) / maxf(_scale, 1.0e-18)
+	for population in _populations():
+		var offset := world - _population_origin(population)
+		var radius := offset.length()
+		if radius >= population.semi_major_axis.x and radius <= population.semi_major_axis.y:
+			return population
+	return null
+
+
 func _click_at(position: Vector2) -> void:
 	var body := _body_at(position)
 	if body == null:
+		var population := _population_at(position)
+		if population != null:
+			_selected = null
+			_selected_pop = population
+			_update_buttons()
+			_rebuild_info()
+			_canvas.queue_redraw()
+			return
 		if _focus != null:
 			_go_up()
 		else:
 			_selected = null
+			_selected_pop = null
 			_update_buttons()
 			_rebuild_info()
 			_canvas.queue_redraw()
 		return
 	_selected = body
+	_selected_pop = null
 	if _focus == null and body.content != null \
 			and (body.content.kind == StoichonSystemBody.Kind.PLANET
 				or body.content.kind == StoichonSystemBody.Kind.DWARF_PLANET):
@@ -441,6 +561,7 @@ func _go_up() -> void:
 		return
 	_focus = null
 	_selected = null
+	_selected_pop = null
 	_needs_fit = true
 	_update_buttons()
 	_rebuild_info()
@@ -545,6 +666,8 @@ func _rebuild_info() -> void:
 
 
 func _info_title() -> String:
+	if _selected_pop != null:
+		return _selected_pop.display_name
 	if _selected != null:
 		return _selected.name
 	if _system != null and _system.content != null:
@@ -553,9 +676,30 @@ func _info_title() -> String:
 
 
 func _info_rows() -> Array:
+	if _selected_pop != null:
+		return _population_rows(_selected_pop)
 	if _selected != null:
 		return _body_rows(_selected)
 	return _system_rows()
+
+
+func _population_rows(population: StoichonPopulation) -> Array:
+	var rows: Array = []
+	rows.append(["Kind", "Ring" if population.particle_count > 0 else "Asteroid belt"])
+	var inner: float = population.semi_major_axis.x
+	var outer: float = population.semi_major_axis.y
+	if outer >= 1.0e10:
+		rows.append(["Extent", "%.2f – %.2f AU" % [
+			inner / 1.495978707e11, outer / 1.495978707e11
+		]])
+	else:
+		rows.append(["Extent", "%s – %s" % [format_kilometres(inner), format_kilometres(outer)]])
+	rows.append(["Objects", "%s at ≥ %s" % [
+		StoichonWorldTime.grouped(population.count), format_length(population.reference_size)
+	]])
+	rows.append(["Inclination", "%.1f°" % population.inclination])
+	rows.append(["Composition", shares_text(population.composition)])
+	return rows
 
 
 func _system_rows() -> Array:
@@ -603,6 +747,12 @@ static func composition_text(content: StoichonSystemBody, count := 3) -> String:
 	for layer in content.layers:
 		for name in layer.composition:
 			shares[name] = float(shares.get(name, 0.0)) + float(layer.composition[name])
+	return shares_text(shares, count)
+
+
+## The same text from a bare composition dictionary — a population has no layers, its composition IS
+## the dictionary.
+static func shares_text(shares: Dictionary, count := 3) -> String:
 	var names: Array = shares.keys()
 	names.sort_custom(func(a, b): return float(shares[a]) > float(shares[b]))
 	var parts: Array = []
@@ -641,6 +791,14 @@ static func format_pressure(pascals: float) -> String:
 
 static func format_kilometres(metres: float) -> String:
 	return "%s km" % StoichonWorldTime.grouped(roundi(metres / 1000.0))
+
+
+## A length in metres or kilometres — a fragment's reference size is 100 m for Saturn's rings and 1 km
+## for the main belt, and "0 km" would be a lie about the first.
+static func format_length(metres: float) -> String:
+	if metres >= 1000.0:
+		return format_kilometres(metres)
+	return "%.0f m" % metres
 
 
 ## Scientific, because a moon and a star differ by thirty orders. `%e` is not GDScript's format

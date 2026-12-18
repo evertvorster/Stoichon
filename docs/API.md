@@ -2005,7 +2005,11 @@ away. Nothing on this screen can move the player, which is why it has no `sessio
 personal-data screen. **2D, from above the ecliptic** (the engine's X–Z plane): the star at the centre,
 the planets' orbits as their true ellipses sampled from `StoichonKepler.position_at`, the planets
 scaled up to a visible few pixels, their moons as nameless dots **that are not click targets there** —
-a click on the cluster is the planet. Selecting a planet zooms in on it —
+a click on the cluster is the planet. **Populations** — the asteroid belt round the star in the system
+view, a planet's rings in the planet view — are distributions, not bodies: drawn as a seeded scatter of
+`POPULATION_DOTS` dots (uniform in area, seeded from the population's `seed_value`) in their annulus,
+named at its outer edge; the belt is selectable (click inside the annulus) and the panel shows its
+kind, extent, count, inclination and composition, Target disabled (no node). Selecting a planet zooms in on it —
 its moons' orbits and names, the moons clickable; **Up** returns to the system view (and, when the
 star-system map exists, is its way up from the fully zoomed-out system view). The player's ship is an
 arrow on the plane at its own position, pointing along its heading; **Centre** pans the view to it at
@@ -2023,6 +2027,8 @@ distance from its parent, orbital period, atmosphere).
 | `opened()` | back to the system view, nothing selected |
 | `static plane_of(position) -> Vector2` | X–Z top-down (`Vector2(position.x, position.z)`) |
 | `static marker_points(where, heading, size)` | the player's triangle: apex along `heading`, default up for a zero heading |
+| `static population_points(population, origin, count)` | a population's drawn scatter — `count` dots uniform in area over the annulus, seeded from `seed_value` (or the id) |
+| `static shares_text(shares, count)` | the top constituents of a composition dictionary — a population has no layers, its composition is the dictionary |
 | `static fit_scale(reach, canvas_size) -> float` | px/m that fits the reach into half the short side, less the margin |
 | `static orbit_points(orbit, mu, origin, samples) -> PackedVector2Array` | the orbit's outline round one period, through `position_at` — the same call the scene places bodies with |
 | `static composition_text(content, count)` | the top constituents from the body's layers' compositions |

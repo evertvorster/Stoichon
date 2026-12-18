@@ -35,9 +35,14 @@
 // ## Band-limiting, and why it is a subtraction
 //
 // Every mechanism has a feature size and fades to **zero** — never to its mean — as the footprint passes it:
-// `fade(feature, footprint) = 1 - smoothstep(feature/4, feature/2, footprint)` (full while a pixel holds four
-// samples per feature, gone by two — the sampling limit, the same law `noise.gdshaderinc` applies). A mean
-// would be a depression that the sum over unresolved levels does not converge from.
+// `fade(feature, footprint) = 1 - smoothstep(feature/16, feature/2, footprint)` — gone by two samples per
+// feature (the sampling limit, the same law `noise.gdshaderinc` applies), and fully carried only once the
+// footprint holds sixteen samples per feature. **The window is four octaves wide on purpose.** The walk's
+// facet footprint steps by exactly 2x per depth, and the mechanisms sit on the same ladder (crater level L's
+// cell is 0.5/2^L rad, the facet edge 0.263/2^d rad), so a one-octave window handed every crater level
+// over from the fragment to the mesh in a single rebuild — 0 to 0.99 at the depth step — and the crater's
+// shape and normal visibly changed as its carrier changed. A mean would be a depression that the sum over
+// unresolved levels does not converge from.
 //
 // `surface_height(p, footprint)` is the field at one footprint. `surface_detail(p, fine, coarse)` is the
 // *difference* between the field at two footprints: every component is weighted by `fade(fine) - fade(coarse)`.
@@ -166,9 +171,13 @@ void surface_frame(vec3 p, out vec3 t1, out vec3 t2) {
 }
 
 
-// **The field's own octave law** — full while a pixel holds four samples per feature, gone by two.
+// The field's own octave law — full at sixteen samples per feature, gone by two. The two ends are named
+// because the early-outs in `surface_fbm`/`surface_craters`/`surface_terms` test the 'fully carried' end.
+const float SURFACE_FADE_FULL = 16.0;   // footprint <= feature/16
+const float SURFACE_FADE_ZERO = 0.5;    // footprint >= feature/2
+
 float surface_fade(float feature, float footprint) {
-	return 1.0 - smoothstep(feature * 0.25, feature * 0.5, footprint);
+	return 1.0 - smoothstep(feature / SURFACE_FADE_FULL, feature * SURFACE_FADE_ZERO, footprint);
 }
 
 
@@ -260,7 +269,7 @@ float surface_fbm(vec3 q, float sp, float sc, SurfaceField f, float belt) {
 		if (feature < 2.0 * sp) {
 			break;
 		}
-		if (feature < 4.0 * sc) {
+		if (feature < SURFACE_FADE_FULL * sc) {
 			float w = surface_fade(feature, sp) - surface_fade(feature, sc);
 			if (w > 0.0) {
 				float n = fnl_os2s3(f.seed + i, q * freq);
@@ -298,7 +307,7 @@ float surface_craters(vec3 p, float sp, float sc, SurfaceField f) {
 		if (feature < 2.0 * sp) {
 			break;    // sub-pixel: gone, and every finer level with it
 		}
-		if (feature < 4.0 * sc) {
+		if (feature < SURFACE_FADE_FULL * sc) {
 			float w = surface_fade(feature, sp) - surface_fade(feature, sc);
 			if (w > 0.0) {
 				float level_sum = 0.0;
@@ -364,12 +373,12 @@ float surface_terms(vec3 p, float sp, float sc, SurfaceField f) {
 	float channel_w = surface_fade(SURFACE_CHANNEL_FEATURE, sp) - surface_fade(SURFACE_CHANNEL_FEATURE, sc);
 	// An fbm octave can only have a weight when its feature lies between the two footprints' fades.
 	float lo = max(2.0 * sp, f.finest);
-	float hi = min(4.0 * sc, 1.0 / SURFACE_BASE_FREQUENCY);
+	float hi = min(SURFACE_FADE_FULL * sc, 1.0 / SURFACE_BASE_FREQUENCY);
 	bool fbm_any = hi > lo;
 	bool crater_any = f.crater_density > 0.0
 		&& f.crater_floor < SURFACE_CRATER_MAX_RADIUS * f.radius
 		&& 2.0 * sp < 2.0 * SURFACE_CRATER_MAX_RADIUS
-		&& 4.0 * sc > 2.0 * max(f.crater_floor / max(f.radius, 1.0), 1.0e-9);
+		&& SURFACE_FADE_FULL * sc > 2.0 * max(f.crater_floor / max(f.radius, 1.0), 1.0e-9);
 	if (plate_w <= 0.0 && channel_w <= 0.0 && !fbm_any && !crater_any) {
 		return 0.0;
 	}

@@ -39,6 +39,7 @@ var suite_paths: Array = [
 	"res://tests/test_lighting.gd",
 	"res://tests/test_travel_scale.gd",
 	"res://tests/test_markers.gd",
+	"res://tests/test_map.gd",
 	"res://tests/test_settings.gd",
 	"res://tests/test_settings_ui.gd",
 	"res://tests/test_display.gd",

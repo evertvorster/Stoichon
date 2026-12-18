@@ -232,6 +232,18 @@ func _test_orbits_from_real_data(h, sol: StoichonSolarSystem) -> void:
 	var earth_r := StoichonKepler.position_at(earth.orbit, mu, epoch, epoch).length()
 	h.check_near(earth_r / AU, 0.9833, "Earth is near perihelion at J2000 (%.5f au)" % (earth_r / AU), 0.001)
 
+	# **One period is one revolution.** The mean motion is sqrt(μ/a³) — a TAU in it made every body turn
+	# 2π times per period. An epoch placement cannot see that (t = epoch_time is zero advance) and the
+	# range check above cannot either; sampling round a full period can, and the map's orbit outlines did
+	# (2026-12-18).
+	var earth_now := StoichonKepler.position_at(earth.orbit, mu, epoch, epoch)
+	var earth_later := StoichonKepler.position_at(
+		earth.orbit, mu, epoch + StoichonKepler.period(earth.orbit, mu), epoch
+	)
+	h.check(earth_later.distance_to(earth_now) < earth_now.length() * 0.001,
+		"one period later Earth is back where it started (%.1f Mm off)"
+			% (earth_later.distance_to(earth_now) / 1.0e6))
+
 	# And the inclination is real: the planets are not all in one plane.
 	var mercury := sol.body_by_id("planet:mercury")
 	var mercury_pos := StoichonKepler.position_at(mercury.orbit, mu, epoch, epoch)

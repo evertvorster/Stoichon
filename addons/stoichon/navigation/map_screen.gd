@@ -1,0 +1,589 @@
+class_name StoichonMapScreen
+extends StoichonScreen
+## The map — the solar system seen from above the ecliptic, and one level down a planet with its
+## moons.
+##
+## Reached from the Map button on the personal-data screen. **2D and top-down** for the inside-system
+## map: the star at the centre, the planets' orbits as their true ellipses in the X–Z plane, the
+## planets scaled up to a visible few pixels, their moons as small nameless dots. Selecting a planet
+## zooms in on it — its moons' orbits and their names. **The star-system (interstellar) map will be
+## 3D**, and the Up button is its way in from the fully zoomed-out system view when it exists.
+##
+## ## What the map draws is the content's own arithmetic
+##
+## Positions are the scene's (`StoichonSceneBody.position`, X–Z) and orbit shapes are sampled from
+## `StoichonKepler.position_at` — the same call the scene places bodies with, so the map cannot
+## disagree with the game. Nothing is authored for the map but the pixel minima and colours.
+
+## Target: the body the player wants to fly to. Whoever hosts the map points the ship at it.
+signal target_requested(node: Node3D)
+
+## Pixel minima so a body is visible at any zoom — a planet is a sub-pixel dot at system scale otherwise.
+const MIN_STAR_PX := 7.0
+const MIN_PLANET_PX := 5.0
+const MIN_MOON_PX := 2.5
+## How close to a body a click counts as hitting it, beyond its drawn radius.
+const HIT_SLOP_PX := 6.0
+## More than this and a press-and-release is a drag (pan), not a click (select).
+const CLICK_SLOP_PX := 5.0
+const ORBIT_SAMPLES := 96
+const INFO_WIDTH := 300.0
+const ZOOM_STEP := 1.15
+const FIT_MARGIN := 0.9
+const LABEL_SIZE := 13
+## Moons are drawn as dots on a symbol ring round their planet while the whole system is on screen:
+## at that scale a moon is a hundredth of a pixel from its planet and would be inside the planet's own
+## dot. Their true positions return when the map is zoomed to the planet.
+const MOON_SYMBOL_GAP := 3.0
+
+const ORBIT_COLOUR := Color(0.36, 0.44, 0.56, 0.8)
+const LABEL_COLOUR := Color(0.88, 0.92, 0.97)
+const STAR_COLOUR := Color(1.0, 0.9, 0.62)
+
+var _system: StoichonSystemScene
+var _canvas: Control
+var _info: VBoxContainer
+var _up_button: Button
+var _target_button: Button
+var _highlight := Color(1.0, 0.9, 0.3)
+
+## The planet the view is zoomed in on, or null for the whole-system view.
+var _focus: StoichonSceneBody
+## The body the information panel and Target are about — null means the system itself.
+var _selected: StoichonSceneBody
+var _scale := 1.0 ## pixels per metre
+var _centre := Vector2.ZERO ## the world point (X–Z, metres) under the canvas centre
+var _needs_fit := true
+var _pressing := false
+var _moved := 0.0
+
+
+func configure(system: StoichonSystemScene) -> void:
+	_system = system
+	var chosen: Variant = StoichonSettings.get_value("markers.selected_color")
+	if chosen is Color:
+		_highlight = chosen as Color
+	panel_size = Vector2(1120.0, 640.0)
+	build_screen("Map")
+
+	var row := HBoxContainer.new()
+	row.name = "MapRow"
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	row.add_theme_constant_override("separation", 12)
+	content.add_child(row)
+
+	_canvas = Control.new()
+	_canvas.name = "Canvas"
+	_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_canvas.custom_minimum_size = Vector2(420.0, 300.0)
+	_canvas.clip_contents = true
+	_canvas.mouse_filter = Control.MOUSE_FILTER_STOP
+	_canvas.draw.connect(_draw_map)
+	_canvas.gui_input.connect(_on_map_input)
+	row.add_child(_canvas)
+
+	var side := PanelContainer.new()
+	side.name = "Info"
+	side.custom_minimum_size = Vector2(INFO_WIDTH, 0.0)
+	row.add_child(side)
+	var margin := MarginContainer.new()
+	for edge in ["left", "top", "right", "bottom"]:
+		margin.add_theme_constant_override("margin_%s" % edge, 12)
+	side.add_child(margin)
+	_info = VBoxContainer.new()
+	_info.name = "Contents"
+	_info.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_info.add_theme_constant_override("separation", 8)
+	margin.add_child(_info)
+
+	_up_button = add_button("Up", _go_up)
+	_target_button = add_button("Target", _target_selected)
+	add_button("Exit", func() -> void: closed.emit())
+
+
+func opened() -> void:
+	_focus = null
+	_selected = null
+	_needs_fit = true
+	_update_buttons()
+	_rebuild_info()
+	_canvas.queue_redraw()
+
+
+# --- the bodies and their relations ---------------------------------------------------------------
+
+func _star() -> StoichonSceneBody:
+	if _system == null:
+		return null
+	return _system.star()
+
+
+func _planets() -> Array:
+	var list: Array = []
+	if _system == null:
+		return list
+	var star_body := _star()
+	for body in _system.bodies:
+		if body == null or body.content == null or body == star_body:
+			continue
+		if body.content.kind == StoichonSystemBody.Kind.PLANET \
+				or body.content.kind == StoichonSystemBody.Kind.DWARF_PLANET:
+			list.append(body)
+	return list
+
+
+func _moons_of(planet: StoichonSceneBody) -> Array:
+	var list: Array = []
+	if _system == null or planet == null:
+		return list
+	for body in _system.bodies:
+		if body == null or body.content == null:
+			continue
+		if body.content.kind == StoichonSystemBody.Kind.MOON and body.parent_id == planet.id:
+			list.append(body)
+	return list
+
+
+func _parent_of(body: StoichonSceneBody) -> StoichonSceneBody:
+	if body == null or body.parent_id.is_empty() or _system == null:
+		return null
+	return _system.body_by_id(body.parent_id)
+
+
+## Everything the current view draws: the star, the planets and their moons in the system view;
+## the planet and its moons in the planet view.
+func _visible_bodies() -> Array:
+	var list: Array = []
+	if _focus != null:
+		list.append(_focus)
+		list.append_array(_moons_of(_focus))
+		return list
+	var star_body := _star()
+	if star_body != null:
+		list.append(star_body)
+	var planets := _planets()
+	list.append_array(planets)
+	for planet in planets:
+		list.append_array(_moons_of(planet))
+	return list
+
+
+## In the system view the moons are nameless dots; the planet view names everything about the planet.
+func _labelled(body: StoichonSceneBody) -> bool:
+	if _focus != null:
+		return true
+	return body.content != null and body.content.kind != StoichonSystemBody.Kind.MOON
+
+
+# --- the plane, the orbit outlines, the fit -------------------------------------------------------
+
+## The ecliptic plane seen from above: the engine's X–Z with X to the right and Z down the screen.
+## (`StoichonKepler.position_at` puts ecliptic north on +Y, so this is the top-down view.)
+static func plane_of(position: Vector3) -> Vector2:
+	return Vector2(position.x, position.z)
+
+
+## The pixels per metre that fit `reach` metres of world into half the canvas, with a margin.
+static func fit_scale(reach: float, canvas_size: Vector2) -> float:
+	if reach <= 0.0 or canvas_size.x <= 0.0 or canvas_size.y <= 0.0:
+		return 1.0
+	return minf(canvas_size.x, canvas_size.y) * 0.5 * FIT_MARGIN / reach
+
+
+## **An orbit's outline in the plane**, relative to its parent's world position: the field at
+## `samples` points round one period, through the same `position_at` the scene places bodies with.
+## The period only sets the spacing of the samples — every point lies on the orbit's ellipse.
+static func orbit_points(
+	orbit: StoichonOrbit, mu: float, origin: Vector2, samples := ORBIT_SAMPLES
+) -> PackedVector2Array:
+	var points := PackedVector2Array()
+	if orbit == null or samples < 2:
+		return points
+	var period := StoichonKepler.period(orbit, mu)
+	if period <= 0.0:
+		return points
+	for index in samples + 1:
+		var at := StoichonKepler.position_at(orbit, mu, period * float(index) / float(samples), 0.0)
+		points.append(origin + Vector2(at.x, at.z))
+	return points
+
+
+func _mu(body: StoichonSceneBody) -> float:
+	var parent := _parent_of(body)
+	var parent_mass := 0.0
+	if parent != null and parent.content != null:
+		parent_mass = parent.content.mass
+	var mass := 0.0
+	if body != null and body.content != null:
+		mass = body.content.mass
+	return StoichonKepler.mu_of(parent_mass + mass)
+
+
+func _view_origin() -> Vector2:
+	if _focus != null:
+		return plane_of(_focus.position)
+	var star_body := _star()
+	if star_body != null:
+		return plane_of(star_body.position)
+	return Vector2.ZERO
+
+
+## How far out the current view reaches — the outermost member's apoapsis, or the body's own radius
+## when it has no orbiting members at all.
+func _view_reach() -> float:
+	var members: Array = _planets() if _focus == null else _moons_of(_focus)
+	var reach := 0.0
+	for body in members:
+		if body.content != null and body.content.orbit != null:
+			var orbit: StoichonOrbit = body.content.orbit
+			reach = maxf(reach, orbit.semi_major_axis * (1.0 + orbit.eccentricity))
+	if reach > 0.0:
+		return reach
+	if _focus != null:
+		return _focus.radius * 10.0
+	var star_body := _star()
+	return star_body.radius * 10.0 if star_body != null else 0.0
+
+
+func _fit(canvas_size: Vector2) -> void:
+	_centre = _view_origin()
+	_scale = fit_scale(_view_reach(), canvas_size)
+
+
+# --- drawing --------------------------------------------------------------------------------------
+
+func _radius_px(body: StoichonSceneBody) -> float:
+	var kind := StoichonSystemBody.Kind.MOON
+	if body.content != null:
+		kind = body.content.kind
+	if kind == StoichonSystemBody.Kind.STAR:
+		return maxf(MIN_STAR_PX, body.radius * _scale)
+	if kind == StoichonSystemBody.Kind.PLANET or kind == StoichonSystemBody.Kind.DWARF_PLANET:
+		return maxf(MIN_PLANET_PX, body.radius * _scale)
+	return maxf(MIN_MOON_PX, body.radius * _scale)
+
+
+## Where a body is drawn — its true position, except that in the system view a moon too close to its
+## planet's drawn dot is pushed out to the dot's edge, so the moons are seen as dots around a planet.
+func _body_point(body: StoichonSceneBody, half: Vector2) -> Vector2:
+	var where := half + (plane_of(body.position) - _centre) * _scale
+	if _focus == null and body.content != null \
+			and body.content.kind == StoichonSystemBody.Kind.MOON:
+		var parent := _parent_of(body)
+		if parent != null:
+			var planet := half + (plane_of(parent.position) - _centre) * _scale
+			var slack := _radius_px(parent) + MOON_SYMBOL_GAP
+			var offset := where - planet
+			if offset.length() < slack:
+				where = planet + (offset.normalized() if offset.length() > 1.0e-3 else Vector2.RIGHT) * slack
+	return where
+
+
+func _colour_of(body: StoichonSceneBody) -> Color:
+	if body.content != null and body.content.kind == StoichonSystemBody.Kind.STAR:
+		return STAR_COLOUR
+	return body.color
+
+
+func _draw_orbit(body: StoichonSceneBody, half: Vector2) -> void:
+	if body == null or body.content == null or body.content.orbit == null:
+		return
+	var parent := _parent_of(body)
+	var origin := plane_of(parent.position) if parent != null else Vector2.ZERO
+	var world := orbit_points(body.content.orbit, _mu(body), origin)
+	if world.size() < 2:
+		return
+	var screen := PackedVector2Array()
+	screen.resize(world.size())
+	for index in world.size():
+		screen[index] = half + (world[index] - _centre) * _scale
+	_canvas.draw_polyline(screen, ORBIT_COLOUR, 1.0, true)
+
+
+func _draw_body(body: StoichonSceneBody, half: Vector2, font: Font) -> void:
+	if body == null or body.content == null:
+		return
+	var where := _body_point(body, half)
+	var radius := _radius_px(body)
+	var selected := body == _selected
+	if selected:
+		_canvas.draw_arc(where, radius + 4.0, 0.0, TAU, 32, _highlight, 1.5, true)
+	_canvas.draw_circle(where, radius, _colour_of(body))
+	if _labelled(body) and font != null:
+		var colour := _highlight if selected else LABEL_COLOUR
+		_canvas.draw_string(
+			font, where + Vector2(radius + 4.0, 4.0), body.name,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_SIZE, colour
+		)
+
+
+func _draw_map() -> void:
+	var size := _canvas.size
+	if size.x <= 0.0 or size.y <= 0.0:
+		return
+	if _needs_fit:
+		_needs_fit = false
+		_fit(size)
+	var half := size * 0.5
+
+	if _focus == null:
+		for planet in _planets():
+			_draw_orbit(planet, half)
+	else:
+		for moon in _moons_of(_focus):
+			_draw_orbit(moon, half)
+
+	var font := _canvas.get_theme_default_font()
+	for body in _visible_bodies():
+		_draw_body(body, half, font)
+
+
+# --- input: select, zoom, pan ---------------------------------------------------------------------
+
+func _on_map_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var button := event as InputEventMouseButton
+		if button.button_index == MOUSE_BUTTON_WHEEL_UP and button.pressed:
+			_zoom_at(button.position, ZOOM_STEP)
+			_canvas.accept_event()
+		elif button.button_index == MOUSE_BUTTON_WHEEL_DOWN and button.pressed:
+			_zoom_at(button.position, 1.0 / ZOOM_STEP)
+			_canvas.accept_event()
+		elif button.button_index == MOUSE_BUTTON_LEFT:
+			if button.pressed:
+				_pressing = true
+				_moved = 0.0
+			else:
+				var clicked := _pressing and _moved < CLICK_SLOP_PX
+				_pressing = false
+				if clicked:
+					_click_at(button.position)
+			_canvas.accept_event()
+	elif event is InputEventMouseMotion and _pressing:
+		var motion := event as InputEventMouseMotion
+		_moved += motion.relative.length()
+		if _moved >= CLICK_SLOP_PX:
+			_centre -= motion.relative / maxf(_scale, 1.0e-18)
+			_canvas.queue_redraw()
+		_canvas.accept_event()
+
+
+## Zoom about the cursor: the world point under it stays where it is.
+func _zoom_at(position: Vector2, factor: float) -> void:
+	var half := _canvas.size * 0.5
+	var before := _centre + (position - half) / maxf(_scale, 1.0e-18)
+	_scale = maxf(_scale * factor, 1.0e-18)
+	_centre = before - (position - half) / _scale
+	_canvas.queue_redraw()
+
+
+## The body nearest the click, within its drawn radius plus the slop; null for empty space.
+func _body_at(position: Vector2) -> StoichonSceneBody:
+	var half := _canvas.size * 0.5
+	var best: StoichonSceneBody = null
+	var best_distance := INF
+	for body in _visible_bodies():
+		var where := _body_point(body, half)
+		var reach := _radius_px(body) + HIT_SLOP_PX
+		var distance := where.distance_to(position)
+		if distance <= reach and distance < best_distance:
+			best_distance = distance
+			best = body
+	return best
+
+
+func _click_at(position: Vector2) -> void:
+	var body := _body_at(position)
+	if body == null:
+		if _focus != null:
+			_go_up()
+		else:
+			_selected = null
+			_update_buttons()
+			_rebuild_info()
+			_canvas.queue_redraw()
+		return
+	_selected = body
+	if _focus == null and body.content != null \
+			and (body.content.kind == StoichonSystemBody.Kind.PLANET
+				or body.content.kind == StoichonSystemBody.Kind.DWARF_PLANET):
+		_focus = body
+		_needs_fit = true
+	_update_buttons()
+	_rebuild_info()
+	_canvas.queue_redraw()
+
+
+## Up one level: the planet view goes back to the whole system. **At the system view it does nothing
+## yet** — when the star-system map exists it is the way up to it from the fully zoomed-out view.
+func _go_up() -> void:
+	if _focus == null:
+		return
+	_focus = null
+	_selected = null
+	_needs_fit = true
+	_update_buttons()
+	_rebuild_info()
+	_canvas.queue_redraw()
+
+
+func _target_selected() -> void:
+	if _selected == null or _selected.node == null:
+		return
+	target_requested.emit(_selected.node)
+
+
+func _update_buttons() -> void:
+	if _up_button != null:
+		_up_button.disabled = _focus == null
+	if _target_button != null:
+		_target_button.disabled = _selected == null
+
+
+# --- the information panel ------------------------------------------------------------------------
+
+func _rebuild_info() -> void:
+	if _info == null:
+		return
+	for child in _info.get_children():
+		child.free()
+	var heading := Label.new()
+	heading.name = "Heading"
+	heading.add_theme_font_size_override("font_size", 18)
+	heading.text = _info_title()
+	_info.add_child(heading)
+
+	var grid := GridContainer.new()
+	grid.name = "Rows"
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 6)
+	_info.add_child(grid)
+	for row in _info_rows():
+		var key := Label.new()
+		key.text = String(row[0])
+		key.modulate = Color(0.72, 0.78, 0.86)
+		grid.add_child(key)
+		var value := Label.new()
+		value.text = String(row[1])
+		value.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		value.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		grid.add_child(value)
+
+
+func _info_title() -> String:
+	if _selected != null:
+		return _selected.name
+	if _system != null and _system.content != null:
+		return _system.content.system_name()
+	return "System"
+
+
+func _info_rows() -> Array:
+	if _selected != null:
+		return _body_rows(_selected)
+	return _system_rows()
+
+
+func _system_rows() -> Array:
+	var rows: Array = []
+	if _system == null or _system.content == null:
+		return rows
+	var content := _system.content
+	rows.append(["Age", format_age(content.age)])
+	var star_body := _star()
+	if star_body != null and star_body.content != null:
+		var star := star_body.content
+		rows.append(["Most common", composition_text(star)])
+		rows.append(["Star radius", format_kilometres(star.radius)])
+		rows.append(["Star mass", format_mass(star.mass)])
+	return rows
+
+
+func _body_rows(body: StoichonSceneBody) -> Array:
+	var rows: Array = []
+	if body == null or body.content == null:
+		return rows
+	var content := body.content
+	rows.append(["Kind", content.kind_name().capitalize()])
+	rows.append(["Radius", format_kilometres(content.radius)])
+	rows.append(["Mass", format_mass(content.mass)])
+	rows.append(["Surface gravity", "%.2f m/s²" % StoichonAtmosphereModel.surface_gravity(content)])
+	if content.orbit != null:
+		rows.append(["Distance", format_distance(content.orbit.semi_major_axis)])
+		rows.append(["Orbital period", format_period(StoichonKepler.period(content.orbit, _mu(body)))])
+	if content.atmosphere != null:
+		rows.append(["Atmosphere", format_pressure(content.atmosphere.surface_pressure)])
+	else:
+		rows.append(["Atmosphere", "none"])
+	return rows
+
+
+# --- formatting -----------------------------------------------------------------------------------
+
+## A body's most common constituents, from its layers' own compositions: its three largest entries.
+## The star's composition is what the system view shows, because it is 99.87 % of Sol's mass.
+static func composition_text(content: StoichonSystemBody, count := 3) -> String:
+	if content == null:
+		return "--"
+	var shares: Dictionary = {}
+	for layer in content.layers:
+		for name in layer.composition:
+			shares[name] = float(shares.get(name, 0.0)) + float(layer.composition[name])
+	var names: Array = shares.keys()
+	names.sort_custom(func(a, b): return float(shares[a]) > float(shares[b]))
+	var parts: Array = []
+	for index in mini(count, names.size()):
+		var share: float = shares[names[index]]
+		var percent := ("%.0f%%" % (share * 100.0)) if share >= 0.1 else ("%.1f%%" % (share * 100.0))
+		parts.append("%s %s" % [String(names[index]).capitalize(), percent])
+	return ", ".join(parts)
+
+
+static func format_age(years: float) -> String:
+	if years <= 0.0:
+		return "unknown"
+	if years >= 1.0e9:
+		return "%.2f Gyr" % (years / 1.0e9)
+	if years >= 1.0e6:
+		return "%.0f Myr" % (years / 1.0e6)
+	return "%.0f years" % years
+
+
+static func format_period(seconds: float) -> String:
+	if seconds <= 0.0:
+		return "--"
+	if seconds >= 3.15576e7:
+		return "%.2f years" % (seconds / 3.15576e7)
+	if seconds >= 86400.0:
+		return "%.2f days" % (seconds / 86400.0)
+	return "%.1f hours" % (seconds / 3600.0)
+
+
+static func format_pressure(pascals: float) -> String:
+	if pascals >= 1.0e3:
+		return "%.1f kPa" % (pascals / 1.0e3)
+	return "%.1f Pa" % pascals
+
+
+static func format_kilometres(metres: float) -> String:
+	return "%s km" % StoichonWorldTime.grouped(roundi(metres / 1000.0))
+
+
+## Scientific, because a moon and a star differ by thirty orders. `%e` is not GDScript's format
+## character — a runtime error rather than a surprise — so the mantissa and exponent are scaled here.
+static func format_mass(kg: float) -> String:
+	if kg <= 0.0:
+		return "--"
+	var exponent := int(floor(log(kg) / log(10.0)))
+	var mantissa := kg / pow(10.0, float(exponent))
+	return "%.2f × 10^%d kg" % [mantissa, exponent]
+
+
+## AU for a planet's orbit, kilometres for a moon's.
+static func format_distance(metres: float) -> String:
+	if metres >= 1.0e10:
+		return "%.2f AU" % (metres / 1.495978707e11)
+	return format_kilometres(metres)

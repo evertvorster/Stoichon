@@ -46,7 +46,10 @@ static func position_at(orbit: StoichonOrbit, mu: float, t: float, epoch_time: f
 
 	var n: float = 0.0
 	if mu > 0.0:
-		n = TAU * sqrt(mu / pow(a, 3.0))
+		# **Mean motion, radians per second** = 2π/P = sqrt(μ/a³). No TAU here: with one, a body made 2π
+		# turns per `period()` — invisible at an epoch placement (t = epoch_time is zero advance) and
+		# caught only when the orbit is sampled round a full period, as the map does (2026-12-18).
+		n = sqrt(mu / pow(a, 3.0))
 	var mean_anomaly := wrapf(deg_to_rad(orbit.mean_anomaly_at_epoch) + n * (t - epoch_time), -PI, PI)
 
 	var eccentric_anomaly := mean_anomaly

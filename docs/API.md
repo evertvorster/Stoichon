@@ -465,7 +465,7 @@ stepped forward, so a system is reproducible at any `t`.
 | `G` | `6.6743e-11` |
 | `static mu_of(total_mass) -> float` | `G(M + m)` — the **two-body** parameter; Jupiter's own mass shifts its period by half a day |
 | `static period(orbit, mu) -> float` | seconds, 0 when the orbit or the mass is unknown |
-| `static position_at(orbit, mu, t, epoch_time) -> Vector3` | in the parent's frame, ecliptic mapped to the engine's Y-up right-handed frame |
+| `static position_at(orbit, mu, t, epoch_time) -> Vector3` | in the parent's frame, ecliptic mapped to the engine's Y-up right-handed frame. **Mean motion is `sqrt(μ/a³)`** — one period is one revolution (a stray `TAU` had every body turning 2π times per period; invisible at an epoch placement, found by the map's orbit sampling, 2026-12-18) |
 
 A body whose parent mass is not known does not move rather than moving wrongly — the rocky bodies
 have no derived mass yet, so a moon of one stands still.
@@ -1744,7 +1744,7 @@ same chrome would drift apart, so there is one.
 | `dismissed()` | called just before it is hidden, **whatever the route** — so tidying up does not depend on which button happened to be pressed (a dialog it still has open, its pending action) |
 | `closed` | signal, emitted to ask the scene to hide the screen |
 
-`StoichonSettingsPanel`, `StoichonPlayerPanel` and `StoichonSavedGamesPanel` are the subclasses. The
+`StoichonSettingsPanel`, `StoichonPlayerPanel`, `StoichonSavedGamesPanel` and `StoichonMapScreen` are the subclasses. The
 settings panel uses `dismissed()` to throw staged edits away, which is what its amber Close button
 warns about.
 
@@ -1982,14 +1982,15 @@ screen is still one thing.
 
 ### `StoichonPlayerPanel`
 
-The personal-data screen, on Tab: what the player is, what they carry, and the doors out of it. Saved
-Games, Settings, Close and Exit Game; the attributes, the assets and where each of them is:
+The personal-data screen, on Esc: what the player is, what they carry, and the doors out of it. Saved
+Games, Settings, Map, Close and Exit Game; the attributes, the assets and where each of them is:
 
 | Member | |
 |---|---|
 | `configure(player, session, system)` | it reads where each asset is, so it needs all three |
 | `saved_games_requested` | signal: the player asked for the browser, so whoever hosts this screen opens it |
 | `settings_requested` | signal: the player asked for the configuration, which otherwise has its own key |
+| `map_requested` | signal: the player asked for the map, one button away like the saved-games browser |
 | `exit_requested` | signal: the player asked to leave, so whoever hosts this screen tears the game down |
 | `opened()` | rebuilds everything, so a value that changed while hidden cannot be shown stale |
 
@@ -1997,6 +1998,31 @@ Games, Settings, Close and Exit Game; the attributes, the assets and where each 
 and one screen holding both made the lists scroll inside a screen that was already scrolling; the
 histories, their saves, **the Save button** and New Story are the Saved Games screen, one button
 away. Nothing on this screen can move the player, which is why it has no `session_reloaded`.
+
+### `StoichonMapScreen`
+
+`addons/stoichon/navigation/map_screen.gd`, a `StoichonScreen` reached from the **Map** button on the
+personal-data screen. **2D, from above the ecliptic** (the engine's X–Z plane): the star at the centre,
+the planets' orbits as their true ellipses sampled from `StoichonKepler.position_at`, the planets
+scaled up to a visible few pixels, their moons as nameless dots. Selecting a planet zooms in on it —
+its moons' orbits and names, the moons clickable; **Up** returns to the system view (and, when the
+star-system map exists, is its way up from the fully zoomed-out system view). **Target** emits the
+selected body's node for the ship to target; **Exit** closes the screen. Scroll zooms about the
+cursor, click-drag pans, click selects, clicking empty space goes up a level. An information panel
+on the right shows the system (name, age, most common elements — the star's own layers' top three —
+and the star's radius and mass), or the selected planet/moon (kind, radius, mass, surface gravity,
+distance from its parent, orbital period, atmosphere).
+
+| Member | |
+|---|---|
+| `configure(system)` | the scene whose bodies and content it draws |
+| `target_requested(node: Node3D)` | signal: the player pressed Target on the selected body |
+| `opened()` | back to the system view, nothing selected |
+| `static plane_of(position) -> Vector2` | X–Z top-down (`Vector2(position.x, position.z)`) |
+| `static fit_scale(reach, canvas_size) -> float` | px/m that fits the reach into half the short side, less the margin |
+| `static orbit_points(orbit, mu, origin, samples) -> PackedVector2Array` | the orbit's outline round one period, through `position_at` — the same call the scene places bodies with |
+| `static composition_text(content, count)` | the top constituents from the body's layers' compositions |
+| `static format_age / format_period / format_pressure / format_kilometres / format_mass / format_distance` | the panel's own formatting (`%e` is not GDScript's) |
 
 ### `StoichonSavedGamesPanel`
 

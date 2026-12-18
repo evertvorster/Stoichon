@@ -1,0 +1,261 @@
+extends RefCounted
+## The map screen — the solar system from above the ecliptic, a planet with its moons, the
+## information panel and the Target action.
+##
+## Headless: the plane arithmetic, the orbit outlines against their own orbital elements, the
+## selection state machine and the text the panel shows. Never a picture.
+
+const Map := preload("res://addons/stoichon/navigation/map_screen.gd")
+const Ui := preload("res://tests/ui_fixture.gd")
+
+const CANVAS := Vector2(600.0, 400.0)
+
+
+func run(h, root: Node) -> void:
+	print("  map")
+	_test_the_plane_arithmetic(h)
+	var sol: StoichonSolarSystem = h.sol()
+	h.check(sol != null, "Sol loads")
+	if sol == null:
+		return
+	_test_the_orbits(h, sol)
+	_test_the_formatting(h, sol)
+	var scene := StoichonSystemScene.from_content(sol)
+	scene.build(root)
+	_test_the_screen(h, root, scene)
+	_test_zoom_and_pan(h, root, scene)
+	_test_target(h, root, scene)
+	scene.container.free()
+
+
+func _body(sol: StoichonSolarSystem, id: String) -> StoichonSystemBody:
+	for body in sol.bodies:
+		if body.id == id:
+			return body
+	return null
+
+
+func _test_the_plane_arithmetic(h) -> void:
+	h.check(Map.plane_of(Vector3(3.0, 7.0, -2.0)) == Vector2(3.0, -2.0),
+		"the map is the X–Z plane from above: X right, Z down")
+	var scale := Map.fit_scale(1000.0, CANVAS)
+	h.check_near(scale * 1000.0, 200.0 * Map.FIT_MARGIN,
+		"a reach of 1000 m fills the short side of a 600×400 canvas, less the margin", 1.0e-9)
+	h.check(Map.fit_scale(0.0, CANVAS) == 1.0,
+		"a zero reach is a safe 1 px/m rather than a division")
+
+
+func _test_the_orbits(h, sol: StoichonSolarSystem) -> void:
+	var earth := _body(sol, "planet:earth")
+	var star := sol.star()
+	h.check(earth != null and star != null and earth.orbit != null, "Earth orbits the star")
+	if earth == null or star == null or earth.orbit == null:
+		return
+	var mu := StoichonKepler.mu_of(star.mass + earth.mass)
+	var points := Map.orbit_points(earth.orbit, mu, Vector2.ZERO)
+	h.check(points.size() > 2, "Earth's orbit is an outline of %d points" % points.size())
+	h.check(points[0].distance_to(points[points.size() - 1]) < 1.0,
+		"that closes on its own start (%.3f m)" % points[0].distance_to(points[points.size() - 1]))
+	var near := INF
+	var far := 0.0
+	for point in points:
+		near = minf(near, point.length())
+		far = maxf(far, point.length())
+	var a: float = earth.orbit.semi_major_axis
+	var e: float = earth.orbit.eccentricity
+	h.check_near(near, a * (1.0 - e), "nearest to the star is the periapsis a(1−e)", a * 1.0e-3)
+	h.check_near(far, a * (1.0 + e), "and farthest the apoapsis a(1+e)", a * 1.0e-3)
+
+	# An orbit is drawn around its PARENT's position, so a moon's ellipse is centred on the planet.
+	var moon := _body(sol, "moon:luna")
+	h.check(moon != null and moon.orbit != null, "Luna orbits Earth")
+	if moon != null and moon.orbit != null:
+		var moon_mu := StoichonKepler.mu_of(earth.mass + moon.mass)
+		var origin := Vector2(123.0, -45.0)
+		var moon_points := Map.orbit_points(moon.orbit, moon_mu, origin)
+		var moon_near := INF
+		var moon_far := 0.0
+		for point in moon_points:
+			moon_near = minf(moon_near, point.distance_to(origin))
+			moon_far = maxf(moon_far, point.distance_to(origin))
+		var ma: float = moon.orbit.semi_major_axis
+		var me: float = moon.orbit.eccentricity
+		h.check_near(moon_near, ma * (1.0 - me), "and Luna's ellipse is centred on Earth's position",
+			ma * 1.0e-3)
+		h.check_near(moon_far, ma * (1.0 + me), "reaching its own apoapsis from that origin",
+			ma * 1.0e-3)
+
+
+func _test_the_formatting(h, sol: StoichonSolarSystem) -> void:
+	h.check(Map.format_age(4.6e9) == "4.60 Gyr", "an age reads in gigayears (%s)" % Map.format_age(4.6e9))
+	h.check(Map.format_age(0.0) == "unknown", "a system with no age says unknown")
+	h.check(Map.format_kilometres(6371000.0) == "6,371 km",
+		"a radius reads in grouped kilometres (%s)" % Map.format_kilometres(6371000.0))
+	h.check(Map.format_mass(5.9722e24) == "5.97 × 10^24 kg",
+		"a mass reads in scientific notation, since GDScript has no %%e (%s)" % Map.format_mass(5.9722e24))
+	h.check(Map.format_distance(1.495978707e11) == "1.00 AU",
+		"a planet's distance reads in AU (%s)" % Map.format_distance(1.495978707e11))
+	h.check(Map.format_distance(384400000.0) == "384,400 km",
+		"and a moon's in kilometres (%s)" % Map.format_distance(384400000.0))
+	var earth := _body(sol, "planet:earth")
+	h.check(earth != null, "Earth is authored")
+	if earth != null and earth.orbit != null:
+		var mu := StoichonKepler.mu_of(sol.star().mass + earth.mass)
+		var period := StoichonKepler.period(earth.orbit, mu)
+		h.check(Map.format_period(period) == "1.00 years",
+			"an orbital period reads in years (%s)" % Map.format_period(period))
+	h.check(Map.format_pressure(101325.0) == "101.3 kPa",
+		"surface pressure reads in kilopascals (%s)" % Map.format_pressure(101325.0))
+	var star := sol.star()
+	var elements := Map.composition_text(star)
+	h.check(elements.contains("Hydrogen") and elements.contains("Helium"),
+		"the star's most common elements come from its own layers (%s)" % elements)
+
+
+func _map(layer: CanvasLayer, scene: StoichonSystemScene) -> StoichonMapScreen:
+	var map := Map.new()
+	map.configure(scene)
+	layer.add_child(map)
+	map.opened()
+	# Layout has not run in the headless suite: give the canvas a size and fit by hand.
+	map._canvas.size = CANVAS
+	map._fit(CANVAS)
+	return map
+
+
+func _test_the_screen(h, root: Node, scene: StoichonSystemScene) -> void:
+	var layer := CanvasLayer.new()
+	root.add_child(layer)
+	var map := _map(layer, scene)
+
+	var labels: Array = []
+	for button in map.actions.get_children():
+		labels.append(String(button.text))
+	h.check(labels == ["Up", "Target", "Exit"], "the map has Up, Target and Exit (%s)" % str(labels))
+	var up: Button = Ui.buttons(map, "Up")[0]
+	var target: Button = Ui.buttons(map, "Target")[0]
+	h.check(up.disabled, "Up is disabled at the system view — the star map above it does not exist yet")
+	h.check(target.disabled, "Target is disabled with nothing selected")
+	h.check(Ui.shows(map, "Sol"), "the system's name heads the information panel")
+	h.check(Ui.shows(map, "4.60 Gyr"), "with its age")
+	h.check(Ui.shows(map, "Hydrogen"), "and its most common elements")
+
+	var earth := scene.body_by_id("planet:earth")
+	var luna := scene.body_by_id("moon:luna")
+	h.check(earth != null and luna != null, "the scene has Earth and Luna")
+	if earth == null or luna == null:
+		layer.free()
+		return
+	var half := CANVAS * 0.5
+	h.check(not map._labelled(luna), "in the system view a moon is a nameless dot")
+	h.check(map._labelled(earth), "while a planet is named")
+
+	map._click_at(map._body_point(earth, half))
+	h.check(map._focus == earth and map._selected == earth,
+		"clicking Earth zooms to it and selects it")
+	h.check(not up.disabled and not target.disabled, "which enables Up and Target")
+	h.check(Ui.shows(map, "Earth"), "and the panel swaps to the planet")
+	h.check(Ui.shows(map, "6,371 km") and Ui.shows(map, "1.00 AU") and Ui.shows(map, "101.3 kPa"),
+		"with its radius, distance and atmosphere")
+	h.check(map._labelled(luna), "in the planet view Luna is named")
+
+	map._fit(CANVAS)
+	map._click_at(map._body_point(luna, half))
+	h.check(map._selected == luna, "clicking Luna selects the moon")
+	h.check(map._focus == earth, "while the view stays on Earth")
+	h.check(Ui.shows(map, "Luna") and Ui.shows(map, "384,400 km"),
+		"and the panel swaps to the moon, with its distance from Earth")
+
+	up.pressed.emit()
+	h.check(map._focus == null and map._selected == null,
+		"Up goes back to the system view and clears the selection")
+	h.check(Ui.shows(map, "4.60 Gyr"), "so the panel shows the system again")
+	layer.free()
+
+
+func _test_zoom_and_pan(h, root: Node, scene: StoichonSystemScene) -> void:
+	var layer := CanvasLayer.new()
+	root.add_child(layer)
+	var map := _map(layer, scene)
+	var half := CANVAS * 0.5
+	var scale_before := map._scale
+
+	# Zooming at the centre keeps the centre and doubles the scale.
+	map._zoom_at(half, 2.0)
+	h.check_near(map._scale, scale_before * 2.0, "zooming in doubles the scale at twice a step", scale_before * 0.001)
+	h.check(map._centre.distance_to(map._view_origin()) < 1.0, "and the view's centre stays put")
+
+	# Zooming at the cursor keeps the world point under it.
+	var cursor := half + Vector2(80.0, 40.0)
+	var under_before := map._centre + (cursor - half) / map._scale
+	map._zoom_at(cursor, 2.0)
+	var under_after := map._centre + (cursor - half) / map._scale
+	h.check(under_before.distance_to(under_after) < 1.0,
+		"zooming at the cursor keeps the world point under it (%.3f m off)" % under_before.distance_to(under_after))
+
+	# The wheel goes through the same handler as a finger on the wheel.
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+	wheel.pressed = true
+	wheel.position = cursor
+	var before_wheel := map._scale
+	map._on_map_input(wheel)
+	h.check_near(map._scale, before_wheel * Map.ZOOM_STEP, "a wheel notch zooms by the step", before_wheel * 0.001)
+
+	# Press, drag and release: pans and does NOT select; a press and release without movement selects.
+	map._fit(CANVAS)
+	var earth := scene.body_by_id("planet:earth")
+	var centre_before := map._centre
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = Vector2(50.0, 50.0)
+	map._on_map_input(press)
+	var motion := InputEventMouseMotion.new()
+	motion.relative = Vector2(30.0, 0.0)
+	map._on_map_input(motion)
+	var release := InputEventMouseButton.new()
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.pressed = false
+	release.position = Vector2(80.0, 50.0)
+	map._on_map_input(release)
+	h.check_near((centre_before - map._centre).x, 30.0 / map._scale, "a drag pans the map by the drag / scale",
+		1.0e-6)
+	h.check(map._selected == null, "and a drag is not a click — nothing is selected")
+
+	map._fit(CANVAS)
+	var where := map._body_point(earth, half)
+	press.position = where
+	map._on_map_input(press)
+	release.position = where
+	map._on_map_input(release)
+	h.check(map._focus == earth and map._selected == earth, "a press and release without a drag selects the body")
+
+	# Clicking empty space in the planet view goes up to the system view.
+	map._fit(CANVAS)
+	map._click_at(Vector2(2.0, 2.0))
+	h.check(map._focus == null and map._selected == null, "clicking empty space goes up a level")
+	layer.free()
+
+
+func _test_target(h, root: Node, scene: StoichonSystemScene) -> void:
+	var layer := CanvasLayer.new()
+	root.add_child(layer)
+	var map := _map(layer, scene)
+	var asked: Array = []
+	map.target_requested.connect(func(node: Node3D) -> void: asked.append(node))
+	var target: Button = Ui.buttons(map, "Target")[0]
+	target.pressed.emit()
+	h.check(asked.is_empty(), "Target with nothing selected asks for nothing")
+
+	var earth := scene.body_by_id("planet:earth")
+	h.check(earth != null, "the scene has Earth")
+	if earth == null:
+		layer.free()
+		return
+	map._click_at(map._body_point(earth, CANVAS * 0.5))
+	h.check(not target.disabled, "selecting Earth enables Target")
+	target.pressed.emit()
+	h.check(asked.size() == 1 and asked[0] == earth.node,
+		"and it hands the selected body's node to whoever hosts the map")
+	layer.free()

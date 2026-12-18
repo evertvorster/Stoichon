@@ -37,6 +37,8 @@ extends StoichonScreen
 signal saved_games_requested
 ## The player asked for the settings screen, which is otherwise reached by its own key.
 signal settings_requested
+## The player asked for the map — the screen a button away, like the saved-games browser.
+signal map_requested
 ## The player asked to leave. Whoever hosts this screen tears the game down.
 signal exit_requested
 
@@ -52,6 +54,7 @@ func configure(player: StoichonPlayer, session: StoichonSession, system: Stoicho
 	build_screen("Personal data")
 	add_button("Saved Games", func() -> void: saved_games_requested.emit())
 	add_button("Settings", func() -> void: settings_requested.emit())
+	add_button("Map", func() -> void: map_requested.emit())
 	add_button("Close", func() -> void: closed.emit())
 	add_button("Exit Game", func() -> void: exit_requested.emit())
 

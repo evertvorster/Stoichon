@@ -59,6 +59,7 @@ var _player: StoichonPlayer
 var _settings_screen: StoichonSettingsPanel
 var _player_screen: StoichonPlayerPanel
 var _saved_games_screen: StoichonSavedGamesPanel
+var _map_screen: StoichonMapScreen
 
 ## The player's bindings and what they are doing. Built after the session, because the store's first open
 ## is where an old `settings.cfg`'s keys are imported.
@@ -230,6 +231,15 @@ func _ready() -> void:
 	_player_screen.settings_requested.connect(_open_from.bind(_settings_screen, _player_screen))
 	_saved_games_screen.session_reloaded.connect(_place_observer_from_session)
 	_register_screen(_saved_games_screen, "SavedGames")
+
+	# **The map**, behind a button on the personal-data screen: the solar system from above, a planet
+	# with its moons when one is selected, and Target to point the ship at the selection. Closing it
+	# comes back to the screen it was opened from, the same way the saved-games browser does.
+	_map_screen = StoichonMapScreen.new()
+	_map_screen.configure(_system)
+	_map_screen.target_requested.connect(_set_target)
+	_player_screen.map_requested.connect(_open_from.bind(_map_screen, _player_screen))
+	_register_screen(_map_screen, "Map")
 
 	_capture_mouse()
 
@@ -476,6 +486,15 @@ func _cycle_target(direction: int = 1) -> void:
 	# backwards step from the first target lands on the last rather than on -1.
 	_selected_index = (_selected_index + direction + targets.size()) % targets.size()
 	_markers.selected = targets[_selected_index]
+
+
+## **The map's Target button** — the same choice `T` cycles hold: the marker overlay's selected body,
+## and the index the cycle continues from.
+func _set_target(node: Node3D) -> void:
+	if node == null:
+		return
+	_markers.selected = node
+	_selected_index = _system.significant_nodes().find(node)
 
 
 ## Everything this scene takes from settings, applied now. Called at startup and again on any

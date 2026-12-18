@@ -125,26 +125,43 @@ const POINT_TIER_SCREEN_RADIUS := 4.0
 ##
 ##     ring_px = (depth / distance) / pixel_angle
 ##
-## **This is the quantity that decides whether an atmosphere is worth drawing, and a disc's size is not.**
-## The air march is a per-pixel integral whose structure is the limb ring: at a distance where the whole body is
-## a few pixels, every one of its pixels is a grazing chord — the transmittance collapses at the rim, the
-## in-scatter peaks there, and what is drawn is a **sub-pixel ring point sampled**, which reads as the planet
-## changing albedo and, under a frame meter pinned at its ceiling, as a white halo. Evert, 2026-10-25: *"we are
-## drawing the atmosphere from way too far away, as it changes the albedo."*
+## **This is the quantity that decides how finely the atmosphere's limb must be sampled, and a disc's size is
+## not.** The air march is a per-pixel integral whose structure is the limb ring: at a distance where the whole
+## body is a few pixels, every one of its pixels is a grazing chord — the transmittance collapses at the rim,
+## the in-scatter peaks there, and a single ray per pixel is a **sub-pixel ring point sampled**, which reads as
+## the planet changing albedo and, under a frame meter pinned at its ceiling, as a white halo. Evert,
+## 2026-10-25: *"we are drawing the atmosphere from way too far away, as it changes the albedo."*
 ##
-## It is the same sampling law as the detail ladders — **full while a pixel holds four samples of the feature,
-## gone by two** — which is why the fade is `AIR_RING_FADE` and not a single threshold.
+## Until 2026-12-18 a ring below 2 px meant no air at all, which left the planet a bare "rocky core" from the
+## splat→mesh handover (disc radius 4 px) until the ring reached 2 px — 32× closer for Earth. Now the air is
+## drawn from the handover inward and **band-limited instead of dropped**: below the ladder's full point (a
+## pixel holding four samples of the ring) the shell supersamples the pixel across the limb,
+## [method air_limb_taps].
 static func air_ring_pixels(depth: float, distance: float, pixel_angle: float) -> float:
 	if depth <= 0.0 or distance <= 0.0 or pixel_angle <= 0.0:
 		return 0.0
 	return (depth / distance) / pixel_angle
 
 
-## **The pair of thresholds the air fades in between**, in pixels of its own limb ring: nothing below 2, full
-## above 4. For Earth that is 44,000 km and 22,000 km; for Jupiter 96,000 and 48,000 — against the 1.25 Gm and
-## 13.5 Gm the old "is it bigger than a point" test allowed, where the ring is a fraction of a pixel.
-##
-## **The 15-18 Mm sunset is comfortably inside it**: Earth's ring there is ~5 px, which is why that work looked
-## right and Jupiter at 6.95 Gm — 0.3 px — did not.
-const AIR_RING_FADE := Vector2(2.0, 4.0)
+## **The ladder's full point for the air's limb ring**: a pixel holding four samples of the feature, which is
+## the law the detail ladders and the star's penumbra use too. At or above it one ray per pixel resolves the
+## ring; below it the shell spreads `AIR_RING_FULL / ring` rays across the pixel in the direction that changes
+## the impact parameter fastest.
+const AIR_RING_FULL := 4.0
+
+## **The most sub-pixel rays a pixel may be given.** Earth's ring is 0.063 px at the mesh handover (4 px
+## disc radius), which asks for 64; Jupiter's is 0.0116 px, which asks for 345. The pixels of a body 4 px in
+## radius number a few dozen, so the cap is a bound on the loop, not a budget: 256 rays is still a couple of
+## thousand march evaluations for the whole tiny disc.
+const AIR_LIMB_TAPS_MAX := 256
+
+## **How many rays across the pixel the shell's limb march needs** — 1 when the ring is at least
+## [constant AIR_RING_FULL] pixels wide, and `AIR_RING_FULL / ring` below that, capped at
+## [constant AIR_LIMB_TAPS_MAX]. Computed by the host and published as `u_limb_taps` so the shader's loop
+## bound is the model's number and not a second constant.
+static func air_limb_taps(depth: float, distance: float, pixel_angle: float) -> int:
+	var ring := air_ring_pixels(depth, distance, pixel_angle)
+	if ring <= 0.0 or ring >= AIR_RING_FULL:
+		return 1
+	return clampi(ceili(AIR_RING_FULL / ring), 1, AIR_LIMB_TAPS_MAX)
 

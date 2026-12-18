@@ -42,7 +42,7 @@ func run(h, root: Node) -> void:
 	_test_the_condensation_levels(h, scene, sol)
 	_test_the_temperature_profile(h, scene, sol)
 	_test_the_greenhouse(h, scene)
-	_test_the_air_is_drawn_only_where_its_ring_resolves(h, scene)
+	_test_the_air_limb_is_band_limited(h, scene)
 	_test_the_air_takes_its_share_of_the_starlight(h, scene)
 	_test_hiding_a_body_hides_everything_it_draws(h, scene)
 
@@ -786,18 +786,16 @@ func _test_hiding_a_body_hides_everything_it_draws(h, scene: StoichonSystemScene
 			% [orphaned])
 
 
-## **How far away an atmosphere is worth drawing at all** — the air's own limb ring in pixels, not the size of
-## its disc.
+## **The air is drawn with the body, and its sub-pixel limb is the pixel's average rather than one ray.**
 ##
-## The gate used to be "is the atmosphere bigger than a point", which let the march run out to **13.5 Gm** for
-## Jupiter. At that distance the body is nine pixels across, so *every* pixel of it is a grazing chord: the
-## transmittance collapses at the rim and the in-scatter peaks there, and the whole picture is a sub-pixel ring
-## point sampled. Evert, flying: *"we are drawing the atmosphere from way too far away, as it changes the
-## albedo"* — and with the frame meter pinned at its ceiling on an empty scene, that ring blooms.
-##
-## The numbers below are the ones that matter: the sunset flown at 15-18 Mm sits comfortably inside the band,
-## and the 6.95 Gm view that showed the halo sits far outside it.
-func _test_the_air_is_drawn_only_where_its_ring_resolves(h, scene: StoichonSystemScene) -> void:
+## The air used to be gated on its limb ring reaching 2 px (Evert, 2026-10-25: *"we are drawing the atmosphere
+## from way too far away, as it changes the albedo"*), which left the planet a bare disc from the splat→mesh
+## handover at 4 px of screen radius until the ring was 2 px — 32× closer for Earth, disc radius 4 px against
+## 127 px. Since 2026-12-18 the air appears with the body and the sub-pixel ring is band-limited instead:
+## `StoichonLod.air_limb_taps` is 1 where the ring is at least `AIR_RING_FULL` (4 px) wide, and `4 / ring`
+## rays across the pixel below it — the shell averages over the pixel rather than point-sampling one grazing
+## ray, which is what produced the halo.
+func _test_the_air_limb_is_band_limited(h, scene: StoichonSystemScene) -> void:
 	var pixel := StoichonLod.pixel_angle(70.0, 1080.0)
 	h.check(pixel > 0.0, "the projection's own pixel angle is available (%.6f rad)" % pixel)
 	var earth := scene.body_by_id("planet:earth")
@@ -808,38 +806,53 @@ func _test_the_air_is_drawn_only_where_its_ring_resolves(h, scene: StoichonSyste
 	var earth_depth: float = earth.sky_top
 	var jupiter_depth: float = jupiter.sky_top
 
-	# The flown sunset: a ring of several pixels, so the air is drawn at full strength.
+	# The flown sunset: a ring of several pixels, so one ray per pixel resolves it.
 	var sunset := StoichonLod.air_ring_pixels(earth_depth, 1.6e7, pixel)
-	h.check(sunset > StoichonLod.AIR_RING_FADE.y,
-		"Earth's ring at 16 Mm is %.1f px, inside the band — the sunset stays" % sunset)
+	h.check(sunset > StoichonLod.AIR_RING_FULL,
+		"Earth's ring at 16 Mm is %.1f px — resolved, one ray per pixel" % sunset)
+	h.check(StoichonLod.air_limb_taps(earth_depth, 1.6e7, pixel) == 1,
+		"so the shell takes a single ray there")
 
-	# The reported failure: a fraction of a pixel, so the air is not drawn at all.
-	var far := StoichonLod.air_ring_pixels(jupiter_depth, 6.95e9, pixel)
-	h.check(far < StoichonLod.AIR_RING_FADE.x,
-		"Jupiter's ring at 6.95 Gm is %.2f px, below the band — the halo cannot be drawn" % far)
+	# The handover: the body becomes a 4 px disc and Earth's ring is a sixteenth of a pixel — the old gate drew
+	# no air at all until the ring was 2 px, 32× closer. Now the shell draws and averages the pixel across it.
+	var handover := earth.radius / (StoichonLod.POINT_TIER_SCREEN_RADIUS * pixel)
+	var handover_ring := StoichonLod.air_ring_pixels(earth_depth, handover, pixel)
+	h.check(handover_ring < 0.25 and handover_ring > 0.0,
+		"at Earth's 4 px handover (%.3f Gm) the ring is %.3f px" % [handover / 1.0e9, handover_ring])
+	var handover_taps := StoichonLod.air_limb_taps(earth_depth, handover, pixel)
+	h.check(handover_taps > 16, "so the pixel takes %d rays across the limb, not one" % handover_taps)
+	h.check(StoichonLod.air_limb_taps(earth_depth, handover * 0.5, pixel) <= handover_taps,
+		"and never more as the body approaches")
 
-	# And the old gate's reach, for the record: where the atmosphere's *disc* was 4 px.
-	var old_gate := 6.95e9
-	var old_disc := StoichonLod.screen_radius_pixels(
-		StoichonLod.angular_radius(jupiter.radius + jupiter_depth, old_gate), pixel
-	)
-	h.check(old_disc > StoichonLod.POINT_TIER_SCREEN_RADIUS,
-		"the old gate admitted that view, because the disc was %.1f px" % old_disc)
+	# The cap: Jupiter's ring at its handover asks for more rays than the shader's loop bound, and is clamped.
+	var jupiter_handover := jupiter.radius / (StoichonLod.POINT_TIER_SCREEN_RADIUS * pixel)
+	var jupiter_ring := StoichonLod.air_ring_pixels(jupiter_depth, jupiter_handover, pixel)
+	h.check(StoichonLod.AIR_RING_FULL / jupiter_ring > float(StoichonLod.AIR_LIMB_TAPS_MAX),
+		"Jupiter's ring at its handover (%.4f px) asks for more than the cap" % jupiter_ring)
+	h.check(StoichonLod.air_limb_taps(jupiter_depth, jupiter_handover, pixel) == StoichonLod.AIR_LIMB_TAPS_MAX,
+		"so it is capped at %d rays" % StoichonLod.AIR_LIMB_TAPS_MAX)
 
-	# The crossover, so the band cannot drift silently: 2 px of ring on Earth is 44,000 km, not 1.25 Gm.
-	var crossover := earth_depth / (StoichonLod.AIR_RING_FADE.x * pixel)
-	h.check(crossover > 3.0e7 and crossover < 7.0e7,
-		"Earth's air fades in at about %.0f km, not at a million" % (crossover / 1000.0))
-	h.check(StoichonLod.air_ring_pixels(0.0, 1.0e7, pixel) == 0.0,
-		"an airless body has no ring, so its air is never drawn")
-	h.check(StoichonLod.air_ring_pixels(earth_depth, 0.0, pixel) == 0.0,
-		"and a degenerate distance is zero rather than a division")
-	# **The call site, because a law nobody calls is decoration.** Read as source: the gate moved with the shells
-	# into the air's own module, which is where it belongs — `main.gd` no longer knows the air exists
-	# (`air_shell.gdshader` is worn by the body).
-	h.check(FileAccess.get_file_as_string("res://addons/stoichon/atmosphere/air.gd").contains(
-		"StoichonLod.air_ring_pixels("),
-		"and the shell's gate is what uses it, so the air is not gated on a disc's size")
+	# The law at two points: a ring of exactly four pixels is one ray, half of it is two.
+	var full_distance := earth_depth / (StoichonLod.AIR_RING_FULL * pixel)
+	h.check(StoichonLod.air_limb_taps(earth_depth, full_distance, pixel) == 1,
+		"a ring of exactly four pixels takes one ray")
+	h.check(StoichonLod.air_limb_taps(earth_depth, full_distance * 2.0, pixel) == 2,
+		"a two-pixel ring takes two")
+	h.check(StoichonLod.air_limb_taps(0.0, 1.0e7, pixel) == 1,
+		"an airless body has no ring, so its shell is never supersampled")
+	h.check(StoichonLod.air_limb_taps(earth_depth, 0.0, pixel) == 1,
+		"and a degenerate distance is one ray rather than a division")
+
+	# **The call sites, because a law nobody calls is decoration.** The gate is the body's handover now (its own
+	# module, so `main.gd` still does not know the air exists) and the taps are published from the model.
+	var air_source := FileAccess.get_file_as_string("res://addons/stoichon/atmosphere/air.gd")
+	h.check(not air_source.contains("AIR_RING_FADE"),
+		"the gate no longer fades the air on its limb ring")
+	h.check(air_source.contains("StoichonLod.air_limb_taps("),
+		"and the limb's tap count is computed there from the model")
+	h.check(FileAccess.get_file_as_string("res://addons/stoichon/atmosphere/air_shell.gdshader").contains(
+		"uniform float u_limb_taps"),
+		"the shell takes the host's tap count")
 
 
 ## **A body with no surface content is an interior, not a world.**

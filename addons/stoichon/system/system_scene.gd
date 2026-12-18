@@ -1330,7 +1330,7 @@ func update_lod(camera: Camera3D, eye: Variant = null) -> void:
 			continue
 		# How much of the air this body's shell draws — the air's own resolution gate, which also decides
 		# whether the shell is drawn at all.
-		var air_strength := air.gate(body, distance, pixel, air_on, is_point)
+		var air_strength := air.gate(body, air_on, is_point)
 		# **Five things a body may draw, and each has its own switch**, all four read at the top of this function: the
 		# surface, the datum lattice it is built on, each cloud deck (whose switch `StoichonDeckStack.update` is handed, because it
 		# owns the maps too), the air's shell, and the point of light. **The sphere is a wireframe's subject only** —
@@ -1367,7 +1367,15 @@ func update_lod(camera: Camera3D, eye: Variant = null) -> void:
 			body.point.visible = is_point
 		if is_point:
 			_place_point(body, observer, energy, distance, pixel, screen, camera)
-			continue
+			# **The work for the handover starts while the body is still a splat** — at
+			# `POINT_TIER_PREPARE`, half the point tier, the same law the irregular bodies use
+			# (`RESOLVE_PIXELS`). Below it there is nothing to prepare; above it the walk, the mesh and
+			# the decks are being built, and the visibility flags above keep them hidden until the point
+			# gives way. Evert, 2026-12-18, after a flight: *"I still did see a couple of frames where
+			# Venus was not a splat … but no atmosphere"* — the walk was requested at the handover and
+			# the first frames after it were a body with no geometry yet.
+			if screen < StoichonLod.POINT_TIER_PREPARE:
+				continue
 		if body.mesh == null:
 			continue
 		_publish_body_frame(body, camera, observer, pixel, air_strength)
@@ -1646,7 +1654,7 @@ func _publish_body_frame(
 			StoichonBodyRenderer.face_planetshine(material, shine_model, planetshine_light)
 	# **The air's own uniforms**, in the same frame as everything else here: the eye, the star and the
 	# rotation, all in the body's model space, plus the gate's strength.
-	air.frame(body, to_local * camera_basis, eye_model, sun_model, air_strength)
+	air.frame(body, to_local * camera_basis, eye_model, sun_model, air_strength, pixel_angle)
 
 
 ## **The light another body puts on this one's night side** — `planetshine`, of which the record's `moonlight` and

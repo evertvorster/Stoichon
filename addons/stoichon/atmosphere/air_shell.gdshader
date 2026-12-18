@@ -66,17 +66,24 @@ uniform float u_band_outer = 0.0;
 uniform vec3 u_eye_local = vec3(0.0);
 uniform vec3 u_sun_local = vec3(0.0, 1.0, 0.0);
 uniform mat3 u_to_local = mat3(1.0);
-// **How much of it is drawn**, from the host's gate: the air's limb ring in pixels, faded over its last two.
-// A shell that switched on at two pixels would pop, and alpha is the only thing a strength can scale here.
+// **How much of it is drawn**, from the host's gate: 1 whenever the atmosphere switch is on and the body is
+// past the splat→mesh handover, 0 otherwise. Alpha is the only thing a strength can scale here.
 // **Zero, like every other uniform in this block**: a host that has not published a frame yet draws no air,
 // rather than drawing a full shell in the one frame before `StoichonAir.frame()` reaches it.
 uniform float u_strength = 0.0;
+// **How many rays across the pixel the limb is sampled with** — the host's `StoichonLod.air_limb_taps`: 1 when
+// the air's limb ring is at least 4 px wide (one ray per pixel resolves it), and 4 / ring below that, so the
+// sub-pixel ring is the pixel's average instead of a grazing ray point sampled. Published every frame with
+// the eye; the loop bound in `fragment()` is this number, not a constant of the shader. Zero like every other
+// uniform in this block: unpublished is one ray per pixel (`max(u_limb_taps, 1.0)`), not a guessed count.
+uniform float u_limb_taps = 0.0;
 // **The frame's own surface**, which is where this march must stop. Sampled rather than tested: the depth
 // attachment is not a storage image.
 uniform sampler2D depth_texture : hint_depth_texture;
 
 const int I_STEPS = 16;
 const int J_STEPS = 8;
+const int AIR_MAX_TAPS = 256;
 const float PI_F = 3.141592653589793;
 
 // A miss is signalled with x > y, and `x` is POSITIVE — so a hit must be proved, never inferred from a sign.
@@ -91,42 +98,32 @@ vec2 ray_sphere(vec3 origin, vec3 direction, float radius) {
 	return vec2((-b - sqrt(d)) * 0.5, (-b + sqrt(d)) * 0.5);
 }
 
-void fragment() {
-	vec3 dir = u_to_local * normalize(VERTEX);
-
-	// ===== THE BAND'S CHORD ==============================================================
+// **One ray's chord through this shell's band** — the composite of the air along `dir` clipped at the frame's
+// own surface distance `clip`: `T` the transmittance per channel and `L` the in-scatter, so that what is drawn
+// is `L + behind * T`. A ray that misses the band, or is clipped away, carries no air: T = 1, L = 0.
+//
+// **The band's chord**: `u_band_outer` is where the ray enters the band and `u_band_inner` — the ground, a
+// deck's base — is where it stops inside it, and only the frame's depth buffer knows a mountain that pokes
+// through the shell. `inner.x > t0` is the front surface ahead; the eye inside the inner sphere is the
+// "under the ground" case, which starts the chord after the far wall — wrong, and impossible for a camera
+// that is above its own surface.
+void air_chord(vec3 dir, float clip, out vec3 T, out vec3 L) {
+	T = vec3(1.0);
+	L = vec3(0.0);
 	vec2 outer = ray_sphere(u_eye_local, dir, u_band_outer);
 	if (outer.x > outer.y) {
-		discard;
+		return;
 	}
 	float t0 = max(outer.x, 0.0);
-	float t1 = outer.y;
-	// **The ground inside the band**, and the only occlusion this shader does not get from the depth buffer:
-	// the planet itself is a sphere and needs no sampling. `inner.x > t0` is the front surface ahead; the eye
-	// inside the inner sphere is the "under the ground" case, which starts the chord after the far wall —
-	// wrong, and impossible for a camera that is above its own surface.
+	float t1 = min(outer.y, clip);
 	vec2 inner = ray_sphere(u_eye_local, dir, u_band_inner);
 	if (inner.x <= inner.y && inner.x > t0) {
 		t1 = min(t1, inner.x);
 	}
-
-	// ===== WHERE THE FRAME SAYS THE SURFACE IS ===========================================
-	//
-	// **A mountain that pokes through this shell must not delete the air in front of it.** With the depth test
-	// off the shell is drawn wherever its far face is, so the surface has to be found here, and the depth
-	// buffer is the only thing that knows. `0.0` is reverse-Z FAR, so a sky pixel clips nothing.
-	float buffer_depth = texture(depth_texture, SCREEN_UV).r;
-	if (buffer_depth > 0.0) {
-		vec4 scene_view = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, buffer_depth, 1.0);
-		// The unprojected point is on this pixel's ray and the eye is the origin, so its length IS the
-		// distance along the ray. Convention-free by construction — whatever the projection did, this undoes.
-		t1 = min(t1, length(scene_view.xyz / max(abs(scene_view.w), 1.0e-9)));
-	}
 	if (t1 <= t0) {
-		discard;
+		return;
 	}
 
-	// ===== THE MARCH =====================================================================
 	vec3 sun = u_sun_local;
 	float mu = dot(dir, sun);
 	float mumu = mu * mu;
@@ -175,6 +172,78 @@ void fragment() {
 		sum_r += step_rayleigh * attenuation;
 		sum_m += step_mie * attenuation;
 	}
+	T = exp(-(u_mie * depth_m + (u_rayleigh + u_absorption) * depth_r));
+	L = (phase_r * u_rayleigh * sum_r + phase_m * u_mie * sum_m) * u_sun_intensity;
+}
+
+
+void fragment() {
+	vec3 dir = u_to_local * normalize(VERTEX);
+	// The screen-space derivatives of the ray, taken in uniform control flow — they are the pixel's own angular
+	// width, exact off-axis as well as at the centre.
+	vec3 dir_dx = dFdx(dir);
+	vec3 dir_dy = dFdy(dir);
+
+	// ===== WHERE THE FRAME SAYS THE SURFACE IS ===========================================
+	//
+	// **A mountain that pokes through this shell must not delete the air in front of it.** With the depth test
+	// off the shell is drawn wherever its far face is, so the surface has to be found here, and the depth
+	// buffer is the only thing that knows. `0.0` is reverse-Z FAR, so a sky pixel clips nothing. One distance
+	// for the whole pixel: the sub-rays below average over the air *within* it.
+	float clip = 1.0e30;
+	float buffer_depth = texture(depth_texture, SCREEN_UV).r;
+	if (buffer_depth > 0.0) {
+		vec4 scene_view = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, buffer_depth, 1.0);
+		// The unprojected point is on this pixel's ray and the eye is the origin, so its length IS the
+		// distance along the ray. Convention-free by construction — whatever the projection did, this undoes.
+		clip = length(scene_view.xyz / max(abs(scene_view.w), 1.0e-9));
+	}
+
+	// ===== THE PIXEL ACROSS THE LIMB =====================================================
+	//
+	// **The limb ring is the air's structure, and where it is narrower than a pixel one ray per pixel point
+	// samples a sub-pixel rim**: the transmittance collapses at the rim and the in-scatter peaks there, so the
+	// disc darkens and gains a hard bright ring that comes and goes as the view turns. When the host says the
+	// ring is below 4 px (`u_limb_taps` > 1) the pixel's result is the average over rays spread across it in
+	// the direction that changes the impact parameter fastest — the ray's perpendicular component `b_vec`
+	// points the way — and the shell's own law, `L` and `T` averaged, keeps the composite exact to first order:
+	// `mean(L + behind*T) = mean(L) + behind*mean(T)`.
+	vec3 T = vec3(1.0);
+	vec3 L = vec3(0.0);
+	int taps = int(max(u_limb_taps, 1.0));
+	vec3 step_dir = vec3(0.0);
+	if (taps > 1) {
+		vec3 b_vec = u_eye_local - dir * dot(u_eye_local, dir);
+		float b_len = length(b_vec);
+		if (b_len > 1.0e-9) {
+			vec3 b_hat = b_vec / b_len;
+			float gx = dot(dir_dx, b_hat);
+			float gy = dot(dir_dy, b_hat);
+			float gl = length(vec2(gx, gy));
+			if (gl > 1.0e-12) {
+				step_dir = (dir_dx * gx + dir_dy * gy) / gl;
+			}
+		}
+	}
+	if (taps <= 1 || dot(step_dir, step_dir) < 1.0e-18) {
+		air_chord(dir, clip, T, L);
+	} else {
+		vec3 sum_t = vec3(0.0);
+		vec3 sum_l = vec3(0.0);
+		for (int k = 0; k < AIR_MAX_TAPS; k++) {
+			if (k >= taps) {
+				break;
+			}
+			float offset = (float(k) + 0.5) / float(taps) - 0.5;
+			vec3 Tk;
+			vec3 Lk;
+			air_chord(normalize(dir + step_dir * offset), clip, Tk, Lk);
+			sum_t += Tk;
+			sum_l += Lk;
+		}
+		T = sum_t / float(taps);
+		L = sum_l / float(taps);
+	}
 
 	// ===== THE COMPOSITE =================================================================
 	//
@@ -184,12 +253,11 @@ void fragment() {
 	//
 	// shader: scalar extinction — a sunset's blue-weighted dimming of the ground is approximated by a grey
 	// one. The honest fix is per-channel alpha, which no blend mode has; measure it before reaching for one.
-	vec3 T = exp(-(u_mie * depth_m + (u_rayleigh + u_absorption) * depth_r));
-	vec3 L = (phase_r * u_rayleigh * sum_r + phase_m * u_mie * sum_m) * u_sun_intensity;
 	float alpha = 1.0 - clamp(dot(T, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
 	// **Straight colour and an alpha**, because `blend_mix` multiplies by alpha itself: `ALBEDO * ALPHA +
 	// behind * (1 - ALPHA)` must equal `L + behind * T`, so the colour handed over is `L / alpha`. The floor
-	// only bites where alpha is under a thousandth, where the whole term is under a thousandth too.
+	// only bites where alpha is under a thousandth, where the whole term is under a thousandth too. A pixel
+	// every ray of which missed the band carries no air at all (T = 1, alpha = 0) and blends nothing.
 	ALBEDO = L / max(alpha, 1.0e-3);
 	ALPHA = alpha * u_strength;
 }

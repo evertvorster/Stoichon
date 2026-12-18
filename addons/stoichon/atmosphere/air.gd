@@ -160,26 +160,18 @@ func publish(body: StoichonSceneBody) -> void:
 		StoichonBodyRenderer.apply_air(body.interior_material, body.air, body.interior_depth)
 
 
-## **Is the shell worth drawing at all, and how strongly** — the air's own resolution gate, and the reason this
-## is not the body's screen size.
-##
-## The deleted shell had `shell_ring_pixels`; the march inherited the job and not the gate, and it took a flight
-## 13.5 Gm from Jupiter to find out (Evert, 2026-10-25: *"we are drawing the atmosphere from way too far away,
-## as it changes the albedo"*). The ring's width in pixels is the air's depth projected — the span over which the
-## column, and so the picture, changes — and it fades over 2-4 px like every other ladder's boundary.
-##
-## **The fade is a STRENGTH, not a switch**: a shell that appeared at two pixels would pop, and the shell's own
-## alpha is what a strength has to scale. Sets `body.air_shell.visible` as well, because a strength of zero is
-## not worth a draw and the two answers must not be able to disagree.
-func gate(
-	body: StoichonSceneBody, distance: float, pixel: float, enabled: bool, is_point: bool
-) -> float:
+## **The air is drawn with the body, not on a threshold of its own** — from the splat→mesh handover
+## (`is_point` false) inward, whenever the atmosphere switch is on. Until 2026-12-18 it was gated on its own limb
+## ring reaching 2 px (Evert, 2026-10-25: *"we are drawing the atmosphere from way too far away, as it changes
+## the albedo"*), which left the planet a bare disc from the handover at 4 px of screen radius until the ring
+## was 2 px wide — 32× closer for Earth, disc radius 4 px against 127 px. **The sub-pixel ring is band-limited
+## in the shell instead** (`StoichonLod.air_limb_taps` → `u_limb_taps`: the pixel's rays are spread across the
+## limb), so nothing is point-sampled and the air still appears with the body. Sets `body.air_shell.visible`
+## too, so a strength of zero and a hidden shell cannot disagree.
+func gate(body: StoichonSceneBody, enabled: bool, is_point: bool) -> float:
 	if body.air_shell == null:
 		return 0.0
-	var ring := StoichonLod.air_ring_pixels(body.sky_top, distance, pixel)
-	var strength := 0.0 if not enabled else smoothstep(
-		StoichonLod.AIR_RING_FADE.x, StoichonLod.AIR_RING_FADE.y, ring
-	)
+	var strength := 0.0 if not enabled else 1.0
 	body.air_shell.visible = not is_point and strength > 0.0
 	return strength
 
@@ -192,9 +184,11 @@ func gate(
 ## pixel's own ray.
 ##
 ## **This is not [method publish]'s job.** That one publishes what does not change — the optics, the band's
-## radii — once, at build. These four change whenever the ship turns.
+## radii — once, at build. These change whenever the eye moves: the four directions and the gate's strength,
+## plus `u_limb_taps`, how many rays across the pixel the sub-pixel limb is averaged over.
 func frame(
-	body: StoichonSceneBody, to_local: Transform3D, eye_model: Vector3, sun_model: Vector3, strength: float
+	body: StoichonSceneBody, to_local: Transform3D, eye_model: Vector3, sun_model: Vector3,
+	strength: float, pixel_angle: float
 ) -> void:
 	if body.air_shell_material == null:
 		return
@@ -202,3 +196,8 @@ func frame(
 	body.air_shell_material.set_shader_parameter("u_eye_local", eye_model)
 	body.air_shell_material.set_shader_parameter("u_sun_local", sun_model)
 	body.air_shell_material.set_shader_parameter("u_strength", strength)
+	# **How finely the limb is sampled** — 1 ray per pixel where the ring resolves, more across the pixel where
+	# it is sub-pixel (`StoichonLod.air_limb_taps`), so the shell's own loop bound is the model's answer.
+	body.air_shell_material.set_shader_parameter(
+		"u_limb_taps", float(StoichonLod.air_limb_taps(body.sky_top, eye_model.length(), pixel_angle))
+	)

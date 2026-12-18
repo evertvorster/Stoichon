@@ -405,6 +405,8 @@ func _test_the_scene_applies_it(h, root: Node) -> void:
 			"and a star's point is the same either way, matching its own unshaded disc", 1.0e-6)
 		camera.attributes = null
 
+	# **The body is built before the splat gives way.**
+	_test_a_body_is_prepared_before_the_handover(h, scene, camera, earth, pixel)
 	# **The publish describes the build that produced it** — the last thing this suite asserts about the tree,
 	# because it is about the handoff rather than the law.
 	_test_a_publish_describes_its_own_build(h, scene, camera, earth, pixel)
@@ -415,6 +417,40 @@ func _test_the_scene_applies_it(h, root: Node) -> void:
 	camera.queue_free()
 
 
+
+
+## **The body is built before the splat gives way, not after it.**
+##
+## Evert, flying 2026-12-18: *"a couple of frames where Venus was not a splat … but no atmosphere"*. The walk
+## was requested only below the `is_point` branch, so it started the frame the point gave way and the mesh-landed
+## a few frames later. Now it starts at `POINT_TIER_PREPARE` — half the point tier, the law the irregular
+## bodies already use (`RESOLVE_PIXELS`) — while the body is still its point of light.
+func _test_a_body_is_prepared_before_the_handover(
+	h, scene: StoichonSystemScene, camera: Camera3D, earth: StoichonSceneBody, pixel: float
+) -> void:
+	var to_earth := Vector3(1.0, 0.0, 0.0)
+	var prepare := StoichonLod.POINT_TIER_PREPARE
+	var tier := StoichonLod.POINT_TIER_SCREEN_RADIUS
+	h.check(prepare > 0.0 and prepare < tier,
+		"the work starts at %.1f px, before the %.1f px handover" % [prepare, tier])
+	# Three pixels is between the two: still a point, above prepare.
+	_place_at_screen_radius(camera, earth, to_earth, (prepare + tier) * 0.5, pixel)
+	scene.update_lod(camera)
+	scene.await_patch_builds()
+	h.check(earth.point.visible, "at 3 px the body is still its point of light")
+	h.check(not earth.mesh.visible, "and its surface is not drawn yet")
+	h.check(earth.patch_walk_distance > 0.0, "but the patch walk has already run (%s)" % earth.patch_walk_distance)
+	h.check(earth.mesh.mesh is ArrayMesh and earth.patch_triangles > 0,
+		"and its mesh is built and waiting (%d triangles)" % earth.patch_triangles)
+	var walked := earth.patch_walk_distance
+	# Below prepare nothing is walked: the walk distance is left where the earlier approach put it.
+	_place_at_screen_radius(camera, earth, to_earth, prepare * 0.5, pixel)
+	scene.update_lod(camera)
+	scene.await_patch_builds()
+	h.check(earth.point.visible and not earth.mesh.visible,
+		"at half the prepare radius the body is still only a point")
+	h.check(earth.patch_walk_distance == walked,
+		"and no walk is asked for below %.1f px" % prepare)
 
 ## **A discarded body is not a node any more.** `discard_body` frees the node, and a freed instance is not null — so
 ## every `body.node != null` guard in the scene answered *yes* to a corpse: `_nearest_body_to` and `conditions_at`

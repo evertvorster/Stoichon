@@ -2004,7 +2004,8 @@ away. Nothing on this screen can move the player, which is why it has no `sessio
 `addons/stoichon/navigation/map_screen.gd`, a full-screen `StoichonScreen` (`build_screen("Map", true)`) reached from the **Map** button on the
 personal-data screen. **2D, from above the ecliptic** (the engine's X–Z plane): the star at the centre,
 the planets' orbits as their true ellipses sampled from `StoichonKepler.position_at`, the planets
-scaled up to a visible few pixels, their moons as nameless dots. Selecting a planet zooms in on it —
+scaled up to a visible few pixels, their moons as nameless dots **that are not click targets there** —
+a click on the cluster is the planet. Selecting a planet zooms in on it —
 its moons' orbits and names, the moons clickable; **Up** returns to the system view (and, when the
 star-system map exists, is its way up from the fully zoomed-out system view). The player's ship is an
 arrow on the plane at its own position, pointing along its heading; **Centre** pans the view to it at

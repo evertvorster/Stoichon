@@ -161,6 +161,8 @@ func _test_the_screen(h, root: Node, scene: StoichonSystemScene) -> void:
 	var half := CANVAS * 0.5
 	h.check(not map._labelled(luna), "in the system view a moon is a nameless dot")
 	h.check(map._labelled(earth), "while a planet is named")
+	h.check(map._body_at(map._body_point(luna, half)) != luna,
+		"and the moon's dot is not a click target there — a click on the cluster is the planet")
 
 	map._click_at(map._body_point(earth, half))
 	h.check(map._focus == earth and map._selected == earth,
@@ -315,6 +317,13 @@ func _test_the_player(h, root: Node, scene: StoichonSystemScene) -> void:
 	ship.rotation = Vector3(0.0, PI * 0.5, 0.0)
 	h.check(map._player_heading().distance_to(Vector2(-1.0, 0.0)) < 1.0e-6,
 		"and it turns with the ship (%s)" % str(map._player_heading()))
+
+	# **The marker does not block selection**: placed over Earth, clicking there still selects Earth —
+	# and zooms to it — rather than a dot or nothing (Evert, 2026-12-18).
+	ship.position = earth.position + Vector3(1.0e9, 0.0, -1.0e9)
+	map._fit(CANVAS)
+	map._click_at(map._body_point(earth, CANVAS * 0.5))
+	h.check(map._focus == earth, "the player's marker over Earth does not stop Earth being selected")
 
 	ship.queue_free()
 	layer.free()

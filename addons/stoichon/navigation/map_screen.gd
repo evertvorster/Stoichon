@@ -390,11 +390,19 @@ func _zoom_at(position: Vector2, factor: float) -> void:
 
 
 ## The body nearest the click, within its drawn radius plus the slop; null for empty space.
+##
+## **In the system view the moons are dots, not choices.** They sit on a symbol ring round their planet,
+## so a click anywhere on that cluster is the planet — which zooms to the planet view, where the moons
+## are named and selectable. Letting a dot steal the click cost Evert the Earth: the ship was near it,
+## a moon dot sat over the planet's own, and the click selected the moon instead (2026-12-18).
 func _body_at(position: Vector2) -> StoichonSceneBody:
 	var half := _canvas.size * 0.5
 	var best: StoichonSceneBody = null
 	var best_distance := INF
 	for body in _visible_bodies():
+		if _focus == null and body.content != null \
+				and body.content.kind == StoichonSystemBody.Kind.MOON:
+			continue
 		var where := _body_point(body, half)
 		var reach := _radius_px(body) + HIT_SLOP_PX
 		var distance := where.distance_to(position)

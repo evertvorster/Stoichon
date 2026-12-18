@@ -39,11 +39,18 @@ const MOON_SYMBOL_GAP := 3.0
 const ORBIT_COLOUR := Color(0.36, 0.44, 0.56, 0.8)
 const LABEL_COLOUR := Color(0.88, 0.92, 0.97)
 const STAR_COLOUR := Color(1.0, 0.9, 0.62)
+## The player's marker: a small arrow pointing the way the ship is flying, in a colour nothing else on
+## the map uses.
+const PLAYER_PX := 7.0
+const PLAYER_COLOUR := Color(0.45, 1.0, 0.78)
 
 var _system: StoichonSystemScene
+## Where the player is — the ship's node, read on every draw so a moving ship's marker moves.
+var _ship: Node3D
 var _canvas: Control
 var _info: VBoxContainer
 var _up_button: Button
+var _centre_button: Button
 var _target_button: Button
 var _highlight := Color(1.0, 0.9, 0.3)
 
@@ -58,8 +65,9 @@ var _pressing := false
 var _moved := 0.0
 
 
-func configure(system: StoichonSystemScene) -> void:
+func configure(system: StoichonSystemScene, ship: Node3D = null) -> void:
 	_system = system
+	_ship = ship
 	var chosen: Variant = StoichonSettings.get_value("markers.selected_color")
 	if chosen is Color:
 		_highlight = chosen as Color
@@ -99,6 +107,7 @@ func configure(system: StoichonSystemScene) -> void:
 	margin.add_child(_info)
 
 	_up_button = add_button("Up", _go_up)
+	_centre_button = add_button("Centre", _centre_on_player)
 	_target_button = add_button("Target", _target_selected)
 	add_button("Exit", func() -> void: closed.emit())
 
@@ -338,6 +347,7 @@ func _draw_map() -> void:
 	var font := _canvas.get_theme_default_font()
 	for body in _visible_bodies():
 		_draw_body(body, half, font)
+	_draw_player(half)
 
 
 # --- input: select, zoom, pan ---------------------------------------------------------------------
@@ -429,6 +439,57 @@ func _go_up() -> void:
 	_canvas.queue_redraw()
 
 
+## **The player's place on the plane**, in the system frame — the frame `body.position` is in, so
+## the marker and the bodies it is drawn among cannot be a frame apart.
+func _player_plane() -> Vector2:
+	if _ship == null:
+		return Vector2.ZERO
+	var where: Vector3 = _ship.global_position
+	if _system != null and _system.system_frame != null:
+		where = _system.system_frame.to_local(where)
+	return plane_of(where)
+
+
+## The way the ship is pointing, projected on the plane — the marker's own arrow direction.
+func _player_heading() -> Vector2:
+	if _ship == null:
+		return Vector2(0.0, -1.0)
+	var forward: Vector3 = -(_ship.global_transform.basis.z)
+	if _system != null and _system.system_frame != null:
+		forward = _system.system_frame.global_transform.basis.inverse() * forward
+	var heading := Vector2(forward.x, forward.z)
+	if heading.length() < 1.0e-6:
+		return Vector2(0.0, -1.0)
+	return heading.normalized()
+
+
+## **Centre on the player** at the current zoom — the view pans to where the ship is and the scale
+## is left alone; the level does not change.
+func _centre_on_player() -> void:
+	if _ship == null:
+		return
+	_centre = _player_plane()
+	_canvas.queue_redraw()
+
+
+## The arrow for the player's marker: the triangle at `where` pointing along `heading`.
+static func marker_points(where: Vector2, heading: Vector2, size := PLAYER_PX) -> PackedVector2Array:
+	var forward := heading.normalized() if heading.length() > 1.0e-6 else Vector2(0.0, -1.0)
+	var side := Vector2(-forward.y, forward.x)
+	return PackedVector2Array([
+		where + forward * size,
+		where - forward * size * 0.7 + side * size * 0.7,
+		where - forward * size * 0.7 - side * size * 0.7,
+	])
+
+
+func _draw_player(half: Vector2) -> void:
+	if _ship == null:
+		return
+	var where := half + (_player_plane() - _centre) * _scale
+	_canvas.draw_colored_polygon(marker_points(where, _player_heading()), PLAYER_COLOUR)
+
+
 func _target_selected() -> void:
 	if _selected == null or _selected.node == null:
 		return
@@ -438,6 +499,8 @@ func _target_selected() -> void:
 func _update_buttons() -> void:
 	if _up_button != null:
 		_up_button.disabled = _focus == null
+	if _centre_button != null:
+		_centre_button.disabled = _ship == null
 	if _target_button != null:
 		_target_button.disabled = _selected == null
 

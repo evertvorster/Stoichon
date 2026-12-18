@@ -236,7 +236,7 @@ func _ready() -> void:
 	# with its moons when one is selected, and Target to point the ship at the selection. Closing it
 	# comes back to the screen it was opened from, the same way the saved-games browser does.
 	_map_screen = StoichonMapScreen.new()
-	_map_screen.configure(_system)
+	_map_screen.configure(_system, _ship)
 	_map_screen.target_requested.connect(_set_target)
 	_player_screen.map_requested.connect(_open_from.bind(_map_screen, _player_screen))
 	_register_screen(_map_screen, "Map")

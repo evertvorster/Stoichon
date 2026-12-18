@@ -2006,19 +2006,22 @@ personal-data screen. **2D, from above the ecliptic** (the engine's X–Z plane)
 the planets' orbits as their true ellipses sampled from `StoichonKepler.position_at`, the planets
 scaled up to a visible few pixels, their moons as nameless dots. Selecting a planet zooms in on it —
 its moons' orbits and names, the moons clickable; **Up** returns to the system view (and, when the
-star-system map exists, is its way up from the fully zoomed-out system view). **Target** emits the
-selected body's node for the ship to target; **Exit** closes the screen. Scroll zooms about the
-cursor, click-drag pans, click selects, clicking empty space goes up a level. An information panel
+star-system map exists, is its way up from the fully zoomed-out system view). The player's ship is an
+arrow on the plane at its own position, pointing along its heading; **Centre** pans the view to it at
+the current zoom. **Target** emits the selected body's node for the ship to target; **Exit** closes
+the screen. Scroll zooms about the cursor, click-drag pans, click selects, clicking empty space goes
+up a level. An information panel
 on the right shows the system (name, age, most common elements — the star's own layers' top three —
 and the star's radius and mass), or the selected planet/moon (kind, radius, mass, surface gravity,
 distance from its parent, orbital period, atmosphere).
 
 | Member | |
 |---|---|
-| `configure(system)` | the scene whose bodies and content it draws |
+| `configure(system, ship := null)` | the scene whose bodies and content it draws, and the ship whose position is the player's marker and Centre's target (null disables Centre) |
 | `target_requested(node: Node3D)` | signal: the player pressed Target on the selected body |
 | `opened()` | back to the system view, nothing selected |
 | `static plane_of(position) -> Vector2` | X–Z top-down (`Vector2(position.x, position.z)`) |
+| `static marker_points(where, heading, size)` | the player's triangle: apex along `heading`, default up for a zero heading |
 | `static fit_scale(reach, canvas_size) -> float` | px/m that fits the reach into half the short side, less the margin |
 | `static orbit_points(orbit, mu, origin, samples) -> PackedVector2Array` | the orbit's outline round one period, through `position_at` — the same call the scene places bodies with |
 | `static composition_text(content, count)` | the top constituents from the body's layers' compositions |

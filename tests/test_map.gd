@@ -25,6 +25,7 @@ func run(h, root: Node) -> void:
 	_test_the_screen(h, root, scene)
 	_test_zoom_and_pan(h, root, scene)
 	_test_target(h, root, scene)
+	_test_the_player(h, root, scene)
 	scene.container.free()
 
 
@@ -112,9 +113,11 @@ func _test_the_formatting(h, sol: StoichonSolarSystem) -> void:
 		"the star's most common elements come from its own layers (%s)" % elements)
 
 
-func _map(layer: CanvasLayer, scene: StoichonSystemScene) -> StoichonMapScreen:
+func _map(
+	layer: CanvasLayer, scene: StoichonSystemScene, ship: Node3D = null
+) -> StoichonMapScreen:
 	var map := Map.new()
-	map.configure(scene)
+	map.configure(scene, ship)
 	layer.add_child(map)
 	map.opened()
 	# Layout has not run in the headless suite: give the canvas a size and fit by hand.
@@ -137,10 +140,13 @@ func _test_the_screen(h, root: Node, scene: StoichonSystemScene) -> void:
 	var labels: Array = []
 	for button in map.actions.get_children():
 		labels.append(String(button.text))
-	h.check(labels == ["Up", "Target", "Exit"], "the map has Up, Target and Exit (%s)" % str(labels))
+	h.check(labels == ["Up", "Centre", "Target", "Exit"],
+		"the map has Up, Centre, Target and Exit (%s)" % str(labels))
 	var up: Button = Ui.buttons(map, "Up")[0]
 	var target: Button = Ui.buttons(map, "Target")[0]
 	h.check(up.disabled, "Up is disabled at the system view — the star map above it does not exist yet")
+	h.check(Ui.buttons(map, "Centre")[0].disabled,
+		"Centre is disabled when there is no ship to centre on")
 	h.check(target.disabled, "Target is disabled with nothing selected")
 	h.check(Ui.shows(map, "Sol"), "the system's name heads the information panel")
 	h.check(Ui.shows(map, "4.60 Gyr"), "with its age")
@@ -264,4 +270,51 @@ func _test_target(h, root: Node, scene: StoichonSystemScene) -> void:
 	target.pressed.emit()
 	h.check(asked.size() == 1 and asked[0] == earth.node,
 		"and it hands the selected body's node to whoever hosts the map")
+	layer.free()
+
+
+## **The player's marker and Centre.** The marker is the ship's own position on the plane, drawn as an
+## arrow along its heading; Centre pans the view to it without touching the zoom.
+func _test_the_player(h, root: Node, scene: StoichonSystemScene) -> void:
+	h.check(Map.marker_points(Vector2.ZERO, Vector2(0.0, -1.0))[0].is_equal_approx(Vector2(0.0, -7.0)),
+		"the player's marker points where the ship is heading (up for a heading of −y)")
+	h.check(Map.marker_points(Vector2.ZERO, Vector2.ZERO)[0].is_equal_approx(Vector2(0.0, -7.0)),
+		"and a zero heading falls back to up rather than a zero-length triangle")
+
+	var layer := CanvasLayer.new()
+	root.add_child(layer)
+	var earth := scene.body_by_id("planet:earth")
+	h.check(earth != null, "the scene has Earth")
+	if earth == null:
+		layer.free()
+		return
+	# A ship in the system frame where the game keeps it — `system_frame` is the frame `body.position` is in.
+	var ship := Node3D.new()
+	scene.system_frame.add_child(ship)
+	ship.position = earth.position + Vector3(2.0e10, 0.0, -3.0e10)
+
+	var map := _map(layer, scene, ship)
+	var centre_button: Button = Ui.buttons(map, "Centre")[0]
+	h.check(not centre_button.disabled, "Centre is enabled with a ship")
+	var expected := Vector2(ship.position.x, ship.position.z)
+	h.check(map._player_plane().distance_to(expected) < 1.0e-6,
+		"the player's plane position is the ship's in the system frame (%s)" % str(map._player_plane()))
+
+	# Centre the map on the player, after the map has moved away.
+	map._centre += Vector2(1.0e11, -4.0e10)
+	var scale_before := map._scale
+	centre_button.pressed.emit()
+	h.check(map._centre.distance_to(map._player_plane()) < 1.0e-6,
+		"Centre moves the view's centre to the player")
+	h.check_near(map._scale, scale_before, "and leaves the zoom alone", 1.0e-9)
+
+	# The arrow points along the ship's forward (−Z in its own frame) projected on the plane.
+	ship.rotation = Vector3(0.0, 0.0, 0.0)
+	h.check(map._player_heading().distance_to(Vector2(0.0, -1.0)) < 1.0e-6,
+		"the marker's heading is the ship's forward — up the screen for an unrotated ship")
+	ship.rotation = Vector3(0.0, PI * 0.5, 0.0)
+	h.check(map._player_heading().distance_to(Vector2(-1.0, 0.0)) < 1.0e-6,
+		"and it turns with the ship (%s)" % str(map._player_heading()))
+
+	ship.queue_free()
 	layer.free()

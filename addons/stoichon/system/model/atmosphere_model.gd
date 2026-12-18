@@ -929,7 +929,17 @@ static func equilibrium_temperature(
 	# a greenhouse coefficient this table does not carry. Two gaps, named separately so neither can be
 	# mistaken for the other's fix.
 	absorbed += maxf(body.internal_heat_flux, 0.0)
-	return pow(absorbed / STEFAN_BOLTZMANN, 0.25)
+	return radiative_equilibrium(absorbed)
+
+
+## The grey-body temperature a net absorbed flux holds a body at, `(F / σ)^¼`.
+##
+## The one law both a planet's `equilibrium_temperature` and the ship's own temperature (which is
+## not a `StoichonSystemBody` and has no composition to derive an albedo from) hang on, so the two
+## cannot drift apart. The caller supplies the flux it absorbed — the `1/4` of a sphere's geometry
+## and the albedo are the caller's, and `equilibrium_temperature` spells both out.
+static func radiative_equilibrium(absorbed_flux: float) -> float:
+	return pow(maxf(absorbed_flux, 0.0) / STEFAN_BOLTZMANN, 0.25)
 
 
 ## How much of the mix actually scatters: the mole fractions with a Rayleigh cross-section, over all

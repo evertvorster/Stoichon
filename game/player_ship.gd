@@ -43,3 +43,29 @@ static func place(system: StoichonSystemScene, ship: Node3D) -> void:
 	ship.get_global_transform_interpolated()
 	ship.reset_physics_interpolation()
 	system.frame_tree.enter_frame(system.system_frame)
+
+
+## **The ship's own temperature, from the star's flux at its position** — the reading while the ship
+## is not inside any body's air; inside an atmosphere the HUD shows the air's own profile instead.
+##
+## **THE PLUG-IN POINT FOR THE SHIP ASSET.** Albedo, size and thermal inertia are properties of the
+## hull and there is no ship asset yet, so these are the blanks it fills: `HULL_ALBEDO`, and
+## `HULL_ASPECT` = absorbing cross-section / radiating area (1/4 for a sphere). Thermal inertia has
+## no place in the model yet — the reading is instantaneous equilibrium, as a planet's equilibrium
+## temperature is — and plugs in here when the hull can give it one.
+const HULL_ALBEDO := 0.15 ## A GUESS: a dark hull; the asset's material settles it.
+const HULL_ASPECT := 0.25 ## a sphere
+
+static func temperature(system: StoichonSystemScene, position: Vector3) -> float:
+	var star_body := system.star()
+	if star_body == null or star_body.content == null:
+		return 0.0
+	var origin := star_body.position
+	if is_instance_valid(star_body.node):
+		origin = star_body.node.global_position
+	var irradiance := StoichonStarLight.irradiance(
+		StoichonStarModel.luminosity(star_body.content), position.distance_to(origin)
+	)
+	return StoichonAtmosphereModel.radiative_equilibrium(
+		(1.0 - HULL_ALBEDO) * irradiance * HULL_ASPECT
+	)

@@ -138,8 +138,36 @@ func _test_the_scene(h, root: Node) -> void:
 		air["gravity"] < 9.0 and air["gravity"] > 6.0,
 		"and gravity has fallen from its surface value (%.2f m/s²)" % air["gravity"]
 	)
+	_test_star_and_ship(h, scene)
 	_test_the_giant_floor(h, scene)
 	scene.container.free()
+
+
+## **A star's surface is its photosphere**, from luminosity and radius — the star's distance from
+## itself is zero, so the equilibrium path would answer 0 K. And **in vacuum the ship derives its own
+## temperature** from the star's flux at its position: `((1−A)·E·aspect / σ)^¼`, falling as `1/√d`.
+func _test_star_and_ship(h, scene: StoichonSystemScene) -> void:
+	var star := scene.star()
+	h.check(star != null, "the scene has its star")
+	if star == null:
+		return
+	var centre := star.position
+	if is_instance_valid(star.node):
+		centre = star.node.global_position
+	var surface := scene.conditions_at(centre + Vector3(star.radius, 0.0, 0.0))
+	h.check(surface["body"] == star, "the star is its own nearest body at its surface (%s)" % str(surface["body"]))
+	h.check(
+		float(surface["temperature"]) > 5500.0 and float(surface["temperature"]) < 6000.0,
+		"and its surface is the 5772 K photosphere, not 0 K (%.0f K)" % float(surface["temperature"])
+	)
+	var au := 1.495978707e11
+	var here: float = PlayerShip.temperature(scene, centre + Vector3(au, 0.0, 0.0))
+	h.check(
+		here > 250.0 and here < 285.0,
+		"at one au the ship's own temperature is a dark hull in sunlight (%.0f K)" % here
+	)
+	var far: float = PlayerShip.temperature(scene, centre + Vector3(4.0 * au, 0.0, 0.0))
+	h.check_near(far, here * 0.5, "and four au out it is half as warm, since T ∝ 1/√d", here * 0.01)
 
 
 ## **A body with no ground stops at its deepest modelled cloud deck** — the 1-bar datum is a reporting level,

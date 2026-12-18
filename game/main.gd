@@ -1192,12 +1192,20 @@ func _update_hud() -> void:
 	# **Sensors** — the air and the pull where the observer is, from `StoichonSystemScene.conditions_at`,
 	# which is the one call that knows how to derive them. A body with no air answers 0 Pa rather than
 	# dropping the line, because standing on a moon is a real place to be.
+	# **Inside an atmosphere the temperature is the air's `T(h)`; outside it is the ship's own**, derived
+	# from the star's flux at its position — a nearest-body reading in vacuum is the nearest thing's
+	# surface, not where the ship is. `air_body` is the frame's containment; an airless body's surface
+	# frame is inside its air only in name, so the empty `air` says whether there is an atmosphere.
 	var air := _system.conditions_at(_ship.global_position)
+	var air_body := _system.air_body(frame)
+	var temperature := float(air["temperature"])
+	if air_body == null or air_body.air.is_empty():
+		temperature = PlayerShip.temperature(_system, _ship.global_position)
 	_group_sensors.set_fields(
 		[
 			["Gravity", "%.2f m/s²" % float(air["gravity"])],
 			["Pressure", _pressure(float(air["pressure"]))],
-			["Temperature", "%.0f K" % float(air["temperature"])],
+			["Temperature", "%.0f K" % temperature],
 		]
 	)
 

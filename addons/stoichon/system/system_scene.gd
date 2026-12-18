@@ -419,6 +419,14 @@ func conditions_at(position: Vector3) -> Dictionary:
 	var gravity := StoichonAtmosphereModel.GRAVITATION * body.content.mass / (from_centre * from_centre)
 	var light := _light_at(body)
 	var materials := _materials()
+	# **A star has no equilibrium temperature** — the distance it sits at from itself is zero, so the
+	# equilibrium path returns 0 K. Its surface is a photosphere, and the derivation already has it:
+	# `effective_temperature(luminosity, radius)` is the Sun's 5772 K.
+	if body.content.kind == StoichonSystemBody.Kind.STAR:
+		return {
+			"body": body, "altitude": altitude, "gravity": gravity, "pressure": 0.0,
+			"temperature": StoichonStarModel.effective_temperature(light.x, body.radius),
+		}
 	var equilibrium := 0.0
 	if light.x > 0.0 and light.y > 0.0:
 		equilibrium = StoichonAtmosphereModel.equilibrium_temperature(

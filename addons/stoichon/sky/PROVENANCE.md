@@ -41,7 +41,8 @@ python3 tools/build_star_catalogue.py --csv /tmp/hyg_v44.csv --report    # numbe
 
 The same reduction writes the star map's companion asset beside the sky asset
 (`addons/stoichon/sky/hyg_v44.map`, or `--map-out <path>`): the stars within 100 ly with their
-distance in light-years and a display name. It is a separate file because the sky asset's bucketed
+distance in light-years and a display name. Both derived assets are tracked; the raw source
+fetched into `tools/.cache/` is ignored. It is a separate file because the sky asset's bucketed
 direction/magnitude/B−V records are what the shader reads; the map's loader
 (`navigation/star_map_catalogue.gd`) reads the companion. `--report` writes neither.
 

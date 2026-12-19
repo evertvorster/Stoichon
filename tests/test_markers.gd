@@ -24,6 +24,7 @@ func run(h, root: Node) -> void:
 	_test_pointer_is_the_smallest_turn(h)
 	_test_screen_direction(h, root)
 	_test_distance_format(h)
+	_test_a_selected_star_is_a_marker(h, root)
 	_test_a_label_keeps_clear_of_the_others(h)
 	_test_a_line_leaves_the_ring_at_its_edge(h)
 	_test_the_target_has_its_own_colour(h, root)
@@ -403,10 +404,34 @@ func _test_a_projection_in_a_subviewport_is_converted(h) -> void:
 
 
 func _test_distance_format(h) -> void:
+	h.check(StoichonMarkers.format_distance(9.4607304725808e15) == "1.00 ly", "light-years")
+	h.check(StoichonMarkers.format_distance(9.4607304725808e15 * 5.948) == "5.95 ly",
+		"a catalogue star's distance reads in light-years")
 	h.check(StoichonMarkers.format_distance(1.5e9) == "1.50 Gm", "gigametres")
 	h.check(StoichonMarkers.format_distance(2500.0) == "2.5 km", "kilometres")
 	h.check(StoichonMarkers.format_distance(12.0) == "12 m", "metres")
 	h.check(StoichonMarkers.format_distance(INF) == "--", "and nothing at all reads as dashes")
+
+
+## A targeted star is a hidden node at its catalogue direction and distance, and the marker overlay
+## draws it exactly like a selected body — with the star's name and a light-year distance.
+func _test_a_selected_star_is_a_marker(h, root: Node) -> void:
+	var container := Node3D.new()
+	root.add_child(container)
+	var markers := Markers.new()
+	container.add_child(markers)
+	var star := Node3D.new()
+	star.name = "Barnard's Star"
+	star.position = Vector3(0.0, 0.0, -9.4607304725808e15 * 5.948)
+	container.add_child(star)
+	markers.selected = star
+	var chosen := markers._candidates(Vector3.ZERO)
+	h.check(chosen.size() == 1 and int(chosen[0]["priority"]) == Markers.Priority.SELECTED,
+		"a selected star is a selected marker")
+	h.check(String(chosen[0]["text"]) == "Barnard's Star", "at the star's own name")
+	h.check(StoichonMarkers.format_distance(float(chosen[0]["distance"])) == "5.95 ly",
+		"and its label distance is in light-years")
+	container.free()
 
 
 ## **A place is marked however far away it is.**

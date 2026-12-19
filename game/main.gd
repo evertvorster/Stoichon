@@ -78,6 +78,9 @@ var _selected_index := -1
 ## The catalogue star in the target queue, if one has been targeted from the star map. It is
 ## kept while `T` cycles away to the system's bodies and back.
 var _star_target: Dictionary = {}
+## The star target as the marker overlay sees it: a hidden node at the star's catalogue direction
+## and distance, so the ordinary selected ring and label draw it.
+var _star_marker: Node3D
 var _hud: Label
 ## **The strip's four groups** — Ship, Sensors, Location, Time (Evert, 2026-11-07). Each is a bordered panel
 ## with a heading, and each gains lines as readings are wired in; see `StoichonGroup`. They are separate
@@ -135,6 +138,9 @@ func _ready() -> void:
 		push_error("cannot load %s" % SYSTEM_PATH)
 		return
 	_system.build(self)
+	_star_marker = Node3D.new()
+	_star_marker.name = "StarTarget"
+	add_child(_star_marker)
 	_ship = PlayerShip.create()
 	PlayerShip.place(_system, _ship)
 	_build_belt_spots()
@@ -499,7 +505,7 @@ func _cycle_target(direction: int = 1) -> void:
 	# backwards step from the first target lands on the last rather than on -1.
 	_selected_index = (_selected_index + direction + total) % total
 	if _selected_index >= targets.size():
-		_markers.selected = null
+		_markers.selected = _star_marker
 	else:
 		_markers.selected = targets[_selected_index]
 
@@ -513,12 +519,18 @@ func _set_target(node: Node3D) -> void:
 	_selected_index = _system.significant_nodes().find(node)
 
 
-## The star map's Target button: queue the star and select its slot after the bodies.
+## The star map's Target button: queue the star, put its marker in the sky, and select its slot
+## after the bodies. The marker is a hidden node at the catalogue distance; the marker overlay
+## does the ring and label, as it does for any selected target.
 func _set_star_target(star: Dictionary) -> void:
 	if star.is_empty():
 		return
 	_star_target = star.duplicate(true)
-	_markers.selected = null
+	var direction: Vector3 = _star_target["direction"]
+	var distance_m := float(_star_target["distance_ly"]) * StoichonMapScreen.LIGHT_YEAR_METRES
+	_star_marker.name = String(_star_target.get("name", "star"))
+	_star_marker.global_position = direction.normalized() * distance_m
+	_markers.selected = _star_marker
 	_selected_index = _system.significant_nodes().size()
 
 

@@ -538,6 +538,8 @@ static func format_distance(metres: float) -> String:
 	if is_inf(metres) or is_nan(metres):
 		return "--"
 	var magnitude := absf(metres)
+	if magnitude >= 1.0e15:
+		return "%.2f ly" % (metres / 9.4607304725808e15)
 	if magnitude >= 1.0e9:
 		return "%.2f Gm" % (metres / 1.0e9)
 	if magnitude >= 1.0e6:

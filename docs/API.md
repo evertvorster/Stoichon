@@ -1230,7 +1230,7 @@ screen-space budget in one place.
 | every mark draws a ring | **there is no fragment-shaped marker.** The ring is the object's screen position and that is as true of a rock as of a moon; Evert, 2026-11-14: *"I like the ring."* The only thing a fragment's label adds is its diameter, which is in the entry's `text` |
 | `static clamp_to_edge(point, size, margin) -> Vector2` | the edge point in a direction — **and the point itself when it is already inside** |
 | `static screen_direction(camera, target) -> Vector2` | viewport direction, valid behind the camera |
-| `static format_distance(metres) -> String` | `1.50 Gm`, `2.5 km`, `12 m` |
+| `static format_distance(metres) -> String` | `1.50 Gm`, `2.5 km`, `12 m`, and `5.95 ly` for a star target at catalogue distance |
 
 ### `StoichonBand` — `Control`
 
@@ -2031,7 +2031,9 @@ The wheel zooms; there is no translation. Stars within
 `navigation.jump_range_ly` are drawn at full colour with a faint dotted line from the ship; stars
 outside it are desaturated but still clickable. **Target** on a selected star emits
 `star_target_requested`, and the host puts it in the `T` target queue; the HUD shows its name and
-distance in ly. Empty space in the star map returns to the system view; **Up** is disabled there.
+distance in ly, and the marker overlay draws the ordinary selected yellow ring and label at the
+star's direction (through a hidden node placed at its catalogue distance). Empty space in the star
+map returns to the system view; **Up** is disabled there.
 
 | Member | |
 |---|---|

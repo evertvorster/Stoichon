@@ -267,11 +267,13 @@ func _test_the_player_screen(h, root: Node, system: StoichonSystemScene) -> void
 	panel.opened()
 
 	var labels: Array = []
-	for button in panel.actions.get_children():
-		labels.append(String(button.text))
+	for child in panel.actions.get_children():
+		if child is Button:
+			labels.append(String(child.text))
 	h.check(
-		labels == ["Saved Games", "Settings", "Map", "Close", "Exit Game"],
-		"the screen has Saved Games, Settings, Map, Close and Exit Game (%s)" % str(labels)
+		labels == ["Map", "Saved Games", "Settings", "Close", "Exit Game"],
+		"the screen has Map first, then Saved Games, Settings, Close and Exit Game (%s)"
+			% str(labels)
 	)
 	h.check(
 		not Ui.shows(panel.content, "Histories") and not Ui.shows(panel.content, "Saves"),

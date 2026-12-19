@@ -52,9 +52,15 @@ func configure(player: StoichonPlayer, session: StoichonSession, system: Stoicho
 	_session = session
 	_system = system
 	build_screen("Personal data")
+	add_button("Map", func() -> void: map_requested.emit())
+	# Keep Map at the left end of the bar; the rest stay right-aligned.
+	var spacer := Control.new()
+	spacer.name = "Spacer"
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	actions.add_child(spacer)
 	add_button("Saved Games", func() -> void: saved_games_requested.emit())
 	add_button("Settings", func() -> void: settings_requested.emit())
-	add_button("Map", func() -> void: map_requested.emit())
 	add_button("Close", func() -> void: closed.emit())
 	add_button("Exit Game", func() -> void: exit_requested.emit())
 

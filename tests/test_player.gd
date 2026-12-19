@@ -88,11 +88,13 @@ func _test_screens_build_on_the_shared_chrome(h, root: Node) -> void:
 	player_panel.configure(Player.new(), Session.new(Repo.new(TEST_ROOT)), _system(root))
 	layer.add_child(player_panel)
 	var labels: Array = []
-	for button in player_panel.actions.get_children():
-		labels.append(String(button.text))
+	for child in player_panel.actions.get_children():
+		if child is Button:
+			labels.append(String(child.text))
 	h.check(
-		labels == ["Saved Games", "Settings", "Map", "Close", "Exit Game"],
-		"the player screen has Saved Games, Settings, Map, Close and Exit Game (%s)" % str(labels)
+		labels == ["Map", "Saved Games", "Settings", "Close", "Exit Game"],
+		"the player screen has Map first, then Saved Games, Settings, Close and Exit Game (%s)"
+			% str(labels)
 	)
 	h.check(player_panel.has_signal("closed"), "and the same close signal")
 	h.check(

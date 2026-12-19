@@ -891,8 +891,9 @@ static func _screen_direction_of(local: Vector3) -> Vector2:
 ## The end of an in-range star's dotted line: the star itself when it is on the canvas, otherwise
 ## the point where that direction leaves the canvas. A star behind the camera still points the
 ## way to turn.
-static func _line_endpoint(local: Vector3, half: Vector2, size: Vector2, focal: float) -> Vector2:
-	var point := _project_local(local, half, focal)
+static func _line_endpoint(
+	local: Vector3, point: Vector2, half: Vector2, size: Vector2
+) -> Vector2:
 	if point != Vector2.INF and Rect2(Vector2.ZERO, size).has_point(point):
 		return point
 	var far := half + _screen_direction_of(local) * 1.0e6
@@ -945,13 +946,13 @@ func _draw_star_map(half: Vector2) -> void:
 	var labels_used := 0
 	for star in _stars:
 		var local := _star_local(star, inverse_basis, ship_ly)
+		var point := _project_local(local, half, focal)
 		var in_range := star_in_range(star, range_ly)
 		if in_range:
 			_canvas.draw_dashed_line(
-				half, _line_endpoint(local, half, size, focal),
+				half, _line_endpoint(local, point, half, size),
 				STAR_MAP_LINE_COLOUR, 1.0, 4.0, true, true
 			)
-		var point := _project_local(local, half, focal)
 		if point == Vector2.INF or not bounds.has_point(point):
 			continue
 		var colour := star_colour(float(star["colour_index"]))

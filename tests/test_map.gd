@@ -522,15 +522,23 @@ func _test_star_map(h, root: Node, scene: StoichonSystemScene) -> void:
 	h.check(map._star_screen_point(behind, half) == Vector2.INF,
 		"a star behind the ship is not projected as a dot")
 	var focal := half.y / tan(deg_to_rad(Map.STAR_MAP_FOV_DEG * 0.5))
-	var behind_edge := Map._line_endpoint(Vector3(0.0, 0.0, 3.0), half, CANVAS, focal)
+	var behind_local := Vector3(0.0, 0.0, 3.0)
+	var behind_edge := Map._line_endpoint(
+		behind_local, Map._project_local(behind_local, half, focal), half, CANVAS
+	)
 	h.check(Rect2(Vector2.ZERO, CANVAS).grow(0.01).has_point(behind_edge)
 		and behind_edge.distance_to(half) > 1.0,
 		"a star behind the camera still gets an in-range line to the canvas edge")
-	var right_edge := Map._line_endpoint(Vector3(1.0, 0.0, 1.0), half, CANVAS, focal)
+	var right_local := Vector3(1.0, 0.0, 1.0)
+	var right_edge := Map._line_endpoint(
+		right_local, Map._project_local(right_local, half, focal), half, CANVAS
+	)
 	h.check(right_edge.x > half.x,
 		"and the edge is on the side to turn toward")
-	h.check(Map._line_endpoint(Vector3(0.0, 0.0, -1.0), half, CANVAS, focal)
-		.distance_to(half) < 1.0,
+	var front_local := Vector3(0.0, 0.0, -1.0)
+	h.check(Map._line_endpoint(
+		front_local, Map._project_local(front_local, half, focal), half, CANVAS
+	).distance_to(half) < 1.0,
 		"an on-screen in-range star's line ends on the star")
 	h.check(map._dust != null and map._dust.visible,
 		"the dust layer is visible in the star map")
@@ -642,3 +650,7 @@ func _test_star_map_catalogue(h) -> void:
 	h.check(committed.load_file(Map.DEFAULT_STAR_MAP_PATH),
 		"the committed star map catalogue loads")
 	h.check(committed.stars.size() > 0, "and holds stars")
+	h.check(not committed.stars.any(func(star: Dictionary) -> bool:
+		var star_name := String(star["name"])
+		return star_name.begins_with("Gliese Gl ") or star_name.begins_with("Gliese GJ ")),
+		"no committed star name has a doubled Gliese prefix")

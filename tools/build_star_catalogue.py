@@ -194,7 +194,7 @@ def display_name(row):
             return "%s %s" % (label, value)
     gliese = (row.get("gl") or "").strip()
     if gliese:
-        return gliese if gliese.lower().startswith("gl") else "Gliese %s" % gliese
+        return gliese if gliese.lower().startswith(("gl", "gj")) else "Gliese %s" % gliese
     ident = (row.get("id") or "").strip()
     return "HYG %s" % ident if ident else "unnamed star"
 

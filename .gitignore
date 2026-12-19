@@ -18,6 +18,9 @@ mono_crash.*.json
 *.dylib
 *.dll.so
 
+# Local source data fetched by the star-catalogue tool (the derived assets are tracked)
+tools/.cache/
+
 # Misc
 *.tmp
 

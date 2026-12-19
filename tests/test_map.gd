@@ -540,6 +540,26 @@ func _test_star_map(h, root: Node, scene: StoichonSystemScene) -> void:
 		and Ui.shows(map, "out of range"),
 		"and the panel shows it is out of range")
 
+	h.check(not map.is_star_dragging(), "the star map does not look on bare pointer movement")
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = half
+	map._on_star_input(press)
+	h.check(not map.is_star_dragging(), "a left press alone is not a drag yet")
+	var motion := InputEventMouseMotion.new()
+	motion.relative = Vector2(10.0, 0.0)
+	motion.position = half + motion.relative
+	map._on_star_input(motion)
+	h.check(map.is_star_dragging(), "moving with the left button held is a drag")
+	var release := InputEventMouseButton.new()
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.pressed = false
+	release.position = half + motion.relative
+	map._on_star_input(release)
+	h.check(not map.is_star_dragging(), "releasing the left button ends the drag")
+	h.check(map.in_star_view(), "and a drag does not select or leave the star map")
+
 	map.look(0.0, PI, 0.0)
 	h.check(map._star_screen_point(alpha, half) == Vector2.INF,
 		"turning the map view around puts a star ahead behind the ship")

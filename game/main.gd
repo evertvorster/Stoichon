@@ -279,8 +279,7 @@ func _input(event: InputEvent) -> void:
 		if _screen == null or (_screen == _map_screen and _map_screen.in_star_view()):
 			_controls.feed(event)
 	if event is InputEventMouseMotion and _screen == _map_screen \
-			and _map_screen.in_star_view() \
-			and _map_screen.accepts_look((event as InputEventMouseMotion).position):
+			and _map_screen.is_star_dragging():
 		_controls.feed_motion((event as InputEventMouseMotion).relative)
 
 	if not (event is InputEventKey) or not event.pressed or event.echo:

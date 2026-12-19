@@ -2024,8 +2024,10 @@ and the star's radius and mass), or the selected planet/moon (kind, radius, mass
 distance from its parent, orbital period, atmosphere).
 
 **The star map** is the level above the system view (Up at the fully zoomed-out system view): a
-**first-person** view from the ship, oriented with the ship's look controls while the game is
-paused; stars behind the ship are not seen. The wheel zooms; there is no translation. Stars within
+**first-person** view from the ship, rotated by the ship's look controls while the game is paused —
+look controls move the map only while the **left mouse button is dragging** over the map canvas;
+bare pointer movement and plain clicks do nothing to the view. Stars behind the ship are not seen.
+The wheel zooms; there is no translation. Stars within
 `navigation.jump_range_ly` are drawn at full colour with a faint dotted line from the ship; stars
 outside it are desaturated but still clickable. **Target** on a selected star emits
 `star_target_requested`, and the host puts it in the `T` target queue; the HUD shows its name and
@@ -2036,7 +2038,7 @@ distance in ly. Empty space in the star map returns to the system view; **Up** i
 | `configure(system, ship := null, star_map_path := DEFAULT_STAR_MAP_PATH)` | the scene whose bodies and content it draws, the ship whose position is the player's marker and Centre's target (null disables Centre), and the star-map catalogue to load |
 | `target_requested(node: Node3D)` | signal: the player pressed Target on the selected body |
 | `star_target_requested(star: Dictionary)` | signal: the player pressed Target on a selected catalogue star |
-| `in_star_view() -> bool`, `look(pitch, yaw, roll)`, `accepts_look(viewport_position)` | the star-map state and the ship-control hook that rotates its first-person look basis over the map canvas |
+| `in_star_view() -> bool`, `look(pitch, yaw, roll)`, `is_star_dragging()` | the star-map state, the ship-control hook that rotates its first-person look basis, and the left-drag gate |
 | `opened()` | back to the system view, nothing selected |
 | `static plane_of(position) -> Vector2` | X–Z top-down (`Vector2(position.x, position.z)`) |
 | `static marker_points(where, heading, size)` | the player's triangle: apex along `heading`, default up for a zero heading |

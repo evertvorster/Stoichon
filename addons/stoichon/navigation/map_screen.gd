@@ -738,11 +738,10 @@ func in_star_view() -> bool:
 	return _star_view
 
 
-## Whether a viewport point is over the map canvas — look controls only act there, not over the
-## information panel or buttons.
-func accepts_look(viewport_position: Vector2) -> bool:
-	return _star_view and _canvas != null \
-		and _canvas.get_global_rect().has_point(viewport_position)
+## Whether the pointer is dragging the star view with the left button. A click that never passes
+## the slop stays a click, and bare pointer movement over the map does nothing.
+func is_star_dragging() -> bool:
+	return _star_view and _pressing and _moved >= CLICK_SLOP_PX
 
 
 ## Rotate the map view with the ship's own look controls. The ship is paused and does not move.

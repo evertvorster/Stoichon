@@ -39,6 +39,32 @@ python3 tools/build_star_catalogue.py --csv /tmp/hyg_v44.csv --out ...   # from 
 python3 tools/build_star_catalogue.py --csv /tmp/hyg_v44.csv --report    # numbers, write nothing
 ```
 
+The same reduction writes the star map's companion asset beside the sky asset
+(`addons/stoichon/sky/hyg_v44.map`, or `--map-out <path>`): the stars within 100 ly with their
+distance in light-years and a display name. It is a separate file because the sky asset's bucketed
+direction/magnitude/B−V records are what the shader reads; the map's loader
+(`navigation/star_map_catalogue.gd`) reads the companion. `--report` writes neither.
+
+### `hyg_v44.map` — the star map companion
+
+```
+magic      8 bytes    "SPSSMAP1"
+version    uint32     format version (1)
+count      uint32     number of stars within MAP_RADIUS_LY (100 ly)
+name_bytes uint32     bytes of the string blob after the records
+records    count x 20 bytes, little-endian:
+    int16  x, y, z       unit direction (J2000 equatorial, scaled by 32767)
+    float32 distance_ly
+    int16  mag_milli     V magnitude x 1000
+    int16  ci_milli      B−V colour index x 1000
+    uint32 name_offset   byte offset into the string blob
+    uint16 name_length   UTF-8 byte length
+names      name_bytes bytes of concatenated UTF-8 display names
+```
+
+Records are sorted by distance, nearest first. A star with no positive finite HYG distance is left
+out; the map does not guess one.
+
 The tool prints the calibration below, so a rebuild is also a re-check.
 
 ## Format

@@ -5,6 +5,10 @@
     python3 tools/build_star_catalogue.py --csv /tmp/hyg_v44.csv --out ...
     python3 tools/build_star_catalogue.py --csv ... --report     # calibration numbers only
 
+    The same reduction also writes the star map's companion asset (`<out>.map` by default, or
+    `--map-out`): the nearby stars with their distances and display names, which the sky asset does
+    not carry.
+
 ## Why this exists
 
 The sky is calibrated against the stars we can actually see from Sol, and the honest way to model a
@@ -70,6 +74,12 @@ import os
 import struct
 import sys
 import urllib.request
+
+MAP_RADIUS_LY = 100.0
+LY_PER_PARSEC = 3.26156
+MAP_MAGIC = b"SPSSMAP1"
+MAP_VERSION = 1
+MAP_RECORD = struct.Struct("<hhhfhhIH")  # x, y, z dir, distance_ly, mag_milli, ci_milli, name_offset, name_len
 
 SOURCE = "HYG v4.4 (Hipparcos + Yale Bright Star + Gliese)"
 URL = ("https://codeberg.org/astronexus/hyg/media/branch/main/"
@@ -166,8 +176,28 @@ def spectral_bv(spect):
     return None
 
 
+def display_name(row):
+    """A label a player can read, in the order an astronomer would name the star."""
+    proper = (row.get("proper") or "").strip()
+    if proper:
+        return proper
+    bayer = (row.get("bayer") or "").strip()
+    flam = (row.get("flam") or "").strip()
+    constellation = (row.get("con") or "").strip()
+    if bayer and constellation:
+        return "%s %s" % (bayer, constellation)
+    if flam and constellation:
+        return "%s %s" % (flam, constellation)
+    for column, label in (("hip", "HIP"), ("hd", "HD"), ("gl", "Gliese")):
+        value = (row.get(column) or "").strip()
+        if value:
+            return "%s %s" % (label, value)
+    ident = (row.get("id") or "").strip()
+    return "HYG %s" % ident if ident else "unnamed star"
+
+
 def load(csv_path):
-    """Every star we want, as (x, y, z, mag, ci), plus a tally of what was dropped and why."""
+    """Every star we want, as (x, y, z, mag, ci, dist_ly, name), plus a tally of what was dropped and why."""
     kept = []
     dropped = {"Sol": 0, "no magnitude": 0}
     no_ci = 0
@@ -194,7 +224,15 @@ def load(csv_path):
                 if ci is None:
                     ci = 0.0
                     no_colour_at_all += 1
-            kept.append((x / n, y / n, z / n, float(row["mag"]), float(ci)))
+            dist = row.get("dist")
+            try:
+                dist_ly = float(dist) * LY_PER_PARSEC if dist not in (None, "") else 0.0
+            except ValueError:
+                dist_ly = 0.0
+            if not math.isfinite(dist_ly) or dist_ly <= 0.0:
+                dist_ly = 0.0
+            kept.append((x / n, y / n, z / n, float(row["mag"]), float(ci), dist_ly,
+                         display_name(row)))
     kept.sort(key=lambda s: s[3])
     return kept, dropped, no_ci, no_colour_at_all
 
@@ -215,7 +253,7 @@ def write_asset(stars, path):
     with open(path, "wb") as f:
         f.write(MAGIC)
         f.write(struct.pack("<IIII", VERSION, GRID, len(order), cell_count))
-        for x, y, z, mag, ci in order:
+        for x, y, z, mag, ci, _dist_ly, _name in order:
             f.write(RECORD.pack(int(round(x * 32767)), int(round(y * 32767)),
                                 int(round(z * 32767)), int(round(mag * 1000)),
                                 int(round(ci * 1000))))
@@ -236,6 +274,31 @@ def write_asset(stars, path):
 def illuminance(stars, limit):
     """The light the stars down to `limit` deliver, in lux, by summing 2.54e-6 * 10^(-0.4 V)."""
     return sum(LUX_PER_MAG0 * 10.0 ** (-0.4 * s[3]) for s in stars if s[3] <= limit)
+
+
+def write_map_asset(stars, path, radius_ly):
+    """Write the star map's nearby-star companion: direction, distance, magnitude, B-V and a name."""
+    nearby = [star for star in stars if 0.0 < star[5] <= radius_ly]
+    nearby.sort(key=lambda star: star[5])
+    strings = bytearray()
+    placements = []
+    for star in nearby:
+        encoded = star[6].encode("utf-8")
+        placements.append((len(strings), len(encoded)))
+        strings.extend(encoded)
+    with open(path, "wb") as f:
+        f.write(MAP_MAGIC)
+        f.write(struct.pack("<III", MAP_VERSION, len(nearby), len(strings)))
+        for star, (offset, length) in zip(nearby, placements):
+            x, y, z, mag, ci, dist_ly, _name = star
+            f.write(MAP_RECORD.pack(
+                int(round(x * 32767)), int(round(y * 32767)), int(round(z * 32767)),
+                float(dist_ly), int(round(mag * 1000)), int(round(ci * 1000)), offset, length,
+            ))
+        f.write(strings)
+    print("\n=== the map companion ===")
+    print("  %s  %d stars within %.0f ly, %.1f KB"
+          % (path, len(nearby), radius_ly, os.path.getsize(path) / 1024.0))
 
 
 def report(stars, path, size):
@@ -275,6 +338,7 @@ def main():
     ap.add_argument("--fetch", action="store_true", help="download the source (verified)")
     ap.add_argument("--gz", default="/tmp/hyg_v44.csv.gz", help="where --fetch puts the download")
     ap.add_argument("--out", help="where to write the asset")
+    ap.add_argument("--map-out", help="where to write the star map companion (default: <out>.map)")
     ap.add_argument("--report", action="store_true", help="calibration numbers only; write nothing")
     args = ap.parse_args()
 
@@ -298,6 +362,9 @@ def main():
     print("        had neither and are stored grey")
 
     size = write_asset(stars, args.out) if (args.out and not args.report) else 0
+    if args.out and not args.report:
+        map_out = args.map_out or (os.path.splitext(args.out)[0] + ".map")
+        write_map_asset(stars, map_out, MAP_RADIUS_LY)
     report(stars, args.out or "(not written)", size)
 
 

@@ -27,6 +27,7 @@ func run(h, root: Node) -> void:
 	_test_target(h, root, scene)
 	_test_the_player(h, root, scene)
 	_test_the_belt(h, root, scene, sol)
+	_test_star_map(h, root, scene)
 	scene.container.free()
 
 
@@ -122,10 +123,14 @@ func _test_the_formatting(h, sol: StoichonSolarSystem) -> void:
 
 
 func _map(
-	layer: CanvasLayer, scene: StoichonSystemScene, ship: Node3D = null
+	layer: CanvasLayer, scene: StoichonSystemScene, ship: Node3D = null,
+	star_map_path := ""
 ) -> StoichonMapScreen:
 	var map := Map.new()
-	map.configure(scene, ship)
+	if star_map_path.is_empty():
+		map.configure(scene, ship)
+	else:
+		map.configure(scene, ship, star_map_path)
 	layer.add_child(map)
 	map.opened()
 	# Layout has not run in the headless suite: give the canvas a size and fit by hand.
@@ -152,7 +157,7 @@ func _test_the_screen(h, root: Node, scene: StoichonSystemScene) -> void:
 		"the map has Up, Centre, Target and Exit (%s)" % str(labels))
 	var up: Button = Ui.buttons(map, "Up")[0]
 	var target: Button = Ui.buttons(map, "Target")[0]
-	h.check(up.disabled, "Up is disabled at the system view — the star map above it does not exist yet")
+	h.check(not up.disabled, "Up at the system view enters the star map")
 	h.check(Ui.buttons(map, "Centre")[0].disabled,
 		"Centre is disabled when there is no ship to centre on")
 	h.check(target.disabled, "Target is disabled with nothing selected")
@@ -418,3 +423,129 @@ func _test_the_belt(
 	h.check(names == ["C ring", "B ring", "A ring"],
 		"and its view draws Saturn's three ring populations (%s)" % str(names))
 	layer.free()
+
+
+## **The first-person star map**: in-range stars dotted to the ship, out-of-range stars still
+## selectable, the star target signal, first-person look, and the empty click that returns to the
+## system view. The fixture is a tiny map catalogue so the test does not depend on HYG being rebuilt.
+func _star_named(stars: Array[Dictionary], wanted: String) -> Dictionary:
+	for star in stars:
+		if String(star["name"]) == wanted:
+			return star
+	return {}
+
+
+func _write_star_map_fixture(path: String) -> void:
+	var entries: Array[Dictionary] = [
+		{
+			"name": "Behind Test", "direction": Vector3(0.0, 0.0, 1.0),
+			"distance_ly": 3.0, "magnitude": 2.0, "colour_index": 0.5,
+		},
+		{
+			"name": "Alpha Test", "direction": Vector3(0.0, 0.0, -1.0),
+			"distance_ly": 5.0, "magnitude": 1.0, "colour_index": 0.5,
+		},
+		{
+			"name": "Beta Test", "direction": Vector3(0.15, 0.0, -1.0).normalized(),
+			"distance_ly": 20.0, "magnitude": 2.0, "colour_index": 0.7,
+		},
+	]
+	var names := PackedByteArray()
+	var offsets: Array = []
+	for entry in entries:
+		var encoded := String(entry["name"]).to_utf8_buffer()
+		offsets.append([names.size(), encoded.size()])
+		names.append_array(encoded)
+	var blob := PackedByteArray()
+	blob.append_array("SPSSMAP1".to_ascii_buffer())
+	blob.resize(20)
+	blob.encode_u32(8, 1)
+	blob.encode_u32(12, entries.size())
+	blob.encode_u32(16, names.size())
+	for index in entries.size():
+		var entry: Dictionary = entries[index]
+		var direction: Vector3 = entry["direction"]
+		var base := blob.size()
+		blob.resize(base + 20)
+		blob.encode_s16(base, int(round(direction.x * 32767.0)))
+		blob.encode_s16(base + 2, int(round(direction.y * 32767.0)))
+		blob.encode_s16(base + 4, int(round(direction.z * 32767.0)))
+		blob.encode_float(base + 6, float(entry["distance_ly"]))
+		blob.encode_s16(base + 10, int(round(float(entry["magnitude"]) * 1000.0)))
+		blob.encode_s16(base + 12, int(round(float(entry["colour_index"]) * 1000.0)))
+		blob.encode_u32(base + 14, int(offsets[index][0]))
+		blob.encode_u16(base + 18, int(offsets[index][1]))
+	blob.append_array(names)
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_buffer(blob)
+	file.close()
+
+
+func _test_star_map(h, root: Node, scene: StoichonSystemScene) -> void:
+	var path := "user://test-star-map.map"
+	_write_star_map_fixture(path)
+	var layer := CanvasLayer.new()
+	root.add_child(layer)
+	var ship := Node3D.new()
+	scene.system_frame.add_child(ship)
+	ship.position = Vector3.ZERO
+	ship.rotation = Vector3.ZERO
+
+	var map := _map(layer, scene, ship, path)
+	var up: Button = Ui.buttons(map, "Up")[0]
+	var target: Button = Ui.buttons(map, "Target")[0]
+	h.check(not up.disabled, "Up at the system view enters the star map")
+	map._go_up()
+	h.check(map.in_star_view(), "Up enters the first-person star map")
+	h.check(up.disabled, "and Up is disabled at the star map — the top level")
+	h.check(target.disabled, "with nothing selected")
+	h.check(Ui.shows(map, "Star Map"), "the panel names the star map")
+	h.check(Ui.shows(map, "7.00 ly"), "and shows the jump range")
+
+	var alpha := _star_named(map._stars, "Alpha Test")
+	var beta := _star_named(map._stars, "Beta Test")
+	var behind := _star_named(map._stars, "Behind Test")
+	h.check(not alpha.is_empty() and not beta.is_empty() and not behind.is_empty(),
+		"the fixture catalogue loads all three stars (%d)" % map._stars.size())
+	if alpha.is_empty() or beta.is_empty() or behind.is_empty():
+		ship.queue_free()
+		layer.free()
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+		return
+	var half := CANVAS * 0.5
+	h.check(map._star_screen_point(alpha, half).distance_to(half) < 1.0,
+		"a star straight ahead projects at the centre")
+	h.check(map._star_screen_point(behind, half) == Vector2.INF,
+		"a star behind the ship is not projected")
+	h.check(Map.star_in_range(alpha, 7.0), "5 ly is inside the 7 ly jump range")
+	h.check(not Map.star_in_range(beta, 7.0), "20 ly is outside it")
+	h.check(Map.format_light_years(4.37) == "4.37 ly", "a star distance reads in light-years")
+
+	map._click_at(map._star_screen_point(alpha, half))
+	h.check(String(map._selected_star.get("name", "")) == "Alpha Test",
+		"clicking an in-range star selects it")
+	h.check(Ui.shows(map, "Alpha Test") and Ui.shows(map, "5.00 ly") and Ui.shows(map, "in range"),
+		"the panel shows the star's name, distance and range status")
+	h.check(not target.disabled, "Target is enabled for a selected star")
+	var asked: Array = []
+	map.star_target_requested.connect(func(star: Dictionary) -> void: asked.append(star))
+	target.pressed.emit()
+	h.check(asked.size() == 1 and String(asked[0]["name"]) == "Alpha Test",
+		"Target emits the selected star to the host")
+
+	map._click_at(map._star_screen_point(beta, half))
+	h.check(String(map._selected_star.get("name", "")) == "Beta Test",
+		"an out-of-range star is still clickable")
+	h.check(Ui.shows(map, "Beta Test") and Ui.shows(map, "20.00 ly")
+		and Ui.shows(map, "out of range"),
+		"and the panel shows it is out of range")
+
+	map.look(0.0, PI, 0.0)
+	h.check(map._star_screen_point(alpha, half) == Vector2.INF,
+		"turning the map view around puts a star ahead behind the ship")
+	map._click_at(Vector2(2.0, 2.0))
+	h.check(not map.in_star_view(), "clicking empty space leaves the star map for the system view")
+
+	ship.queue_free()
+	layer.free()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))

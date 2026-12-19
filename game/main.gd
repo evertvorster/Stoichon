@@ -75,6 +75,9 @@ var _screen: StoichonScreen
 ## Where closing the open screen goes, when it was opened *from* another screen. Null means the world.
 var _back_to: StoichonScreen
 var _selected_index := -1
+## The catalogue star in the target queue, if one has been targeted from the star map. It is
+## kept while `T` cycles away to the system's bodies and back.
+var _star_target: Dictionary = {}
 var _hud: Label
 ## **The strip's four groups** — Ship, Sensors, Location, Time (Evert, 2026-11-07). Each is a bordered panel
 ## with a heading, and each gains lines as readings are wired in; see `StoichonGroup`. They are separate
@@ -238,6 +241,7 @@ func _ready() -> void:
 	_map_screen = StoichonMapScreen.new()
 	_map_screen.configure(_system, _ship)
 	_map_screen.target_requested.connect(_set_target)
+	_map_screen.star_target_requested.connect(_set_star_target)
 	_player_screen.map_requested.connect(_open_from.bind(_map_screen, _player_screen))
 	_register_screen(_map_screen, "Map")
 
@@ -272,8 +276,12 @@ func _input(event: InputEvent) -> void:
 	# bindings do) wound the throttle to full on the way out of it (Evert, 2026-12-18).
 	if event is InputEventKey or event is InputEventMouseButton or event is InputEventJoypadButton:
 		_input_map.feed(event)
-		if _screen == null:
+		if _screen == null or (_screen == _map_screen and _map_screen.in_star_view()):
 			_controls.feed(event)
+	if event is InputEventMouseMotion and _screen == _map_screen \
+			and _map_screen.in_star_view() \
+			and _map_screen.accepts_look((event as InputEventMouseMotion).position):
+		_controls.feed_motion((event as InputEventMouseMotion).relative)
 
 	if not (event is InputEventKey) or not event.pressed or event.echo:
 		return
@@ -482,15 +490,19 @@ func _triggered(event: InputEvent, action: String) -> bool:
 
 
 ## Selection is the input half of targeting, and the smallest stand-in for the navigation we
-## have not designed yet: cycle the significant bodies and hold the choice.
+## have not designed yet: cycle the significant bodies, and the star target when one is queued.
 func _cycle_target(direction: int = 1) -> void:
 	var targets := _system.significant_nodes()
-	if targets.is_empty():
+	var total := targets.size() + (0 if _star_target.is_empty() else 1)
+	if total <= 0:
 		return
 	# `direction` is +1 forwards and -1 back; the modulo is taken into range before it is applied, so the
 	# backwards step from the first target lands on the last rather than on -1.
-	_selected_index = (_selected_index + direction + targets.size()) % targets.size()
-	_markers.selected = targets[_selected_index]
+	_selected_index = (_selected_index + direction + total) % total
+	if _selected_index >= targets.size():
+		_markers.selected = null
+	else:
+		_markers.selected = targets[_selected_index]
 
 
 ## **The map's Target button** — the same choice `T` cycles hold: the marker overlay's selected body,
@@ -500,6 +512,21 @@ func _set_target(node: Node3D) -> void:
 		return
 	_markers.selected = node
 	_selected_index = _system.significant_nodes().find(node)
+
+
+## The star map's Target button: queue the star and select its slot after the bodies.
+func _set_star_target(star: Dictionary) -> void:
+	if star.is_empty():
+		return
+	_star_target = star.duplicate(true)
+	_markers.selected = null
+	_selected_index = _system.significant_nodes().size()
+
+
+## Whether `T`'s current slot is the queued star rather than one of the system's bodies.
+func _star_target_is_selected() -> bool:
+	return not _star_target.is_empty() \
+		and _selected_index == _system.significant_nodes().size()
 
 
 ## Everything this scene takes from settings, applied now. Called at startup and again on any
@@ -573,6 +600,10 @@ func _process(delta: float) -> void:
 	# A screen is open, so the world is frozen and there is nothing to redraw it against.
 	if _screen == null:
 		_update_view(delta)
+	elif _screen == _map_screen and _map_screen.in_star_view():
+		_controls.pointer_sensitivity = float(StoichonSettings.get_value("mouse.sensitivity"))
+		_controls.step(delta)
+		_map_screen.look(_controls.value("pitch"), _controls.value("yaw"), _controls.value("roll"))
 
 
 func _physics_process(delta: float) -> void:
@@ -1189,10 +1220,15 @@ func _update_hud() -> void:
 	# altitude would be two quantities pretending to be one.
 	# **Nothing selected reads as dashes**, which is what `format_distance` already gives an infinite
 	# distance, so there is no second case to get wrong.
-	var target_name := "none"
-	var target_distance := INF
-	if _markers.selected != null:
-		target_name = _markers.selected.name
+	var target_text := "none, --"
+	if _star_target_is_selected():
+		target_text = "%s, %s" % [
+			String(_star_target.get("name", "star")),
+			StoichonMapScreen.format_light_years(float(_star_target.get("distance_ly", 0.0))),
+		]
+	elif _markers.selected != null:
+		var target_name: String = _markers.selected.name
+		var target_distance := INF
 		# **The ship's own scaled bodies, not the scene's** — `surface_distance_to` is
 		# `StoichonScaleBody`'s, and the ship already holds the list the flight controller finds the nearest
 		# body with. `_system.bodies` is a list of `StoichonSceneBody`, which does not have it: calling it on
@@ -1201,6 +1237,7 @@ func _update_hud() -> void:
 			if body != null and body.node == _markers.selected:
 				target_distance = body.surface_distance_to(_ship.global_position)
 				break
+		target_text = "%s, %s" % [target_name, StoichonMarkers.format_distance(target_distance)]
 	# **Throttle is signed, in multiples of the local travel unit** — the number the flight model holds
 	# (`FlightController.TOP_THROTTLE` is 10), so astern is a negative multiple and says so.
 	# **Ship** — what the ship is doing, which is what a pilot reads while flying. Throttle is signed, in
@@ -1245,7 +1282,7 @@ func _update_hud() -> void:
 			# and the sector line under it is the system, which is named after its star.
 			["Galaxy", GALAXY],
 			["Sector", _system.name],
-			["Target", "%s, %s" % [target_name, StoichonMarkers.format_distance(target_distance)]],
+			["Target", target_text],
 			["Nearest", "%s, %s" % [_ship.nearest_name, StoichonMarkers.format_distance(_ship.altitude())]],
 		]
 	)

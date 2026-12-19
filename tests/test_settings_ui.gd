@@ -172,6 +172,7 @@ func _test_the_tabs_group_the_registry(h, root: Node) -> void:
 	var bindings: Array = pages["Bindings"]
 	var trouble: Array = pages["Troubleshooting"]
 	var hud: Array = pages["HUD"]
+	var flight: Array = pages["Flight"]
 
 	h.check(display.size() == 8, "Display holds the six window settings and the two frame-rate ones (%d)"
 		% display.size())
@@ -197,6 +198,10 @@ func _test_the_tabs_group_the_registry(h, root: Node) -> void:
 		hud.size() == 16,
 		"HUD holds the camera, the HUD switches and the three marker budgets (%d)" % hud.size()
 	)
+	h.check(
+		flight == ["navigation.jump_range_ly"],
+		"Flight holds the jump range, the first non-binding setting on that tab (%s)" % str(flight)
+	)
 	var stray := 0
 	for key in hud:
 		if not (
@@ -208,14 +213,14 @@ func _test_the_tabs_group_the_registry(h, root: Node) -> void:
 	h.check(stray == 0, "and nothing else (%d stray)" % stray)
 	h.check(not pages.has("Rest"), "with every setting filed, no empty Rest tab is built")
 
-	var total := display.size() + bindings.size() + trouble.size() + hud.size()
+	var total := display.size() + bindings.size() + trouble.size() + hud.size() + flight.size()
 	h.check(
 		total == Edit.editable_keys().size(),
 		"and every setting is on exactly one tab (%d of %d)" % [total, Edit.editable_keys().size()]
 	)
 	h.check(
-		Edit.editable_keys().size() == 39,
-		"there are thirty-nine settings since `render.surface_translation` went with the surface strip (%d)"
+		Edit.editable_keys().size() == 40,
+		"there are forty settings since the jump range joined them (%d)"
 			% Edit.editable_keys().size()
 	)
 

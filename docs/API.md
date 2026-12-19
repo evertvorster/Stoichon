@@ -1075,10 +1075,12 @@ and outshone every atmospheric limb.
 | `sky_stars.gdshader` | a `shader_type sky` material on a `Sky` resource, `background_mode = BG_SKY`. **The empty background, in linear HDR: `COLOR = vec3(0.0)`, and nothing else.** The stars left first — they are objects now, one quad each in `celestial/shaders/catalog_star.gdshader`, because a per-pixel cell search makes the pixel the unit and a star on a cell boundary then flickers as the camera turns. **The air left on 2026-11-02**: between 2026-11-01 and then it drew the far half of every column, which hid the air in front of every body the rasteriser drew (Luna came out black against a glowing sky) — the half a sky owns can never be drawn in front of anything. It is `air_shell.gdshader`'s, and the transcription this file kept afterwards — unreachable, because the switch was turned off every frame and its only writer had no caller — was deleted on 2026-12-09 rather than left as a second live-looking copy of a law with one home |
 | `air_shell.gdshader` | **the air, one band per shell, worn by the body itself.** `unshaded, cull_front, depth_test_disabled, depth_draw_disabled, blend_mix, fog_disabled`, so the far face is drawn even where a mountain stands in front of it, and the march stops where the FRAME says the surface is (`hint_depth_texture` → unprojected distance) rather than where a depth test would reject it — which is what makes the air in front of a mountain drawable, and what makes a mountain poking through the shell harmless. It integrates the ray's chord through its own band only (`u_band_inner`, `u_band_outer`), so bands sum to the column and no instance needs to know the eye's altitude; `u_strength` is the host's gate (1 with the body's handover, 0 otherwise), multiplied into alpha, and `u_limb_taps` is `StoichonLod.air_limb_taps` — when it is above 1 the march averages `u_limb_taps` rays spread across the pixel in the direction that changes the impact parameter fastest (the ray's perpendicular component), so a sub-pixel limb ring is the pixel's average and not one grazing ray point sampled. `ALBEDO` is the in-scatter divided by alpha, because `blend_mix` multiplies by alpha itself; extinction is carried by one scalar (`1 - luminance(T)`), which is the corner it cuts — per-channel alpha does not exist |
 | `sky/star_catalogue.gd` | `StoichonStarCatalogue` — loads `sky/hyg_v44.stars` into three textures |
+| `sky/hyg_v44.map` | **the star map's companion asset** (when built): nearby HYG stars within 100 ly with direction, distance in ly, magnitude, B−V and display name, written by the same reduction as the sky asset. Loaded by `navigation/star_map_catalogue.gd`; the sky asset itself is unchanged |
+| `navigation/star_map_catalogue.gd` | loads `sky/hyg_v44.map` into `stars: Array[Dictionary]` (`id`, `name`, `direction`, `distance_ly`, `magnitude`, `colour_index`); refuses a missing or malformed file so the map draws no guessed stars |
 | `sky/star_sky.gd` | `StoichonStarSky` — owns the `Sky`, its material and the catalogue behind them. **Nothing is drawn by that material** (see `sky_stars.gdshader`); what the scene comes here for is **`illuminance(limit_magnitude := 6.5)`** — the catalogue summed in lux, `2.54e-6 * pow(10, -0.4*mag)` a star, computed rather than authored so it cannot drift from the sky it describes, and the light floor the whole exposure system hangs on. A full 119,613-star scan, re-run only when the sky's depth changes, `ponytail:`-flagged. `create()` returns `false` on a missing or malformed catalogue and leaves `sky` null so the caller can fall back, with a `push_warning` saying the sky is a flat colour. **`set_air()` and `set_air_off()` were deleted 2026-12-09** — the air has been the shells' since 2026-11-02, the host has called the switch off unconditionally since, and the last reader was a shader branch nothing could reach |
 | `sky/PROVENANCE.md` | where the data came from, its licence, its format, and the calibration |
 | `sky/hyg_v44.stars` | 119,613 stars, 1.2 MB, CC BY-SA 4.0 (see below). Bucketed into a **cube-face grid of GRID x GRID cells a face**, and **every cell's stars are in ascending magnitude order** — which is what lets the shader's depth filter `break` instead of `continue`, so the per-pixel loop costs the *visible* stars in the cell rather than all of them. The one piece of arithmetic that must agree across the language boundary is `cell_of` (and now that ordering, which is the second); `tests/test_render.gd` checks the shader's `MAX_PER_CELL` covers the asset's worst cell, so a grid change cannot silently start dropping the densest cell's stars |
-| `tools/build_star_catalogue.py` | the reduction, and the check that reproduces the calibration |
+| `tools/build_star_catalogue.py` | the reduction, and the check that reproduces the calibration; also writes the star map companion (`--map-out`, default `<out>.map`) |
 
 **A `Sky` and not a sphere mesh.** No mesh to keep centred on the camera, an infinite background cannot
 be clipped by the far plane, and `EYEDIR` is already a **world-space direction** — verified by rolling
@@ -1468,6 +1470,7 @@ on change (`camera.fov`, the marker pool and font size).
 | `markers.font_size` | player | 17 — the HUD's own size, so markers read as part of the screen |
 | `markers.margin` | player | 24.0 — breathing room; labels are fitted inside it, so it is not the clearance a clamped pointer needed |
 | `markers.selected_color` | player | `Color(1.0, 0.9, 0.3)` — the one thing on the overlay that stands out, so it can be made to stand out against what it is seen against |
+| `navigation.jump_range_ly` | player | **7.0** — the star map's jump range in light-years. A setting for now; no ship or fuel drives it yet |
 | `exposure.range_stops` | player | 32.0 — **the ceiling on the metre's gain**, in stops above the light-adapted floor (`StoichonExposure.MIN_MULTIPLIER`). The metre drives the frame toward middle grey, and a frame of nothing but stars has almost no mean luminance to answer with, so it asks for the top of the window; this is what caps how far it may go. 32.0 reproduces the derived `MAX_MULTIPLIER` exactly and 0.0 allows no boost. Read by `main.gd` and handed to `StoichonExposurePass` |
 | `exposure.adaptation_rate` | player | **2.0** — **halvings per second** of the exposure's approach. The adaptation is exponential in STOPS, not linear in the multiplier, because a multiplier gap is a ratio: the remaining gap is multiplied by `1 − exp(−rate·delta)` each frame, so it halves every `ln2/rate` seconds whatever its size. Quick when the difference is large, fine-tuning when it is small, frame-rate independent by construction |
 
@@ -2020,10 +2023,20 @@ on the right shows the system (name, age, most common elements — the star's ow
 and the star's radius and mass), or the selected planet/moon (kind, radius, mass, surface gravity,
 distance from its parent, orbital period, atmosphere).
 
+**The star map** is the level above the system view (Up at the fully zoomed-out system view): a
+**first-person** view from the ship, oriented with the ship's look controls while the game is
+paused; stars behind the ship are not seen. The wheel zooms; there is no translation. Stars within
+`navigation.jump_range_ly` are drawn at full colour with a faint dotted line from the ship; stars
+outside it are desaturated but still clickable. **Target** on a selected star emits
+`star_target_requested`, and the host puts it in the `T` target queue; the HUD shows its name and
+distance in ly. Empty space in the star map returns to the system view; **Up** is disabled there.
+
 | Member | |
 |---|---|
-| `configure(system, ship := null)` | the scene whose bodies and content it draws, and the ship whose position is the player's marker and Centre's target (null disables Centre) |
+| `configure(system, ship := null, star_map_path := DEFAULT_STAR_MAP_PATH)` | the scene whose bodies and content it draws, the ship whose position is the player's marker and Centre's target (null disables Centre), and the star-map catalogue to load |
 | `target_requested(node: Node3D)` | signal: the player pressed Target on the selected body |
+| `star_target_requested(star: Dictionary)` | signal: the player pressed Target on a selected catalogue star |
+| `in_star_view() -> bool`, `look(pitch, yaw, roll)`, `accepts_look(viewport_position)` | the star-map state and the ship-control hook that rotates its first-person look basis over the map canvas |
 | `opened()` | back to the system view, nothing selected |
 | `static plane_of(position) -> Vector2` | X–Z top-down (`Vector2(position.x, position.z)`) |
 | `static marker_points(where, heading, size)` | the player's triangle: apex along `heading`, default up for a zero heading |
@@ -2032,7 +2045,8 @@ distance from its parent, orbital period, atmosphere).
 | `static fit_scale(reach, canvas_size) -> float` | px/m that fits the reach into half the short side, less the margin |
 | `static orbit_points(orbit, mu, origin, samples) -> PackedVector2Array` | the orbit's outline round one period, through `position_at` — the same call the scene places bodies with |
 | `static composition_text(content, count)` | the top constituents from the body's layers' compositions |
-| `static format_age / format_period / format_pressure / format_kilometres / format_mass / format_distance` | the panel's own formatting (`%e` is not GDScript's) |
+| `static format_age / format_period / format_pressure / format_kilometres / format_mass / format_distance / format_light_years` | the panel's own formatting (`%e` is not GDScript's) |
+| `static star_in_range(star, range_ly)`, `star_colour(colour_index)`, `star_radius(magnitude)` | the star map's range test and display encodings |
 
 ### `StoichonSavedGamesPanel`
 

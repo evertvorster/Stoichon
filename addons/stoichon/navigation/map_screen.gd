@@ -17,6 +17,9 @@ extends StoichonScreen
 
 ## Target: the body the player wants to fly to. Whoever hosts the map points the ship at it.
 signal target_requested(node: Node3D)
+## Target: the catalogue star the player wants to jump to, as the dictionary loaded by
+## [StarMapCatalogue]. Whoever hosts the map puts it in the target queue.
+signal star_target_requested(star: Dictionary)
 
 ## Pixel minima so a body is visible at any zoom — a planet is a sub-pixel dot at system scale otherwise.
 const MIN_STAR_PX := 7.0
@@ -52,6 +55,19 @@ const POPULATION_DOTS := 240
 const POPULATION_DOT_PX := 1.2
 const POPULATION_COLOUR := Color(0.66, 0.62, 0.56, 0.8)
 
+const StarMapCatalogue := preload("res://addons/stoichon/navigation/star_map_catalogue.gd")
+const DEFAULT_STAR_MAP_PATH := "res://addons/stoichon/sky/hyg_v44.map"
+const LIGHT_YEAR_METRES := 9.4607304725808e15
+const STAR_MAP_FOV_DEG := 70.0
+const STAR_MAP_MIN_ZOOM := 0.25
+const STAR_MAP_MAX_ZOOM := 32.0
+const STAR_MAP_MIN_PX := 1.2
+const STAR_MAP_MAX_PX := 5.0
+const STAR_MAP_RING_PAD := 4.0
+const STAR_MAP_LABEL_SIZE := 12
+const STAR_MAP_LINE_COLOUR := Color(0.55, 0.75, 0.95, 0.30)
+const STAR_MAP_BACKGROUND := Color(0.008, 0.010, 0.022)
+
 var _system: StoichonSystemScene
 ## Where the player is — the ship's node, read on every draw so a moving ship's marker moves.
 var _ship: Node3D
@@ -75,11 +91,27 @@ var _centre := Vector2.ZERO ## the world point (X–Z, metres) under the canvas 
 var _needs_fit := true
 var _pressing := false
 var _moved := 0.0
+## The star map: first person, from the ship, looking along [_look_basis].
+var _star_map: RefCounted
+var _stars: Array[Dictionary] = []
+var _star_view := false
+var _selected_star: Dictionary = {}
+var _look_basis := Basis.IDENTITY
+var _star_zoom := 1.0
 
 
-func configure(system: StoichonSystemScene, ship: Node3D = null) -> void:
+func configure(
+	system: StoichonSystemScene, ship: Node3D = null, star_map_path := DEFAULT_STAR_MAP_PATH
+) -> void:
 	_system = system
 	_ship = ship
+	var catalogue := StarMapCatalogue.new()
+	if catalogue.load_file(star_map_path):
+		_star_map = catalogue
+		_stars = catalogue.stars
+	else:
+		_star_map = null
+		_stars = []
 	var chosen: Variant = StoichonSettings.get_value("markers.selected_color")
 	if chosen is Color:
 		_highlight = chosen as Color
@@ -128,6 +160,10 @@ func opened() -> void:
 	_focus = null
 	_selected = null
 	_selected_pop = null
+	_star_view = false
+	_selected_star = {}
+	_look_basis = Basis.IDENTITY
+	_star_zoom = 1.0
 	_needs_fit = true
 	_update_buttons()
 	_rebuild_info()
@@ -426,6 +462,9 @@ func _draw_map() -> void:
 	var size := _canvas.size
 	if size.x <= 0.0 or size.y <= 0.0:
 		return
+	if _star_view:
+		_draw_star_map(size * 0.5)
+		return
 	if _needs_fit:
 		_needs_fit = false
 		_fit(size)
@@ -449,6 +488,9 @@ func _draw_map() -> void:
 # --- input: select, zoom, pan ---------------------------------------------------------------------
 
 func _on_map_input(event: InputEvent) -> void:
+	if _star_view:
+		_on_star_input(event)
+		return
 	if event is InputEventMouseButton:
 		var button := event as InputEventMouseButton
 		if button.button_index == MOUSE_BUTTON_WHEEL_UP and button.pressed:
@@ -473,6 +515,33 @@ func _on_map_input(event: InputEvent) -> void:
 		if _moved >= CLICK_SLOP_PX:
 			_centre -= motion.relative / maxf(_scale, 1.0e-18)
 			_canvas.queue_redraw()
+		_canvas.accept_event()
+
+
+## The star map's own input: wheel zooms, a click selects a star; no panning and no translation.
+func _on_star_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var button := event as InputEventMouseButton
+		if button.button_index == MOUSE_BUTTON_WHEEL_UP and button.pressed:
+			_star_zoom = clampf(_star_zoom * ZOOM_STEP, STAR_MAP_MIN_ZOOM, STAR_MAP_MAX_ZOOM)
+			_canvas.queue_redraw()
+			_canvas.accept_event()
+		elif button.button_index == MOUSE_BUTTON_WHEEL_DOWN and button.pressed:
+			_star_zoom = clampf(_star_zoom / ZOOM_STEP, STAR_MAP_MIN_ZOOM, STAR_MAP_MAX_ZOOM)
+			_canvas.queue_redraw()
+			_canvas.accept_event()
+		elif button.button_index == MOUSE_BUTTON_LEFT:
+			if button.pressed:
+				_pressing = true
+				_moved = 0.0
+			else:
+				var clicked := _pressing and _moved < CLICK_SLOP_PX
+				_pressing = false
+				if clicked:
+					_click_at(button.position)
+			_canvas.accept_event()
+	elif event is InputEventMouseMotion and _pressing:
+		_moved += (event as InputEventMouseMotion).relative.length()
 		_canvas.accept_event()
 
 
@@ -523,6 +592,18 @@ func _population_at(position: Vector2) -> StoichonPopulation:
 
 
 func _click_at(position: Vector2) -> void:
+	if _star_view:
+		var star := _star_at(position)
+		if star.is_empty():
+			_leave_star_view()
+			return
+		_selected_star = star
+		_selected = null
+		_selected_pop = null
+		_update_buttons()
+		_rebuild_info()
+		_canvas.queue_redraw()
+		return
 	var body := _body_at(position)
 	if body == null:
 		var population := _population_at(position)
@@ -554,14 +635,42 @@ func _click_at(position: Vector2) -> void:
 	_canvas.queue_redraw()
 
 
-## Up one level: the planet view goes back to the whole system. **At the system view it does nothing
-## yet** — when the star-system map exists it is the way up to it from the fully zoomed-out view.
+## Up one level: planet view → system view → the star map. The star map is the top level.
 func _go_up() -> void:
-	if _focus == null:
+	if _star_view:
 		return
+	if _focus != null:
+		_focus = null
+		_selected = null
+		_selected_pop = null
+		_needs_fit = true
+		_update_buttons()
+		_rebuild_info()
+		_canvas.queue_redraw()
+		return
+	_star_view = true
 	_focus = null
 	_selected = null
 	_selected_pop = null
+	_selected_star = {}
+	_needs_fit = false
+	_look_basis = (
+		_ship.global_transform.basis.orthonormalized() if _ship != null else Basis.IDENTITY
+	)
+	_star_zoom = 1.0
+	_update_buttons()
+	_rebuild_info()
+	_canvas.queue_redraw()
+
+
+## Leave the star map for the system view — an empty click in the star map.
+func _leave_star_view() -> void:
+	_star_view = false
+	_pressing = false
+	_selected_star = {}
+	_selected = null
+	_selected_pop = null
+	_focus = null
 	_needs_fit = true
 	_update_buttons()
 	_rebuild_info()
@@ -597,6 +706,10 @@ func _player_heading() -> Vector2:
 func _centre_on_player() -> void:
 	if _ship == null:
 		return
+	if _star_view:
+		_look_basis = _ship.global_transform.basis.orthonormalized()
+		_canvas.queue_redraw()
+		return
 	_centre = _player_plane()
 	_canvas.queue_redraw()
 
@@ -619,7 +732,158 @@ func _draw_player(half: Vector2) -> void:
 	_canvas.draw_colored_polygon(marker_points(where, _player_heading()), PLAYER_COLOUR)
 
 
+## --- the star map: first-person, from the ship ------------------------------------------------
+
+func in_star_view() -> bool:
+	return _star_view
+
+
+## Whether a viewport point is over the map canvas — look controls only act there, not over the
+## information panel or buttons.
+func accepts_look(viewport_position: Vector2) -> bool:
+	return _star_view and _canvas != null \
+		and _canvas.get_global_rect().has_point(viewport_position)
+
+
+## Rotate the map view with the ship's own look controls. The ship is paused and does not move.
+func look(pitch: float, yaw: float, roll: float) -> void:
+	if not _star_view:
+		return
+	if pitch != 0.0:
+		_look_basis = _look_basis * Basis(Vector3.RIGHT, pitch)
+	if yaw != 0.0:
+		_look_basis = _look_basis * Basis(Vector3.UP, -yaw)
+	if roll != 0.0:
+		_look_basis = _look_basis * Basis(Vector3.BACK, -roll)
+	_look_basis = _look_basis.orthonormalized()
+	_canvas.queue_redraw()
+
+
+func _jump_range_ly() -> float:
+	var value: Variant = StoichonSettings.get_value("navigation.jump_range_ly")
+	return float(value) if value != null else 7.0
+
+
+static func star_in_range(star: Dictionary, range_ly: float) -> bool:
+	return float(star.get("distance_ly", INF)) <= range_ly
+
+
+static func format_light_years(ly: float) -> String:
+	if is_nan(ly) or is_inf(ly):
+		return "--"
+	return "%.2f ly" % ly
+
+
+static func star_colour(colour_index: float) -> Color:
+	if colour_index < 0.3:
+		return Color(0.78, 0.86, 1.0)
+	if colour_index > 0.9:
+		return Color(1.0, 0.80, 0.58)
+	return Color(1.0, 0.95, 0.86)
+
+
+static func star_radius(magnitude: float) -> float:
+	return clampf(3.2 - magnitude * 0.45, STAR_MAP_MIN_PX, STAR_MAP_MAX_PX)
+
+
+func _ship_position_ly() -> Vector3:
+	if _ship == null:
+		return Vector3.ZERO
+	return _ship.global_position / LIGHT_YEAR_METRES
+
+
+## Where a star projects on the canvas, or `Vector2.INF` when it is behind the ship.
+func _star_screen_point(star: Dictionary, half: Vector2) -> Vector2:
+	var focal := half.y / tan(deg_to_rad(STAR_MAP_FOV_DEG * 0.5)) * _star_zoom
+	return _project_star(star, half, _look_basis.inverse(), focal, _ship_position_ly())
+
+
+static func _project_star(
+	star: Dictionary, half: Vector2, inverse_basis: Basis, focal: float, ship_ly: Vector3
+) -> Vector2:
+	var direction: Vector3 = star["direction"]
+	var local := inverse_basis * (direction * float(star["distance_ly"]) - ship_ly)
+	if local.z >= -1.0e-9:
+		return Vector2.INF
+	return half + Vector2(local.x / -local.z, -local.y / -local.z) * focal
+
+
+func _star_entries(half: Vector2) -> Array:
+	var entries: Array = []
+	var range_ly := _jump_range_ly()
+	var inverse_basis := _look_basis.inverse()
+	var focal := half.y / tan(deg_to_rad(STAR_MAP_FOV_DEG * 0.5)) * _star_zoom
+	var ship_ly := _ship_position_ly()
+	for star in _stars:
+		var point := _project_star(star, half, inverse_basis, focal, ship_ly)
+		if point == Vector2.INF:
+			continue
+		entries.append({
+			"star": star,
+			"point": point,
+			"in_range": star_in_range(star, range_ly),
+		})
+	return entries
+
+
+func _star_at(position: Vector2) -> Dictionary:
+	var half := _canvas.size * 0.5
+	var best: Dictionary = {}
+	var best_distance := INF
+	for entry in _star_entries(half):
+		var point: Vector2 = entry["point"]
+		var star: Dictionary = entry["star"]
+		var reach := star_radius(float(star["magnitude"])) + HIT_SLOP_PX
+		var distance := point.distance_to(position)
+		if distance <= reach and distance < best_distance:
+			best_distance = distance
+			best = star
+	return best
+
+
+func _draw_star_map(half: Vector2) -> void:
+	var size := _canvas.size
+	_canvas.draw_rect(Rect2(Vector2.ZERO, size), STAR_MAP_BACKGROUND)
+	var font := _canvas.get_theme_default_font()
+	var selected_id := int(_selected_star.get("id", -1))
+	var bounds := Rect2(Vector2.ZERO, size)
+	for entry in _star_entries(half):
+		var point: Vector2 = entry["point"]
+		if not bounds.has_point(point):
+			continue
+		var star: Dictionary = entry["star"]
+		var in_range: bool = entry["in_range"]
+		if in_range:
+			_canvas.draw_dashed_line(
+				half, point, STAR_MAP_LINE_COLOUR, 1.0, 4.0, true, true
+			)
+		var colour := star_colour(float(star["colour_index"]))
+		if not in_range:
+			colour = colour.lerp(Color(0.45, 0.48, 0.52), 0.75)
+			colour.a = 0.75
+		var radius := star_radius(float(star["magnitude"]))
+		var selected := int(star.get("id", -1)) == selected_id
+		if selected:
+			_canvas.draw_arc(
+				point, radius + STAR_MAP_RING_PAD, 0.0, TAU, 24, _highlight, 1.5, true
+			)
+		_canvas.draw_circle(point, radius, colour)
+		if font != null and (in_range or selected):
+			var label_colour := _highlight if selected else LABEL_COLOUR
+			var text := "%s  %s" % [
+				String(star["name"]), format_light_years(float(star["distance_ly"]))
+			]
+			_canvas.draw_string(
+				font, point + Vector2(radius + 4.0, 4.0), text,
+				HORIZONTAL_ALIGNMENT_LEFT, -1, STAR_MAP_LABEL_SIZE, label_colour
+			)
+	_canvas.draw_arc(half, 6.0, 0.0, TAU, 24, PLAYER_COLOUR, 1.5, true)
+
+
 func _target_selected() -> void:
+	if not _selected_star.is_empty():
+		star_target_requested.emit(_selected_star)
+		return
 	if _selected == null or _selected.node == null:
 		return
 	target_requested.emit(_selected.node)
@@ -627,11 +891,11 @@ func _target_selected() -> void:
 
 func _update_buttons() -> void:
 	if _up_button != null:
-		_up_button.disabled = _focus == null
+		_up_button.disabled = _star_view
 	if _centre_button != null:
 		_centre_button.disabled = _ship == null
 	if _target_button != null:
-		_target_button.disabled = _selected == null
+		_target_button.disabled = _selected == null and _selected_star.is_empty()
 
 
 # --- the information panel ------------------------------------------------------------------------
@@ -666,6 +930,10 @@ func _rebuild_info() -> void:
 
 
 func _info_title() -> String:
+	if _star_view:
+		if not _selected_star.is_empty():
+			return String(_selected_star["name"])
+		return "Star Map"
 	if _selected_pop != null:
 		return _selected_pop.display_name
 	if _selected != null:
@@ -676,11 +944,37 @@ func _info_title() -> String:
 
 
 func _info_rows() -> Array:
+	if _star_view:
+		if not _selected_star.is_empty():
+			return _star_rows(_selected_star)
+		return _star_map_rows()
 	if _selected_pop != null:
 		return _population_rows(_selected_pop)
 	if _selected != null:
 		return _body_rows(_selected)
 	return _system_rows()
+
+
+func _star_map_rows() -> Array:
+	var rows: Array = [
+		["Jump range", format_light_years(_jump_range_ly())],
+		["Stars", StoichonWorldTime.grouped(_stars.size())],
+	]
+	if _stars.is_empty():
+		rows.append(["Catalogue", "not built — run tools/build_star_catalogue.py"])
+	return rows
+
+
+func _star_rows(star: Dictionary) -> Array:
+	var range_ly := _jump_range_ly()
+	var rows: Array = [
+		["Kind", "Star"],
+		["Distance", format_light_years(float(star["distance_ly"]))],
+		["Magnitude", "%.2f" % float(star["magnitude"])],
+		["Colour index", "%.2f" % float(star["colour_index"])],
+		["Jump range", "in range" if star_in_range(star, range_ly) else "out of range"],
+	]
+	return rows
 
 
 func _population_rows(population: StoichonPopulation) -> Array:

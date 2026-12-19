@@ -56,6 +56,7 @@ const POPULATION_DOT_PX := 1.2
 const POPULATION_COLOUR := Color(0.66, 0.62, 0.56, 0.8)
 
 const StarMapCatalogue := preload("res://addons/stoichon/navigation/star_map_catalogue.gd")
+const STAR_MAP_DUST_SHADER := preload("res://addons/stoichon/navigation/star_map_dust.gdshader")
 const DEFAULT_STAR_MAP_PATH := "res://addons/stoichon/sky/hyg_v44.map"
 const STAR_MAP_FOV_DEG := 70.0
 const STAR_MAP_MIN_ZOOM := 0.25
@@ -69,6 +70,10 @@ const STAR_MAP_LABEL_BUDGET := 32
 const STAR_MAP_LABEL_SIZE := 12
 const STAR_MAP_LINE_COLOUR := Color(0.55, 0.75, 0.95, 0.30)
 const STAR_MAP_BACKGROUND := Color(0.008, 0.010, 0.022)
+## A GUESS: the dust extinction scale and the halo magnitude falloff are visual tuning; settle
+## them in flight.
+const STAR_MAP_EXTINCTION_LY := 80.0
+const STAR_MAP_HALO_TEXTURE_SIZE := 64
 
 var _system: StoichonSystemScene
 ## Where the player is — the ship's node, read on every draw so a moving ship's marker moves.
@@ -79,6 +84,9 @@ var _up_button: Button
 var _centre_button: Button
 var _target_button: Button
 var _highlight := Color(1.0, 0.9, 0.3)
+var _dust: ColorRect
+var _dust_material: ShaderMaterial
+var _halo: Texture2D
 
 ## The planet the view is zoomed in on, or null for the whole-system view.
 var _focus: StoichonSceneBody
@@ -134,6 +142,7 @@ func configure(
 	_canvas.draw.connect(_draw_map)
 	_canvas.gui_input.connect(_on_map_input)
 	row.add_child(_canvas)
+	_build_star_map_dust()
 
 	var side := PanelContainer.new()
 	side.name = "Info"
@@ -163,6 +172,8 @@ func opened() -> void:
 	_selected_star = {}
 	_look_basis = Basis.IDENTITY
 	_star_zoom = 1.0
+	if _dust != null:
+		_dust.visible = false
 	_needs_fit = true
 	_update_buttons()
 	_rebuild_info()
@@ -657,6 +668,9 @@ func _go_up() -> void:
 		_ship.global_transform.basis.orthonormalized() if _ship != null else Basis.IDENTITY
 	)
 	_star_zoom = 1.0
+	if _dust != null:
+		_dust.visible = true
+	_sync_star_dust()
 	_update_buttons()
 	_rebuild_info()
 	_canvas.queue_redraw()
@@ -666,6 +680,8 @@ func _go_up() -> void:
 func _leave_star_view() -> void:
 	_star_view = false
 	_pressing = false
+	if _dust != null:
+		_dust.visible = false
 	_selected_star = {}
 	_selected = null
 	_selected_pop = null
@@ -707,6 +723,7 @@ func _centre_on_player() -> void:
 		return
 	if _star_view:
 		_look_basis = _ship.global_transform.basis.orthonormalized()
+		_sync_star_dust()
 		_canvas.queue_redraw()
 		return
 	_centre = _player_plane()
@@ -754,7 +771,52 @@ func look(pitch: float, yaw: float, roll: float) -> void:
 	if roll != 0.0:
 		_look_basis = _look_basis * Basis(Vector3.BACK, -roll)
 	_look_basis = _look_basis.orthonormalized()
+	_sync_star_dust()
 	_canvas.queue_redraw()
+
+
+func _build_star_map_dust() -> void:
+	_dust = ColorRect.new()
+	_dust.name = "Dust"
+	_dust.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_dust.show_behind_parent = true
+	_dust.visible = false
+	_canvas.add_child(_dust)
+	_dust.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_dust_material = ShaderMaterial.new()
+	_dust_material.shader = STAR_MAP_DUST_SHADER
+	_dust_material.set_shader_parameter(
+		"base_colour",
+		Vector3(STAR_MAP_BACKGROUND.r, STAR_MAP_BACKGROUND.g, STAR_MAP_BACKGROUND.b)
+	)
+	_dust.material = _dust_material
+
+	var gradient := Gradient.new()
+	gradient.offsets = PackedFloat32Array([0.0, 1.0])
+	gradient.colors = PackedColorArray([Color(1.0, 1.0, 1.0, 1.0), Color(1.0, 1.0, 1.0, 0.0)])
+	var halo := GradientTexture2D.new()
+	halo.gradient = gradient
+	halo.fill = GradientTexture2D.FILL_RADIAL
+	halo.fill_from = Vector2(0.5, 0.5)
+	halo.fill_to = Vector2(1.0, 0.5)
+	halo.width = STAR_MAP_HALO_TEXTURE_SIZE
+	halo.height = STAR_MAP_HALO_TEXTURE_SIZE
+	_halo = halo
+
+
+func _sync_star_dust() -> void:
+	if _dust_material == null or _canvas == null:
+		return
+	_dust_material.set_shader_parameter("view_right", _look_basis.x)
+	_dust_material.set_shader_parameter("view_up", _look_basis.y)
+	_dust_material.set_shader_parameter("view_forward", -_look_basis.z)
+	_dust_material.set_shader_parameter(
+		"aspect", _canvas.size.x / maxf(_canvas.size.y, 1.0)
+	)
+	_dust_material.set_shader_parameter(
+		"tan_half_fov", tan(deg_to_rad(STAR_MAP_FOV_DEG * 0.5))
+	)
+	_dust_material.set_shader_parameter("zoom", _star_zoom)
 
 
 func _jump_range_ly() -> float:
@@ -780,6 +842,14 @@ static func star_colour(colour_index: float) -> Color:
 
 static func star_radius(magnitude: float) -> float:
 	return clampf(3.2 - magnitude * 0.45, STAR_MAP_MIN_PX, STAR_MAP_MAX_PX)
+
+
+static func star_extinction(distance_ly: float) -> float:
+	return exp(-maxf(distance_ly, 0.0) / STAR_MAP_EXTINCTION_LY)
+
+
+static func star_halo(magnitude: float) -> float:
+	return clampf((4.5 - magnitude) / 5.0, 0.0, 1.0)
 
 
 func _ship_position_ly() -> Vector3:
@@ -863,8 +933,8 @@ func _star_at(position: Vector2) -> Dictionary:
 
 
 func _draw_star_map(half: Vector2) -> void:
+	_sync_star_dust()
 	var size := _canvas.size
-	_canvas.draw_rect(Rect2(Vector2.ZERO, size), STAR_MAP_BACKGROUND)
 	var font := _canvas.get_theme_default_font()
 	var selected_id := int(_selected_star.get("id", -1))
 	var bounds := Rect2(Vector2.ZERO, size)
@@ -885,13 +955,29 @@ func _draw_star_map(half: Vector2) -> void:
 		if point == Vector2.INF or not bounds.has_point(point):
 			continue
 		var colour := star_colour(float(star["colour_index"]))
+		var extinction := star_extinction(float(star["distance_ly"]))
+		var bright := Color(
+			colour.r * extinction, colour.g * extinction, colour.b * extinction, 1.0
+		)
 		var radius := star_radius(float(star["magnitude"]))
+		var halo := star_halo(float(star["magnitude"]))
+		if halo > 0.0 and _halo != null:
+			var halo_radius := radius * (2.0 + 3.0 * halo)
+			_canvas.draw_texture_rect(
+				_halo,
+				Rect2(
+					point - Vector2(halo_radius, halo_radius),
+					Vector2(halo_radius * 2.0, halo_radius * 2.0)
+				),
+				false,
+				Color(colour.r, colour.g, colour.b, 0.28 * halo * extinction)
+			)
 		var selected := int(star.get("id", -1)) == selected_id
 		if selected:
 			_canvas.draw_arc(
 				point, radius + STAR_MAP_RING_PAD, 0.0, TAU, 24, _highlight, 1.5, true
 			)
-		_canvas.draw_circle(point, radius, colour)
+		_canvas.draw_circle(point, radius, bright)
 		var labelled := selected or (in_range and labels_used < STAR_MAP_LABEL_BUDGET)
 		if labelled and not selected:
 			labels_used += 1

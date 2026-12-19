@@ -532,6 +532,14 @@ func _test_star_map(h, root: Node, scene: StoichonSystemScene) -> void:
 	h.check(Map._line_endpoint(Vector3(0.0, 0.0, -1.0), half, CANVAS, focal)
 		.distance_to(half) < 1.0,
 		"an on-screen in-range star's line ends on the star")
+	h.check(map._dust != null and map._dust.visible,
+		"the dust layer is visible in the star map")
+	h.check(Map.star_extinction(4.0) > Map.star_extinction(80.0),
+		"farther stars are dimmer through the dust")
+	h.check(is_equal_approx(Map.star_extinction(0.0), 1.0),
+		"a zero distance keeps full brightness")
+	h.check(Map.star_halo(-1.5) > Map.star_halo(6.0) and Map.star_halo(6.0) == 0.0,
+		"brighter stars get halos and faint stars get none")
 	h.check(Map.star_in_range(alpha, 7.0), "5 ly is inside the 7 ly jump range")
 	h.check(not Map.star_in_range(beta, 7.0), "20 ly is outside it")
 	h.check(Map.format_light_years(4.37) == "4.37 ly", "a star distance reads in light-years")
@@ -580,6 +588,7 @@ func _test_star_map(h, root: Node, scene: StoichonSystemScene) -> void:
 		"turning the map view around puts a star ahead behind the ship")
 	map._click_at(Vector2(2.0, 2.0))
 	h.check(not map.in_star_view(), "clicking empty space leaves the star map for the system view")
+	h.check(not map._dust.visible, "and hides the dust layer with it")
 
 	ship.queue_free()
 	layer.free()

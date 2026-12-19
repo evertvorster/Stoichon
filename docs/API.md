@@ -2027,8 +2027,10 @@ distance from its parent, orbital period, atmosphere).
 **first-person** view from the ship, rotated by the ship's look controls while the game is paused —
 look controls move the map only while the **left mouse button is dragging** over the map canvas;
 bare pointer movement and plain clicks do nothing to the view. Stars behind the ship are not seen.
-The wheel zooms; there is no translation. **All stars** are drawn in their normal colour and
-brightness. Every star within `navigation.jump_range_ly` gets a faint dotted line from the ship —
+The wheel zooms; there is no translation. A faint direction-space dust wash (one analytic
+`star_map_dust.gdshader` sample, not a volume march) sits behind the stars; bright stars get a soft
+radial halo and every star dims with distance extinction while keeping its hue. **All stars** are
+drawn in their normal colour and brightness. Every star within `navigation.jump_range_ly` gets a faint dotted line from the ship —
 to the star when it is on screen, or to the canvas edge in its direction when it is off screen or
 behind the camera. The 32 nearest visible in-range stars get labels (plus the selected star); all
 stars remain clickable and show their range status in the panel. **Target** on a selected star emits
@@ -2052,7 +2054,7 @@ map returns to the system view; **Up** is disabled there.
 | `static orbit_points(orbit, mu, origin, samples) -> PackedVector2Array` | the orbit's outline round one period, through `position_at` — the same call the scene places bodies with |
 | `static composition_text(content, count)` | the top constituents from the body's layers' compositions |
 | `static format_age / format_period / format_pressure / format_kilometres / format_mass / format_distance / format_light_years` | the panel's own formatting (`%e` is not GDScript's) |
-| `static star_in_range(star, range_ly)`, `star_colour(colour_index)`, `star_radius(magnitude)` | the star map's range test and display encodings |
+| `static star_in_range(star, range_ly)`, `star_colour(colour_index)`, `star_radius(magnitude)`, `star_halo(magnitude)`, `star_extinction(distance_ly)` | the star map's range test and display encodings |
 
 ### `StoichonSavedGamesPanel`
 

@@ -188,10 +188,13 @@ def display_name(row):
         return "%s %s" % (bayer, constellation)
     if flam and constellation:
         return "%s %s" % (flam, constellation)
-    for column, label in (("hip", "HIP"), ("hd", "HD"), ("gl", "Gliese")):
+    for column, label in (("hip", "HIP"), ("hd", "HD")):
         value = (row.get(column) or "").strip()
         if value:
             return "%s %s" % (label, value)
+    gliese = (row.get("gl") or "").strip()
+    if gliese:
+        return gliese if gliese.lower().startswith("gl") else "Gliese %s" % gliese
     ident = (row.get("id") or "").strip()
     return "HYG %s" % ident if ident else "unnamed star"
 

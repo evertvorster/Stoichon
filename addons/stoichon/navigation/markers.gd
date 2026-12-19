@@ -47,6 +47,7 @@ const DEFAULT_POOL_SIZE := 24
 ## A projection is only meaningful on screen; anything past this is behind the camera or beside it,
 ## and both cases want the same thing — a line from the edge in the right direction.
 const OFF_SCREEN_REACH := 1.0e6
+const LIGHT_YEAR_METRES := 9.4607304725808e15
 
 
 
@@ -534,12 +535,18 @@ static func screen_direction(camera: Camera3D, target: Vector3) -> Vector2:
 	return direction.normalized()
 
 
+static func format_light_years(ly: float) -> String:
+	if is_nan(ly) or is_inf(ly):
+		return "--"
+	return "%.2f ly" % ly
+
+
 static func format_distance(metres: float) -> String:
 	if is_inf(metres) or is_nan(metres):
 		return "--"
 	var magnitude := absf(metres)
 	if magnitude >= 1.0e15:
-		return "%.2f ly" % (metres / 9.4607304725808e15)
+		return format_light_years(metres / LIGHT_YEAR_METRES)
 	if magnitude >= 1.0e9:
 		return "%.2f Gm" % (metres / 1.0e9)
 	if magnitude >= 1.0e6:

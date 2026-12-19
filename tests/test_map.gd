@@ -6,6 +6,8 @@ extends RefCounted
 ## selection state machine and the text the panel shows. Never a picture.
 
 const Map := preload("res://addons/stoichon/navigation/map_screen.gd")
+const StarMapCatalogue := preload("res://addons/stoichon/navigation/star_map_catalogue.gd")
+const MainGame := preload("res://game/main.gd")
 const Ui := preload("res://tests/ui_fixture.gd")
 
 const CANVAS := Vector2(600.0, 400.0)
@@ -20,6 +22,8 @@ func run(h, root: Node) -> void:
 		return
 	_test_the_orbits(h, sol)
 	_test_the_formatting(h, sol)
+	_test_star_target_math(h)
+	_test_star_map_catalogue(h)
 	var scene := StoichonSystemScene.from_content(sol)
 	scene.build(root)
 	_test_the_screen(h, root, scene)
@@ -569,3 +573,52 @@ func _test_star_map(h, root: Node, scene: StoichonSystemScene) -> void:
 	ship.queue_free()
 	layer.free()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+
+func _test_star_target_math(h) -> void:
+	h.check(MainGame.next_target_index(-1, 3, false, 1) == 0,
+		"target cycling starts on the first body")
+	h.check(MainGame.next_target_index(2, 3, false, 1) == 0,
+		"and wraps from the last body to the first")
+	h.check(MainGame.next_target_index(2, 3, true, 1) == 3,
+		"a queued star sits after the bodies")
+	h.check(MainGame.next_target_index(3, 3, true, 1) == 0,
+		"and the cycle wraps from the star to the first body")
+	h.check(MainGame.next_target_index(0, 3, true, -1) == 3,
+		"cycling back from the first body reaches the star")
+	h.check(MainGame.next_target_index(0, 0, false, 1) == -1,
+		"and an empty target set answers -1")
+	var position := MainGame.star_marker_position({
+		"direction": Vector3(0.0, 0.0, -1.0), "distance_ly": 5.0,
+	})
+	var expected := Vector3(0.0, 0.0, -5.0) * StoichonMarkers.LIGHT_YEAR_METRES
+	h.check(position.distance_to(expected) < 1.0e-3,
+		"the star marker is placed at its direction times its distance in light-years")
+
+
+func _test_star_map_catalogue(h) -> void:
+	var path := "user://test-star-map-bad.map"
+	_write_star_map_fixture(path)
+	var file := FileAccess.open(path, FileAccess.READ)
+	var good := file.get_buffer(file.get_length())
+	file.close()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+	var catalogue := StarMapCatalogue.new()
+	h.check(catalogue.load_bytes(good) and catalogue.stars.size() == 3,
+		"the fixture catalogue loads")
+	var bad_magic := good.duplicate()
+	bad_magic[0] = 0
+	h.check(not catalogue.load_bytes(bad_magic), "a bad magic is refused")
+	h.check(not catalogue.load_bytes(good.slice(0, good.size() - 1)),
+		"a truncated catalogue is refused")
+	var bad_distance := good.duplicate()
+	bad_distance.encode_float(20 + 6, 0.0)
+	h.check(not catalogue.load_bytes(bad_distance), "a zero star distance is refused")
+	var bad_offset := good.duplicate()
+	bad_offset.encode_u32(20 + 14, 0xFFFFFF)
+	h.check(not catalogue.load_bytes(bad_offset), "a name offset outside the blob is refused")
+	var committed := StarMapCatalogue.new()
+	h.check(committed.load_file(Map.DEFAULT_STAR_MAP_PATH),
+		"the committed star map catalogue loads")
+	h.check(committed.stars.size() > 0, "and holds stars")

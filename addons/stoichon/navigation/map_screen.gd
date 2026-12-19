@@ -57,13 +57,15 @@ const POPULATION_COLOUR := Color(0.66, 0.62, 0.56, 0.8)
 
 const StarMapCatalogue := preload("res://addons/stoichon/navigation/star_map_catalogue.gd")
 const DEFAULT_STAR_MAP_PATH := "res://addons/stoichon/sky/hyg_v44.map"
-const LIGHT_YEAR_METRES := 9.4607304725808e15
 const STAR_MAP_FOV_DEG := 70.0
 const STAR_MAP_MIN_ZOOM := 0.25
 const STAR_MAP_MAX_ZOOM := 32.0
 const STAR_MAP_MIN_PX := 1.2
 const STAR_MAP_MAX_PX := 5.0
 const STAR_MAP_RING_PAD := 4.0
+## How many of the nearest in-range stars get a dotted line and label. The stars beyond it are
+## still bright and clickable; only the map stops filling with text when the range is set high.
+const STAR_MAP_MARKED_BUDGET := 32
 const STAR_MAP_LABEL_SIZE := 12
 const STAR_MAP_LINE_COLOUR := Color(0.55, 0.75, 0.95, 0.30)
 const STAR_MAP_BACKGROUND := Color(0.008, 0.010, 0.022)
@@ -92,7 +94,6 @@ var _needs_fit := true
 var _pressing := false
 var _moved := 0.0
 ## The star map: first person, from the ship, looking along [_look_basis].
-var _star_map: RefCounted
 var _stars: Array[Dictionary] = []
 var _star_view := false
 var _selected_star: Dictionary = {}
@@ -107,10 +108,8 @@ func configure(
 	_ship = ship
 	var catalogue := StarMapCatalogue.new()
 	if catalogue.load_file(star_map_path):
-		_star_map = catalogue
 		_stars = catalogue.stars
 	else:
-		_star_map = null
 		_stars = []
 	var chosen: Variant = StoichonSettings.get_value("markers.selected_color")
 	if chosen is Color:
@@ -746,7 +745,7 @@ func is_star_dragging() -> bool:
 
 ## Rotate the map view with the ship's own look controls. The ship is paused and does not move.
 func look(pitch: float, yaw: float, roll: float) -> void:
-	if not _star_view:
+	if not _star_view or (pitch == 0.0 and yaw == 0.0 and roll == 0.0):
 		return
 	if pitch != 0.0:
 		_look_basis = _look_basis * Basis(Vector3.RIGHT, pitch)
@@ -768,9 +767,7 @@ static func star_in_range(star: Dictionary, range_ly: float) -> bool:
 
 
 static func format_light_years(ly: float) -> String:
-	if is_nan(ly) or is_inf(ly):
-		return "--"
-	return "%.2f ly" % ly
+	return StoichonMarkers.format_light_years(ly)
 
 
 static func star_colour(colour_index: float) -> Color:
@@ -788,7 +785,7 @@ static func star_radius(magnitude: float) -> float:
 func _ship_position_ly() -> Vector3:
 	if _ship == null:
 		return Vector3.ZERO
-	return _ship.global_position / LIGHT_YEAR_METRES
+	return _ship.global_position / StoichonMarkers.LIGHT_YEAR_METRES
 
 
 ## Where a star projects on the canvas, or `Vector2.INF` when it is behind the ship.
@@ -846,13 +843,16 @@ func _draw_star_map(half: Vector2) -> void:
 	var font := _canvas.get_theme_default_font()
 	var selected_id := int(_selected_star.get("id", -1))
 	var bounds := Rect2(Vector2.ZERO, size)
+	var marked := 0
 	for entry in _star_entries(half):
 		var point: Vector2 = entry["point"]
 		if not bounds.has_point(point):
 			continue
 		var star: Dictionary = entry["star"]
 		var in_range: bool = entry["in_range"]
-		if in_range:
+		var marked_here := in_range and marked < STAR_MAP_MARKED_BUDGET
+		if marked_here:
+			marked += 1
 			_canvas.draw_dashed_line(
 				half, point, STAR_MAP_LINE_COLOUR, 1.0, 4.0, true, true
 			)
@@ -867,7 +867,7 @@ func _draw_star_map(half: Vector2) -> void:
 				point, radius + STAR_MAP_RING_PAD, 0.0, TAU, 24, _highlight, 1.5, true
 			)
 		_canvas.draw_circle(point, radius, colour)
-		if font != null and (in_range or selected):
+		if font != null and (marked_here or selected):
 			var label_colour := _highlight if selected else LABEL_COLOUR
 			var text := "%s  %s" % [
 				String(star["name"]), format_light_years(float(star["distance_ly"]))

@@ -229,7 +229,7 @@ const REGISTRY := {
 	"markers.rock_count": {"default": 4, "scope": Scope.PLAYER, "min": 0, "max": 64, "tab": "hud"},
 	# --- the star map's jump range, in light-years. **A setting for now**: no ship or fuel couples
 	# to it yet; 7.0 is Elite's range, kept as the default for nostalgia's sake.
-	"navigation.jump_range_ly": {"default": 7.0, "scope": Scope.PLAYER, "min": 0.1, "max": 1000.0,
+	"navigation.jump_range_ly": {"default": 7.0, "scope": Scope.PLAYER, "min": 0.1, "max": 100.0,
 		"tab": "flight"},
 	# --- the sky. How deep the star field is drawn, as a magnitude. The catalogue holds the whole sky
 	# and this only decides how much of it is shown, so sweeping it is a uniform write rather than a

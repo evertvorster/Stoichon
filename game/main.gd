@@ -496,14 +496,24 @@ func _triggered(event: InputEvent, action: String) -> bool:
 
 ## Selection is the input half of targeting, and the smallest stand-in for the navigation we
 ## have not designed yet: cycle the significant bodies, and the star target when one is queued.
-func _cycle_target(direction: int = 1) -> void:
-	var targets := _system.significant_nodes()
-	var total := targets.size() + (0 if _star_target.is_empty() else 1)
+static func next_target_index(
+	current: int, body_count: int, has_star: bool, direction: int
+) -> int:
+	var total := body_count + (1 if has_star else 0)
 	if total <= 0:
-		return
+		return -1
 	# `direction` is +1 forwards and -1 back; the modulo is taken into range before it is applied, so the
 	# backwards step from the first target lands on the last rather than on -1.
-	_selected_index = (_selected_index + direction + total) % total
+	return (current + direction + total) % total
+
+
+func _cycle_target(direction: int = 1) -> void:
+	var targets := _system.significant_nodes()
+	if targets.is_empty() and _star_target.is_empty():
+		return
+	_selected_index = next_target_index(
+		_selected_index, targets.size(), not _star_target.is_empty(), direction
+	)
 	if _selected_index >= targets.size():
 		_markers.selected = _star_marker
 	else:
@@ -522,14 +532,18 @@ func _set_target(node: Node3D) -> void:
 ## The star map's Target button: queue the star, put its marker in the sky, and select its slot
 ## after the bodies. The marker is a hidden node at the catalogue distance; the marker overlay
 ## does the ring and label, as it does for any selected target.
+static func star_marker_position(star: Dictionary) -> Vector3:
+	var direction: Vector3 = star.get("direction", Vector3.ZERO)
+	return direction.normalized() * float(star.get("distance_ly", 0.0)) \
+		* StoichonMarkers.LIGHT_YEAR_METRES
+
+
 func _set_star_target(star: Dictionary) -> void:
 	if star.is_empty():
 		return
 	_star_target = star.duplicate(true)
-	var direction: Vector3 = _star_target["direction"]
-	var distance_m := float(_star_target["distance_ly"]) * StoichonMapScreen.LIGHT_YEAR_METRES
 	_star_marker.name = String(_star_target.get("name", "star"))
-	_star_marker.global_position = direction.normalized() * distance_m
+	_star_marker.global_position = star_marker_position(_star_target)
 	_markers.selected = _star_marker
 	_selected_index = _system.significant_nodes().size()
 

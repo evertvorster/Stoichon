@@ -1230,7 +1230,7 @@ screen-space budget in one place.
 | every mark draws a ring | **there is no fragment-shaped marker.** The ring is the object's screen position and that is as true of a rock as of a moon; Evert, 2026-11-14: *"I like the ring."* The only thing a fragment's label adds is its diameter, which is in the entry's `text` |
 | `static clamp_to_edge(point, size, margin) -> Vector2` | the edge point in a direction — **and the point itself when it is already inside** |
 | `static screen_direction(camera, target) -> Vector2` | viewport direction, valid behind the camera |
-| `static format_distance(metres) -> String` | `1.50 Gm`, `2.5 km`, `12 m`, and `5.95 ly` for a star target at catalogue distance |
+| `static format_distance(metres) -> String`, `format_light_years(ly) -> String` | `1.50 Gm`, `2.5 km`, `12 m`, and `5.95 ly` for a star target at catalogue distance; `LIGHT_YEAR_METRES` is the one shared conversion |
 
 ### `StoichonBand` — `Control`
 
@@ -1470,7 +1470,7 @@ on change (`camera.fov`, the marker pool and font size).
 | `markers.font_size` | player | 17 — the HUD's own size, so markers read as part of the screen |
 | `markers.margin` | player | 24.0 — breathing room; labels are fitted inside it, so it is not the clearance a clamped pointer needed |
 | `markers.selected_color` | player | `Color(1.0, 0.9, 0.3)` — the one thing on the overlay that stands out, so it can be made to stand out against what it is seen against |
-| `navigation.jump_range_ly` | player | **7.0** — the star map's jump range in light-years. A setting for now; no ship or fuel drives it yet |
+| `navigation.jump_range_ly` | player | **7.0**, range 0.1–100 — the star map's jump range in light-years, capped at the catalogue's 100 ly radius. A setting for now; no ship or fuel drives it yet |
 | `exposure.range_stops` | player | 32.0 — **the ceiling on the metre's gain**, in stops above the light-adapted floor (`StoichonExposure.MIN_MULTIPLIER`). The metre drives the frame toward middle grey, and a frame of nothing but stars has almost no mean luminance to answer with, so it asks for the top of the window; this is what caps how far it may go. 32.0 reproduces the derived `MAX_MULTIPLIER` exactly and 0.0 allows no boost. Read by `main.gd` and handed to `StoichonExposurePass` |
 | `exposure.adaptation_rate` | player | **2.0** — **halvings per second** of the exposure's approach. The adaptation is exponential in STOPS, not linear in the multiplier, because a multiplier gap is a ratio: the remaining gap is multiplied by `1 − exp(−rate·delta)` each frame, so it halves every `ln2/rate` seconds whatever its size. Quick when the difference is large, fine-tuning when it is small, frame-rate independent by construction |
 

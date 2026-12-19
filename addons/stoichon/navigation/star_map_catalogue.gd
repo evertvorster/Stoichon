@@ -73,6 +73,8 @@ func load_bytes(blob: PackedByteArray) -> bool:
 		if direction.length_squared() < 1.0e-12:
 			return false
 		var distance_ly := blob.decode_float(at + 6)
+		if not is_finite(distance_ly) or distance_ly <= 0.0:
+			return false
 		var name_offset := blob.decode_u32(at + 14)
 		var name_length := blob.decode_u16(at + 18)
 		if name_offset + name_length > name_bytes:

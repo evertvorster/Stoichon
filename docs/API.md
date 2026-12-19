@@ -2027,10 +2027,11 @@ distance from its parent, orbital period, atmosphere).
 **first-person** view from the ship, rotated by the ship's look controls while the game is paused —
 look controls move the map only while the **left mouse button is dragging** over the map canvas;
 bare pointer movement and plain clicks do nothing to the view. Stars behind the ship are not seen.
-The wheel zooms; there is no translation. Stars within
-`navigation.jump_range_ly` are drawn at full colour; the **32 nearest** in-range stars also get a
-faint dotted line and label, while the rest stay bright and clickable. Stars outside it are
-desaturated but still clickable. **Target** on a selected star emits
+The wheel zooms; there is no translation. **All stars** are drawn in their normal colour and
+brightness. Every star within `navigation.jump_range_ly` gets a faint dotted line from the ship —
+to the star when it is on screen, or to the canvas edge in its direction when it is off screen or
+behind the camera. The 32 nearest visible in-range stars get labels (plus the selected star); all
+stars remain clickable and show their range status in the panel. **Target** on a selected star emits
 `star_target_requested`, and the host puts it in the `T` target queue; the HUD shows its name and
 distance in ly, and the marker overlay draws the ordinary selected yellow ring and label at the
 star's direction (through a hidden node placed at its catalogue distance). Empty space in the star

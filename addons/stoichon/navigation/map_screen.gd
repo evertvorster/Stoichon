@@ -63,9 +63,9 @@ const STAR_MAP_MAX_ZOOM := 32.0
 const STAR_MAP_MIN_PX := 1.2
 const STAR_MAP_MAX_PX := 5.0
 const STAR_MAP_RING_PAD := 4.0
-## How many of the nearest in-range stars get a dotted line and label. The stars beyond it are
-## still bright and clickable; only the map stops filling with text when the range is set high.
-const STAR_MAP_MARKED_BUDGET := 32
+## How many of the nearest visible in-range stars get a label. Every in-range star gets its
+## dotted line; only the text is capped so a high range does not fill the map with labels.
+const STAR_MAP_LABEL_BUDGET := 32
 const STAR_MAP_LABEL_SIZE := 12
 const STAR_MAP_LINE_COLOUR := Color(0.55, 0.75, 0.95, 0.30)
 const STAR_MAP_BACKGROUND := Color(0.008, 0.010, 0.022)
@@ -794,14 +794,39 @@ func _star_screen_point(star: Dictionary, half: Vector2) -> Vector2:
 	return _project_star(star, half, _look_basis.inverse(), focal, _ship_position_ly())
 
 
-static func _project_star(
-	star: Dictionary, half: Vector2, inverse_basis: Basis, focal: float, ship_ly: Vector3
-) -> Vector2:
+static func _star_local(star: Dictionary, inverse_basis: Basis, ship_ly: Vector3) -> Vector3:
 	var direction: Vector3 = star["direction"]
-	var local := inverse_basis * (direction * float(star["distance_ly"]) - ship_ly)
+	return inverse_basis * (direction * float(star["distance_ly"]) - ship_ly)
+
+
+static func _project_local(local: Vector3, half: Vector2, focal: float) -> Vector2:
 	if local.z >= -1.0e-9:
 		return Vector2.INF
 	return half + Vector2(local.x / -local.z, -local.y / -local.z) * focal
+
+
+static func _project_star(
+	star: Dictionary, half: Vector2, inverse_basis: Basis, focal: float, ship_ly: Vector3
+) -> Vector2:
+	return _project_local(_star_local(star, inverse_basis, ship_ly), half, focal)
+
+
+static func _screen_direction_of(local: Vector3) -> Vector2:
+	var direction := Vector2(local.x, -local.y)
+	if direction.length_squared() < 1.0e-12:
+		return Vector2(0.0, -1.0)
+	return direction.normalized()
+
+
+## The end of an in-range star's dotted line: the star itself when it is on the canvas, otherwise
+## the point where that direction leaves the canvas. A star behind the camera still points the
+## way to turn.
+static func _line_endpoint(local: Vector3, half: Vector2, size: Vector2, focal: float) -> Vector2:
+	var point := _project_local(local, half, focal)
+	if point != Vector2.INF and Rect2(Vector2.ZERO, size).has_point(point):
+		return point
+	var far := half + _screen_direction_of(local) * 1.0e6
+	return StoichonMarkers.clamp_to_edge(far, size, 0.0)
 
 
 func _star_entries(half: Vector2) -> Array:
@@ -843,23 +868,23 @@ func _draw_star_map(half: Vector2) -> void:
 	var font := _canvas.get_theme_default_font()
 	var selected_id := int(_selected_star.get("id", -1))
 	var bounds := Rect2(Vector2.ZERO, size)
-	var marked := 0
-	for entry in _star_entries(half):
-		var point: Vector2 = entry["point"]
-		if not bounds.has_point(point):
-			continue
-		var star: Dictionary = entry["star"]
-		var in_range: bool = entry["in_range"]
-		var marked_here := in_range and marked < STAR_MAP_MARKED_BUDGET
-		if marked_here:
-			marked += 1
+	var range_ly := _jump_range_ly()
+	var inverse_basis := _look_basis.inverse()
+	var focal := half.y / tan(deg_to_rad(STAR_MAP_FOV_DEG * 0.5)) * _star_zoom
+	var ship_ly := _ship_position_ly()
+	var labels_used := 0
+	for star in _stars:
+		var local := _star_local(star, inverse_basis, ship_ly)
+		var in_range := star_in_range(star, range_ly)
+		if in_range:
 			_canvas.draw_dashed_line(
-				half, point, STAR_MAP_LINE_COLOUR, 1.0, 4.0, true, true
+				half, _line_endpoint(local, half, size, focal),
+				STAR_MAP_LINE_COLOUR, 1.0, 4.0, true, true
 			)
+		var point := _project_local(local, half, focal)
+		if point == Vector2.INF or not bounds.has_point(point):
+			continue
 		var colour := star_colour(float(star["colour_index"]))
-		if not in_range:
-			colour = colour.lerp(Color(0.45, 0.48, 0.52), 0.75)
-			colour.a = 0.75
 		var radius := star_radius(float(star["magnitude"]))
 		var selected := int(star.get("id", -1)) == selected_id
 		if selected:
@@ -867,7 +892,10 @@ func _draw_star_map(half: Vector2) -> void:
 				point, radius + STAR_MAP_RING_PAD, 0.0, TAU, 24, _highlight, 1.5, true
 			)
 		_canvas.draw_circle(point, radius, colour)
-		if font != null and (marked_here or selected):
+		var labelled := selected or (in_range and labels_used < STAR_MAP_LABEL_BUDGET)
+		if labelled and not selected:
+			labels_used += 1
+		if font != null and labelled:
 			var label_colour := _highlight if selected else LABEL_COLOUR
 			var text := "%s  %s" % [
 				String(star["name"]), format_light_years(float(star["distance_ly"]))

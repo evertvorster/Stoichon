@@ -520,7 +520,18 @@ func _test_star_map(h, root: Node, scene: StoichonSystemScene) -> void:
 	h.check(map._star_screen_point(alpha, half).distance_to(half) < 1.0,
 		"a star straight ahead projects at the centre")
 	h.check(map._star_screen_point(behind, half) == Vector2.INF,
-		"a star behind the ship is not projected")
+		"a star behind the ship is not projected as a dot")
+	var focal := half.y / tan(deg_to_rad(Map.STAR_MAP_FOV_DEG * 0.5))
+	var behind_edge := Map._line_endpoint(Vector3(0.0, 0.0, 3.0), half, CANVAS, focal)
+	h.check(Rect2(Vector2.ZERO, CANVAS).grow(0.01).has_point(behind_edge)
+		and behind_edge.distance_to(half) > 1.0,
+		"a star behind the camera still gets an in-range line to the canvas edge")
+	var right_edge := Map._line_endpoint(Vector3(1.0, 0.0, 1.0), half, CANVAS, focal)
+	h.check(right_edge.x > half.x,
+		"and the edge is on the side to turn toward")
+	h.check(Map._line_endpoint(Vector3(0.0, 0.0, -1.0), half, CANVAS, focal)
+		.distance_to(half) < 1.0,
+		"an on-screen in-range star's line ends on the star")
 	h.check(Map.star_in_range(alpha, 7.0), "5 ly is inside the 7 ly jump range")
 	h.check(not Map.star_in_range(beta, 7.0), "20 ly is outside it")
 	h.check(Map.format_light_years(4.37) == "4.37 ly", "a star distance reads in light-years")
